@@ -32,6 +32,8 @@ export interface TsSandboxResult {
   readonly exports: Record<string, unknown>;
   readonly error?: string;
   readonly durationMs: number;
+  /** Stops timers and disables API access for work that outlives this run. */
+  dispose(): void;
 }
 
 const shadowedGlobals = [
@@ -39,6 +41,9 @@ const shadowedGlobals = [
   'sessionStorage', 'indexedDB', 'fetch', 'XMLHttpRequest', 'WebSocket', 'navigator',
   'location', 'importScripts', 'globalThis', 'self', 'parent', 'top', 'frames',
   'opener', 'process', 'Worker', 'SharedWorker',
+  'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval',
+  'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame',
+  'EventSource', 'Image', 'Audio', 'caches', 'crypto',
 ];
 
 // Prevent reflective traversal to host constructors, including computed member names.
@@ -105,10 +110,34 @@ export async function runTypeScriptInSandbox(
   const logs: string[] = [];
 
   let diagnostics: TsDiagnosticItem[] = [];
+
+  // Once the run completes or times out, detached async work must not be able
+  // to keep mutating game state through timers or the injected API.
+  let active = true;
+  type TimeoutHandle = ReturnType<typeof setTimeout>;
+  type IntervalHandle = ReturnType<typeof setInterval>;
+  const pendingTimeouts = new Set<TimeoutHandle>();
+  const pendingIntervals = new Set<IntervalHandle>();
+  const pendingRafs = new Set<number>();
+
+  /** Idempotent teardown shared by failed runs and `result.dispose()`. */
+  const teardown = (): void => {
+    active = false;
+    for (const id of pendingTimeouts) clearTimeout(id);
+    for (const id of pendingIntervals) clearInterval(id);
+    for (const id of pendingRafs) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+    }
+    pendingTimeouts.clear();
+    pendingIntervals.clear();
+    pendingRafs.clear();
+  };
+
   const fail = (error: unknown): TsSandboxResult => ({
     ok: false, diagnostics, logs, exports: {},
     error: error instanceof Error ? error.message : String(error),
     durationMs: performance.now() - t0,
+    dispose: teardown,
   });
   try {
     diagnostics = await sharedTsEngine.checkAsync(filePath, source);
@@ -124,6 +153,7 @@ export async function runTypeScriptInSandbox(
       exports: {},
       error: `TypeScript check failed with ${errors.length} error(s).`,
       durationMs: performance.now() - t0,
+      dispose: teardown,
     };
   }
 
@@ -139,18 +169,79 @@ export async function runTypeScriptInSandbox(
       })
       .join(' ');
 
+  // Once the run completes or times out, detached async work must not be able
+  // to keep mutating game state through timers or the injected API.
+  const globalOverrides: Record<string, unknown> = {
+    setTimeout: (handler: unknown, ms?: number, ...extra: unknown[]): TimeoutHandle | 0 => {
+      if (!active || typeof handler !== 'function') return 0;
+      const id = setTimeout(() => {
+        pendingTimeouts.delete(id);
+        if (active) (handler as (...a: unknown[]) => void)(...extra);
+      }, Math.max(0, ms ?? 0));
+      pendingTimeouts.add(id);
+      return id;
+    },
+    setInterval: (handler: unknown, ms?: number, ...extra: unknown[]): IntervalHandle | 0 => {
+      if (!active || typeof handler !== 'function') return 0;
+      const id = setInterval(() => {
+        if (active) (handler as (...a: unknown[]) => void)(...extra);
+      }, Math.max(1, ms ?? 0));
+      pendingIntervals.add(id);
+      return id;
+    },
+    clearTimeout: (id?: unknown): void => {
+      if (id === undefined) return;
+      // Only cancel handles this sandbox created; never host/watchdog timers.
+      if (!pendingTimeouts.delete(id as TimeoutHandle)) return;
+      clearTimeout(id as TimeoutHandle);
+    },
+    clearInterval: (id?: unknown): void => {
+      if (id === undefined) return;
+      if (!pendingIntervals.delete(id as IntervalHandle)) return;
+      clearInterval(id as IntervalHandle);
+    },
+    queueMicrotask: (cb: () => void): void => {
+      if (!active) return;
+      queueMicrotask(() => {
+        if (active) cb();
+      });
+    },
+    requestAnimationFrame: (cb: FrameRequestCallback): number => {
+      if (!active || typeof requestAnimationFrame !== 'function') return 0;
+      const id = requestAnimationFrame((t) => {
+        pendingRafs.delete(id);
+        if (active) cb(t);
+      });
+      pendingRafs.add(id);
+      return id;
+    },
+    cancelAnimationFrame: (id: number): void => {
+      if (!pendingRafs.delete(id)) return;
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+    },
+  };
+
+  const gate = <A extends unknown[], R>(fn: (...args: A) => R): ((...args: A) => R) =>
+    (...args: A): R => {
+      if (!active) throw new Error('Sandbox execution has ended; API access is disabled.');
+      return fn(...args);
+    };
+
   const sandboxConsole = {
     log: (...args: unknown[]) => {
+      if (!active) return;
       const line = formatArgs(args);
       logs.push(line);
       api.log(line);
     },
     warn: (...args: unknown[]) => {
+      if (!active) return;
       const line = '[WARN] ' + formatArgs(args);
       logs.push(line);
       api.log(line);
     },
     error: (...args: unknown[]) => {
+      if (!active) return;
       const line = '[ERR] ' + formatArgs(args);
       logs.push(line);
       api.log(line);
@@ -158,7 +249,19 @@ export async function runTypeScriptInSandbox(
   };
 
   const injectedApi: DaemonRuntimeApi = {
-    ...api,
+    net: {
+      http: gate(api.net.http),
+      probe: gate(api.net.probe),
+      knock: gate(api.net.knock),
+    },
+    crypto: api.crypto,
+    fs: {
+      read: gate(api.fs.read),
+      write: gate(api.fs.write),
+      list: gate(api.fs.list),
+    },
+    packets: { capture: gate(api.packets.capture) },
+    sieve: { load: gate(api.sieve.load) },
     log: (...args: unknown[]) => sandboxConsole.log(...args),
   };
 
@@ -174,6 +277,9 @@ export async function runTypeScriptInSandbox(
   ) => (...vals: unknown[]) => Promise<unknown>;
 
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // Exported functions stay usable after a successful run (verify scripts call
+  // them), but a timed-out or failed run must not keep touching game state.
+  let runCompleted = false;
   try {
     const ts = await ensureLoaded();
     const guarded = await sharedTsEngine.transpileAsync(source, filePath, {
@@ -192,7 +298,7 @@ export async function runTypeScriptInSandbox(
 
     const execPromise = (async () => {
       await fn(moduleObj.exports, moduleObj, requireShim, sandboxConsole, tick, safeMemberKey,
-        ...shadowedGlobals.map(() => undefined));
+        ...shadowedGlobals.map((name) => globalOverrides[name]));
       if (opts?.invokeMain !== false) {
         const mainFn =
           typeof moduleObj.exports.main === 'function'
@@ -213,16 +319,19 @@ export async function runTypeScriptInSandbox(
     });
 
     await Promise.race([execPromise, timeoutPromise]);
+    runCompleted = true;
     return {
       ok: true,
       diagnostics,
       logs,
       exports: moduleObj.exports,
       durationMs: performance.now() - t0,
+      dispose: teardown,
     };
   } catch (err) {
     return fail(err);
   } finally {
+    if (!runCompleted) teardown();
     if (timer) clearTimeout(timer);
   }
 }

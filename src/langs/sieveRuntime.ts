@@ -226,11 +226,12 @@ export class SieveRuntime {
     let mirroredTo: string | null = null;
     const alerts: string[] = [];
 
-    if (this.program) {
-      for (const rule of this.program.rules) {
+    const program = this.program;
+    if (program) {
+      for (const rule of program.rules) {
         if (!this.ruleMatchesHeader(rule, frame)) continue;
         const whenOk = rule.whenClauses.every((expr) =>
-          Boolean(evalExpr(expr, frame, this.program!.defines)),
+          Boolean(evalExpr(expr, frame, program.defines)),
         );
         if (!whenOk) continue;
 
@@ -239,7 +240,7 @@ export class SieveRuntime {
 
         for (const act of rule.actions) {
           const evalArg = (idx: number) =>
-            act.args[idx] ? evalExpr(act.args[idx], frame, this.program!.defines) : undefined;
+            act.args[idx] ? evalExpr(act.args[idx], frame, program.defines) : undefined;
 
           switch (act.name) {
             case 'forward':

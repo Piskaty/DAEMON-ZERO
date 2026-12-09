@@ -4,7 +4,7 @@ import { CrtOverlayRenderer } from '../render/crt';
 import { RendererManager } from '../render/manager';
 import { AmbientVoidField } from '../tui/ambient';
 import { FrameDamageTracker } from '../tui/damage';
-import { AsciiFramebuffer } from '../tui/framebuffer';
+import { AsciiFramebuffer, ATTR_BOLD } from '../tui/framebuffer';
 import { clientToCell, computeGridMetrics, type CellRect, type GridMetrics } from '../tui/grid';
 import { HitTestRegistry } from '../tui/hitTest';
 import { BG, FG } from '../tui/palette';
@@ -54,6 +54,8 @@ export class TuiCompositor {
   private lastAmbientTickMs = 0;
   private isPointerDown = false;
   private disposed = false;
+  private lastFrameError: { message: string; at: number } | null = null;
+  private lastFrameErrorNoticeAt = 0;
 
   constructor(
     stageEl: HTMLElement,
@@ -142,7 +144,7 @@ export class TuiCompositor {
         this.renderer.rebuildAtlas();
         this.damage.invalidate();
         this.dirty = true;
-      });
+      }).catch(() => undefined);
     }
 
     // Expose read-only debug handle for headless verification
@@ -349,7 +351,17 @@ export class TuiCompositor {
 
   private loop = (nowMs: number): void => {
     if (this.disposed) return;
+    try {
+      this.frame(nowMs);
+    } catch (error) {
+      this.reportFrameError(error, nowMs);
+    } finally {
+      // Always keep the loop alive: one bad frame must not freeze the game.
+      if (!this.disposed) this.rafId = requestAnimationFrame(this.loop);
+    }
+  };
 
+  private frame(nowMs: number): void {
     const dtMs = Math.min(50, Math.max(0, nowMs - this.lastTickMs));
     this.lastTickMs = nowMs;
 
@@ -407,9 +419,56 @@ export class TuiCompositor {
       );
       this.syncBodyDataset();
     }
+  }
 
-    this.rafId = requestAnimationFrame(this.loop);
-  };
+  /**
+   * Surfaces a frame exception without killing the animation loop.
+   * The banner is drawn directly into the framebuffer so it is visible even
+   * when `compose()` itself is what failed.
+   */
+  private reportFrameError(error: unknown, nowMs: number): void {
+    const message = error instanceof Error ? error.message : String(error);
+    const isNewError = this.lastFrameError?.message !== message;
+    this.lastFrameError = { message, at: nowMs };
+
+    // Throttle logging/shell spam when the same error fires every frame.
+    if (isNewError || nowMs - this.lastFrameErrorNoticeAt >= 2000) {
+      this.lastFrameErrorNoticeAt = nowMs;
+      console.error('[DAEMON://ZERO] Unhandled frame error:', error);
+      try {
+        this.game.appendShellLine({
+          text: `✗ internal error: ${message}`,
+          tone: 'red',
+          bold: true,
+        });
+        this.game.markDirty();
+      } catch {
+        // The game state itself is broken; the banner below still runs.
+      }
+    }
+
+    try {
+      this.drawFrameErrorBanner(nowMs);
+    } catch (drawError) {
+      console.error('[DAEMON://ZERO] Could not draw error banner:', drawError);
+    }
+  }
+
+  private drawFrameErrorBanner(nowMs: number): void {
+    const err = this.lastFrameError;
+    if (!err) return;
+    const row = Math.max(0, this.fb.rows - 1);
+    const label = ` INTERNAL ERROR: ${err.message} `.replace(/[\r\n]+/g, ' ');
+    this.fb.fillRect(0, row, this.fb.cols, 1, BG.SELECTION, FG.RED);
+    this.fb.drawText(0, row, label, FG.BRIGHT, BG.SELECTION, ATTR_BOLD, this.fb.cols);
+
+    this.damage.invalidate();
+    const dmg = this.damage.diff(this.fb);
+    if (dmg.full || dmg.changedCells > 0 || dmg.hasSwatches) {
+      this.renderer.render(this.fb, dmg);
+    }
+    this.crt.render(this.game.crtSettings, this.game.activeTheme, nowMs, this.game.defense.trace / 100);
+  }
 
   dispose(): void {
     this.disposed = true;

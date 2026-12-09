@@ -252,15 +252,26 @@ export class VirtualNetwork {
       return makeHttpResponse(404, { server: 'nginx/1.25' }, { error: 'No HTTP service listening on host' });
     }
 
-    const res = host.httpHandler(
-      {
-        path: parsed.pathname + parsed.search,
-        method: (req.method ?? 'GET').toUpperCase(),
-        headers: reqHeaders,
-        body: req.body,
-      },
-      { host, network: this, flags: this.flags },
-    );
+    let res: { status: number; headers?: Record<string, string>; body: unknown };
+    try {
+      res = host.httpHandler(
+        {
+          path: parsed.pathname + parsed.search,
+          method: (req.method ?? 'GET').toUpperCase(),
+          headers: reqHeaders,
+          body: req.body,
+        },
+        { host, network: this, flags: this.flags },
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.onEvent?.('http', { host: host.hostname, path: parsed.pathname, status: 500 });
+      return makeHttpResponse(
+        500,
+        { server: 'daemon-sim/1.0' },
+        { error: `Internal handler error: ${message}` },
+      );
+    }
 
     this.onEvent?.('http', { host: host.hostname, path: parsed.pathname, status: res.status });
     return makeHttpResponse(res.status, res.headers ?? {}, res.body);
@@ -326,7 +337,12 @@ function makeHttpResponse(
     headers: { 'content-type': 'application/json', ...headers },
     body: bodyStr,
     json<T = unknown>(): T {
-      return JSON.parse(bodyStr) as T;
+      try {
+        return JSON.parse(bodyStr) as T;
+      } catch {
+        const snippet = bodyStr.length > 160 ? bodyStr.slice(0, 160) + '…' : bodyStr;
+        throw new Error(`Invalid JSON response (HTTP ${status}): ${snippet}`);
+      }
     },
   };
 }

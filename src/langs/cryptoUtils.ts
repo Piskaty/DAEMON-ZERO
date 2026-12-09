@@ -155,6 +155,17 @@ export function base64EncodeBytes(bytes: Uint8Array): string {
 
 export function base64DecodeBytes(b64: string): Uint8Array {
   const clean = b64.replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+    throw new Error('Invalid base64 input');
+  }
+  // Padding is only valid when it completes a 4-character group.
+  if (clean.includes('=') && clean.length % 4 !== 0) {
+    throw new Error('Invalid base64 padding');
+  }
+  // A single leftover character cannot be completed by padding.
+  if (clean.replace(/=+$/, '').length % 4 === 1) {
+    throw new Error('Invalid base64 length');
+  }
   const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4);
   const len = padded.length;
   let padCount = 0;
@@ -197,9 +208,19 @@ export function parseJwt<T = Record<string, unknown>>(token: string): {
   if (parts.length !== 3) {
     throw new Error('Malformed JWT: expected 3 dot-separated segments');
   }
-  const header = JSON.parse(base64Decode(parts[0])) as Record<string, unknown>;
-  const payload = JSON.parse(base64Decode(parts[1])) as T;
-  return { header, payload, signature: parts[2] };
+  const decodeSegment = (segment: string, label: string): unknown => {
+    try {
+      return JSON.parse(base64Decode(segment));
+    } catch {
+      throw new Error(`Malformed JWT: ${label} is not valid base64-encoded JSON`);
+    }
+  };
+  const header = decodeSegment(parts[0], 'header');
+  if (typeof header !== 'object' || header === null || Array.isArray(header)) {
+    throw new Error('Malformed JWT: header must be a JSON object');
+  }
+  const payload = decodeSegment(parts[1], 'payload') as T;
+  return { header: header as Record<string, unknown>, payload, signature: parts[2] };
 }
 
 export function signJwt(

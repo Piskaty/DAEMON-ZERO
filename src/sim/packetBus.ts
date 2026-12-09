@@ -96,10 +96,16 @@ export class PacketBus {
     const emitted: PacketLogEntry[] = [];
     const interval = Math.max(150, this.scenario.intervalMs);
 
-    while (this.accumMs >= interval) {
+    // Never emit an unbounded burst (e.g. after a long tab suspension).
+    const maxEmitsPerTick = 240;
+    let emits = 0;
+    while (this.accumMs >= interval && emits < maxEmitsPerTick) {
       this.accumMs -= interval;
       emitted.push(this.emitOne());
+      emits++;
     }
+    // Drop any remaining backlog instead of replaying it over later frames.
+    if (this.accumMs >= interval) this.accumMs = interval - 1;
     return emitted;
   }
 

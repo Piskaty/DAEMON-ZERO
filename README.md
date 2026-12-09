@@ -92,6 +92,7 @@ bun run dev
 | `bun run preview` | Preview the production build locally |
 | `bun run test` | Run all Vitest suites (TUI core, Bash, `SIEVE`, TS sandbox, anti-spoiler guard, full 18-mission + 3-endings + 6-contracts solver) |
 | `bun run typecheck` | Run strict TypeScript typecheck (`tsc --noEmit`) |
+| `bun run typecheck:index` | Ratchet check for `noUncheckedIndexedAccess` (fails only if the error count grows) |
 
 ---
 

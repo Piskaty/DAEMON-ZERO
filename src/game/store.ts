@@ -2,9 +2,8 @@ import { CodeBuffer } from '../editor/codeBuffer';
 import * as cryptoUtils from '../langs/cryptoUtils';
 import { parseSieve } from '../langs/sieveParser';
 import { sharedTsEngine } from '../langs/tsEngine';
-import { runTypeScriptInSandbox, type DaemonRuntimeApi } from '../langs/tsSandbox';
+import { runTypeScriptInSandbox, type DaemonRuntimeApi, type TsSandboxResult } from '../langs/tsSandbox';
 import {
-  DEFAULT_CRT_SETTINGS,
   type CrtSettings,
   type RenderMode,
 } from '../render/types';
@@ -16,7 +15,7 @@ import {
 import { ActiveDefenseSystem } from '../sim/defense';
 import { VirtualNetwork } from '../sim/network';
 import { PacketBus } from '../sim/packetBus';
-import { DEFAULT_THEME_ID, getThemeById, THEMES, type TuiTheme } from '../tui/palette';
+import { getThemeById, THEMES, type TuiTheme } from '../tui/palette';
 import { buildActTitleCard, type ActTitleCardSpec } from '../tui/portraits';
 import type { ActionFxKind, PacketPulseKind } from '../tui/visualFx';
 import { terminalSounds } from '../audio/terminalSounds';
@@ -26,14 +25,18 @@ import {
   LOFI_STYLES,
   type LofiStyleId,
 } from '../audio/lofiComposer';
-import { DEFAULT_LOFI_SETTINGS, lofiMusic } from '../audio/lofiEngine';
+import { lofiMusic } from '../audio/lofiEngine';
 import {
   CAMPAIGN_MISSIONS,
   ENDINGS,
   getMissionById,
   getNextCampaignMission,
 } from './campaign';
-import { CONTRACT_MISSIONS, SANDBOX_MISSION } from './contracts';
+import {
+  CONTRACT_MISSIONS,
+  SANDBOX_MISSION,
+} from './contracts';
+import { createDefaultSaveState, isPlainObject, normalizeSaveState, SAVE_STORAGE_KEY } from './saveState';
 import type { DocsSectionId } from './docsData';
 import type {
   CommsMessage,
@@ -60,9 +63,6 @@ export type ModalKind =
   | 'debrief'
   | 'burned'
   | 'ending';
-
-const SAVE_STORAGE_KEY = 'daemon_zero_save_v1';
-
 export interface DebriefSnapshot {
   readonly mission: MissionDef;
   readonly elapsedSec: number;
@@ -71,6 +71,7 @@ export interface DebriefSnapshot {
   readonly hintsUsed: number;
   readonly nextMissionId?: string;
 }
+
 
 export class GameEngine {
   mission!: MissionDef;
@@ -129,6 +130,7 @@ export class GameEngine {
   missionCompleted = false;
   private elapsedMissionSec = 0;
   private persistEnabled: boolean;
+  private saveFailureNotified = false;
 
   // UI hooks
   onDirty?: () => void;
@@ -181,19 +183,7 @@ export class GameEngine {
   }
 
   private defaultSave(): SaveState {
-    return {
-      version: 1,
-      currentMissionId: CAMPAIGN_MISSIONS[0].id,
-      completedMissions: {},
-      unlockedEndings: [],
-      savedBuffers: {},
-      themeId: DEFAULT_THEME_ID,
-      soundMuted: false,
-      music: { ...DEFAULT_LOFI_SETTINGS },
-      vimMode: false,
-      layout: 'DEFAULT',
-      crt: { ...DEFAULT_CRT_SETTINGS },
-    };
+    return createDefaultSaveState();
   }
 
   private loadSaveState(): SaveState {
@@ -202,17 +192,9 @@ export class GameEngine {
     try {
       const raw = localStorage.getItem(SAVE_STORAGE_KEY);
       if (!raw) return base;
-      const parsed = JSON.parse(raw) as Partial<SaveState>;
-      return {
-        ...base,
-        ...parsed,
-        crt: { ...base.crt, ...(parsed.crt ?? {}) },
-        music: { ...base.music, ...(parsed.music ?? {}) },
-        completedMissions: { ...(parsed.completedMissions ?? {}) },
-        unlockedEndings: Array.isArray(parsed.unlockedEndings) ? [...parsed.unlockedEndings] : [],
-        savedBuffers: { ...(parsed.savedBuffers ?? {}) },
-      };
+      return normalizeSaveState(JSON.parse(raw), base);
     } catch {
+      // Corrupt or unreadable save: fall back to a clean state instead of crashing boot.
       return base;
     }
   }
@@ -221,8 +203,35 @@ export class GameEngine {
     if (!this.persistEnabled) return;
     try {
       localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(this.save));
+      this.saveFailureNotified = false;
+      return;
     } catch {
-      // Ignore quota errors
+      // Fall through: retry once with only the active mission's cached buffers.
+    }
+
+    const current = this.save.currentMissionId;
+    const currentBuffers = this.save.savedBuffers[current];
+    const prunedBuffers: Record<string, Record<string, string>> = currentBuffers
+      ? { [current]: currentBuffers }
+      : {};
+    try {
+      localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify({ ...this.save, savedBuffers: prunedBuffers }));
+      this.save.savedBuffers = prunedBuffers;
+      this.notifySaveProblem('Storage was full: cached buffers for other missions were cleared.');
+    } catch {
+      this.notifySaveProblem('Progress could not be saved (storage full or unavailable).');
+    }
+  }
+
+  private notifySaveProblem(message: string): void {
+    if (this.saveFailureNotified) return;
+    this.saveFailureNotified = true;
+    console.warn('[DAEMON://ZERO]', message);
+    try {
+      this.appendShellLine({ text: `⚠ ${message}`, tone: 'yellow' });
+      this.markDirty();
+    } catch {
+      // The UI is not ready yet; the console warning still surfaced the issue.
     }
   }
 
@@ -233,14 +242,11 @@ export class GameEngine {
   importSaveBase64(b64: string): boolean {
     try {
       const decoded = cryptoUtils.base64Decode(b64.trim());
-      const parsed = JSON.parse(decoded) as SaveState;
-      if (!parsed || typeof parsed.currentMissionId !== 'string') return false;
-      this.save = {
-        ...this.defaultSave(),
-        ...parsed,
-        crt: { ...DEFAULT_CRT_SETTINGS, ...(parsed.crt ?? {}) },
-        music: { ...DEFAULT_LOFI_SETTINGS, ...(parsed.music ?? {}) },
-      };
+      const parsed: unknown = JSON.parse(decoded);
+      // Require a recognizable save before normalizing; otherwise importing
+      // garbage would silently reset the player's progress to defaults.
+      if (!isPlainObject(parsed) || typeof parsed.currentMissionId !== 'string') return false;
+      this.save = normalizeSaveState(parsed, this.defaultSave());
       terminalSounds.setMuted(this.save.soundMuted);
       lofiMusic.configure(this.save.music, this.save.soundMuted);
       this.persistSave();
@@ -279,7 +285,10 @@ export class GameEngine {
       const savedMap = this.save.savedBuffers[def.id] ?? {};
       for (const [fp, starter] of Object.entries(def.starterFiles)) {
         const content = resetSavedBuffers ? starter : (savedMap[fp] ?? starter);
-        localHost.vfs.writeFile(fp, content, { force: true });
+        const written = localHost.vfs.writeFile(fp, content, { force: true });
+        if (!written.ok) {
+          console.warn(`[DAEMON://ZERO] Could not restore starter file ${fp}: ${written.error}`);
+        }
       }
     }
 
@@ -376,6 +385,7 @@ export class GameEngine {
     }
 
     // Open starter buffers
+    this.clearDiagnosticTimers();
     this.buffers = [];
     this.activeBufferIndex = 0;
     const defaultPath = def.defaultOpenFile;
@@ -486,12 +496,24 @@ export class GameEngine {
     }
   }
 
-  private diagnosticTimers = new WeakMap<CodeBuffer, ReturnType<typeof setTimeout>>();
+  private diagnosticTimers = new Map<CodeBuffer, ReturnType<typeof setTimeout>>();
+
+  private clearDiagnosticTimers(): void {
+    for (const timer of this.diagnosticTimers.values()) clearTimeout(timer);
+    this.diagnosticTimers.clear();
+  }
 
   validateBuffer(buf: CodeBuffer, debounce = false): void {
-    clearTimeout(this.diagnosticTimers.get(buf));
+    const pending = this.diagnosticTimers.get(buf);
+    if (pending !== undefined) {
+      clearTimeout(pending);
+      this.diagnosticTimers.delete(buf);
+    }
     if (debounce && buf.path.endsWith('.ts')) {
-      this.diagnosticTimers.set(buf, setTimeout(() => this.validateBuffer(buf), 120));
+      this.diagnosticTimers.set(buf, setTimeout(() => {
+        this.diagnosticTimers.delete(buf);
+        this.validateBuffer(buf);
+      }, 120));
       return;
     }
     const content = buf.getContent();
@@ -569,7 +591,10 @@ export class GameEngine {
   }
 
   buildDaemonApi(logSink: (line: string) => void): DaemonRuntimeApi {
-    const localHost = this.network.findHost('localhost')!;
+    const localHost = this.network.findHost('localhost');
+    if (!localHost) {
+      throw new Error('Simulation invariant violated: mission network has no localhost host');
+    }
     return {
       net: {
         http: (req) => this.network.httpRequest(req),
@@ -629,9 +654,34 @@ export class GameEngine {
       timeoutMs: 5000,
     });
 
+    try {
+      return await this.applyTypeScriptResult(
+        result,
+        absPath,
+        verify,
+        host.hostname,
+        read.content,
+        lines,
+        api,
+      );
+    } finally {
+      // Timers and API access from the run must not outlive this invocation.
+      result.dispose();
+    }
+  }
+
+  private async applyTypeScriptResult(
+    result: TsSandboxResult,
+    absPath: string,
+    verify: boolean,
+    hostname: string,
+    source: string,
+    lines: ShellOutputLine[],
+    api: DaemonRuntimeApi,
+  ): Promise<{ ok: boolean; lines: ShellOutputLine[] }> {
     // Update diagnostics on open editor buffer if present
-    const openBuf = this.buffers.find((b) => b.path === absPath && b.host === host.hostname);
-    if (openBuf?.getContent() === read.content) {
+    const openBuf = this.buffers.find((b) => b.path === absPath && b.host === hostname);
+    if (openBuf?.getContent() === source) {
       openBuf.diagnostics = [...result.diagnostics];
     }
 
@@ -660,7 +710,7 @@ export class GameEngine {
       try {
         report = await this.mission.verifyScript({
           filePath: absPath,
-          source: read.content,
+          source,
           sandboxResult: result,
           api,
           network: this.network,
@@ -720,22 +770,25 @@ export class GameEngine {
 
   async submitShellCommand(rawLine: string): Promise<void> {
     const trimmed = rawLine.trim();
-    const prompt = this.bash.getPrompt();
-    this.appendShellLine({ text: `${prompt} ${rawLine}`, tone: 'bright', bold: true });
+    try {
+      const prompt = this.bash.getPrompt();
+      this.appendShellLine({ text: `${prompt} ${rawLine}`, tone: 'bright', bold: true });
 
-    if (!trimmed) {
+      if (!trimmed) return;
+
+      const res = await this.bash.executeLine(trimmed, true);
+      for (const l of res.lines) {
+        this.appendShellLine(l);
+      }
+      this.checkObjectivesProgress();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.appendShellLine({ text: `✗ internal shell error: ${message}`, tone: 'red', bold: true });
+    } finally {
+      this.shellScrollOffset = 0;
+      this.shellHistoryIndex = -1;
       this.markDirty();
-      return;
     }
-
-    const res = await this.bash.executeLine(trimmed, true);
-    for (const l of res.lines) {
-      this.appendShellLine(l);
-    }
-    this.shellScrollOffset = 0;
-    this.shellHistoryIndex = -1;
-    this.checkObjectivesProgress();
-    this.markDirty();
   }
 
   appendShellLine(line: ShellOutputLine): void {
@@ -831,6 +884,10 @@ export class GameEngine {
       bestRank: prev?.bestRank === 'GHOST' ? 'GHOST' : rank,
       hintsUsed: prev ? Math.min(prev.hintsUsed, this.hintsRevealed) : this.hintsRevealed,
     };
+    // Completed missions no longer need their in-progress buffers cached.
+    for (const id of Object.keys(this.save.savedBuffers)) {
+      if (this.save.completedMissions[id]?.completed) delete this.save.savedBuffers[id];
+    }
     this.persistSave();
 
     const next = !this.mission.isContract ? getNextCampaignMission(this.mission.id) : undefined;

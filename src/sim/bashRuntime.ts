@@ -7,6 +7,7 @@ import { base64Decode, base64Encode, sha256 } from '../langs/cryptoUtils';
 import { parseSieve } from '../langs/sieveParser';
 import { sharedTsEngine } from '../langs/tsEngine';
 import { buildHostMotdBanner } from '../tui/hostSignatures';
+import { parseJsonOrJsonl } from '../util/json';
 
 export interface ShellOutputLine {
   readonly text: string;
@@ -47,6 +48,7 @@ export class BashRuntime {
   readonly history: string[] = [];
   lastExitCode = 0;
   hooks: BashHooks = {};
+  private scriptDepth = 0;
 
   constructor(network: VirtualNetwork, packetBus: PacketBus, hooks?: BashHooks) {
     this.network = network;
@@ -99,6 +101,23 @@ export class BashRuntime {
   }
 
   async executeScript(scriptContent: string): Promise<BashExecResult> {
+    const maxDepth = 32;
+    if (this.scriptDepth >= maxDepth) {
+      return {
+        exitCode: 1,
+        lines: [{ text: `bash: maximum script recursion depth (${maxDepth}) exceeded`, tone: 'red' }],
+        stdout: '',
+      };
+    }
+    this.scriptDepth++;
+    try {
+      return await this.executeScriptInner(scriptContent);
+    } finally {
+      this.scriptDepth--;
+    }
+  }
+
+  private async executeScriptInner(scriptContent: string): Promise<BashExecResult> {
     const rawLines = scriptContent.replace(/\r\n/g, '\n').split('\n');
     const outLines: ShellOutputLine[] = [];
     const stdouts: string[] = [];
@@ -194,6 +213,8 @@ export class BashRuntime {
         for (const a of cmd.envAssigns) {
           this.network.env[a.key] = a.value;
         }
+        // Leave `stdin` untouched: a trailing assignment stage must not consume
+        // the previous stage's output (matching `echo x | FOO=bar`).
         lastRes = { exitCode: 0, stdout: '', stderr: '' };
         continue;
       }
@@ -215,15 +236,18 @@ export class BashRuntime {
               : this.network.currentHost.vfs.expandGlob(a, this.network.currentFrame.cwd),
           );
 
-      lastRes = await this.runCommand(cmdName, expandedArgs, stdin);
-
-      // Restore inline env assigns
-      for (const a of cmd.envAssigns) {
-        if (savedEnv[a.key] === undefined) delete this.network.env[a.key];
-        else this.network.env[a.key] = savedEnv[a.key]!;
+      try {
+        lastRes = await this.runCommand(cmdName, expandedArgs, stdin);
+      } finally {
+        // Restore inline env assigns even if the command throws.
+        for (const a of cmd.envAssigns) {
+          if (savedEnv[a.key] === undefined) delete this.network.env[a.key];
+          else this.network.env[a.key] = savedEnv[a.key]!;
+        }
       }
 
-      // Handle output redirection (> or >>)
+      // Handle output redirection (> or >>). Like real bash, `>` truncates the
+      // target even when the command exited non-zero.
       if (cmd.redirect) {
         const host = this.network.currentHost;
         const cwd = this.network.currentFrame.cwd;
@@ -518,8 +542,12 @@ export class BashRuntime {
 
       case 'mkdir': {
         const dirs = args.filter((a) => !a.startsWith('-'));
+        if (dirs.length === 0) return { exitCode: 1, stdout: '', stderr: 'mkdir: missing operand' };
         for (const d of dirs) {
-          vfs.mkdirp(vfs.normalizePath(d, cwd), frame.user);
+          const made = vfs.mkdirp(vfs.normalizePath(d, cwd), frame.user);
+          if (!made) {
+            return { exitCode: 1, stdout: '', stderr: `mkdir: cannot create directory '${d}': Not a directory` };
+          }
         }
         return { exitCode: 0, stdout: '', stderr: '' };
       }
@@ -902,22 +930,7 @@ export class BashRuntime {
           text = r.content;
         }
         try {
-          const trimmed = text.trim();
-          let docs: unknown[];
-          if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-            try {
-              docs = [JSON.parse(trimmed)];
-            } catch {
-              // JSONL fallback
-              docs = trimmed
-                .split('\n')
-                .map((l) => l.trim())
-                .filter(Boolean)
-                .map((l) => JSON.parse(l));
-            }
-          } else {
-            docs = [JSON.parse(trimmed)];
-          }
+          const docs = parseJsonOrJsonl(text);
           const outputs: string[] = [];
           for (const d of docs) {
             const vals = evalJq(filter, d);

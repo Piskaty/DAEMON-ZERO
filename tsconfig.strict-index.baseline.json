@@ -1,0 +1,5 @@
+{
+  "count": 522,
+  "updatedAt": "2026-12-09",
+  "note": "noUncheckedIndexedAccess errors when running `tsc --noEmit --noUncheckedIndexedAccess`. Lower this number as modules are cleaned up; never raise it."
+}

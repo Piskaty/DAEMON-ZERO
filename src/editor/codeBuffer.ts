@@ -1,4 +1,5 @@
 import type { TsCompletionItem, TsDiagnosticItem } from '../langs/tsEngine';
+import { parseJsonOrJsonl } from '../util/json';
 
 export interface CursorPos {
   line: number; // 0-based
@@ -78,10 +79,15 @@ export class CodeBuffer {
     const raw = this.getContent().trim();
     if (!raw) return this.lines;
     try {
-      const parsed = JSON.parse(raw);
-      return JSON.stringify(parsed, null, 2).split('\n');
+      const docs = parseJsonOrJsonl(raw);
+      const out: string[] = [];
+      docs.forEach((doc, i) => {
+        if (i > 0) out.push('');
+        out.push(...JSON.stringify(doc, null, 2).split('\n'));
+      });
+      return out.length > 0 ? out : this.lines;
     } catch {
-      // JSONL: pretty-format each non-empty line independently
+      // Lenient JSONL view: keep unparseable lines verbatim.
       const out: string[] = [];
       for (let i = 0; i < this.lines.length; i++) {
         const t = this.lines[i].trim();

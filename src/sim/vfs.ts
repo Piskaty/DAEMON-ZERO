@@ -78,16 +78,17 @@ export class VirtualFileSystem {
     return cur;
   }
 
-  mkdirp(rawPath: string, owner = this.defaultOwner, mtime = '2026-11-14 02:14'): VfsNode {
+  mkdirp(rawPath: string, owner = this.defaultOwner, mtime = '2026-11-14 02:14'): VfsNode | null {
     const abs = this.normalizePath(rawPath, '/');
     if (abs === '/') return this.root;
     const parts = abs.slice(1).split('/');
     let cur = this.root;
     for (const seg of parts) {
       if (!cur.children) cur.children = new Map();
-      let next = cur.children.get(seg);
+      const next = cur.children.get(seg);
+      if (next && next.type !== 'dir') return null;
       if (!next) {
-        next = {
+        const created: VfsNode = {
           name: seg,
           type: 'dir',
           perms: 'rwxr-xr-x',
@@ -95,9 +96,11 @@ export class VirtualFileSystem {
           mtime,
           children: new Map(),
         };
-        cur.children.set(seg, next);
+        cur.children.set(seg, created);
+        cur = created;
+      } else {
+        cur = next;
       }
-      cur = next;
     }
     return cur;
   }
@@ -114,6 +117,8 @@ export class VirtualFileSystem {
       force?: boolean;
     },
   ): { ok: true; absPath: string } | { ok: false; error: string } {
+    // Parent directories are created on demand (unlike a real filesystem) so
+    // campaign seeds and editor saves can target deep paths directly.
     const abs = this.normalizePath(rawPath, opts?.cwd ?? '/');
     const slash = abs.lastIndexOf('/');
     const dirPath = slash <= 0 ? '/' : abs.slice(0, slash);
@@ -121,6 +126,9 @@ export class VirtualFileSystem {
     if (!fileName) return { ok: false, error: `Invalid file path: ${rawPath}` };
 
     const dir = this.mkdirp(dirPath, opts?.owner ?? this.defaultOwner);
+    if (!dir) {
+      return { ok: false, error: `Not a directory: ${dirPath}` };
+    }
     if (dir.type !== 'dir' || !dir.children) {
       return { ok: false, error: `Not a directory: ${dirPath}` };
     }
