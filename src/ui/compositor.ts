@@ -8,6 +8,7 @@ import { AsciiFramebuffer, ATTR_BOLD } from '../tui/framebuffer';
 import { clientToCell, computeGridMetrics, type CellRect, type GridMetrics } from '../tui/grid';
 import { HitTestRegistry } from '../tui/hitTest';
 import { BG, FG } from '../tui/palette';
+import { syncFavicon } from '../tui/favicon';
 import { TransitionController, type TransitionKind } from '../tui/transitions';
 import { VisualFxController } from '../tui/visualFx';
 import { lofiMusic } from '../audio/lofiEngine';
@@ -94,6 +95,7 @@ export class TuiCompositor {
     };
     this.game.onThemeChanged = (theme) => {
       this.renderer.setTheme(theme);
+      syncFavicon(theme);
       this.damage.invalidate();
       this.dirty = true;
       this.syncBodyDataset();
@@ -156,6 +158,7 @@ export class TuiCompositor {
     };
 
     this.syncBodyDataset();
+    syncFavicon(this.game.activeTheme);
     this.lastTickMs = performance.now();
     this.fpsWindowStart = this.lastTickMs;
     this.dirty = true;
