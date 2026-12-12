@@ -1,4 +1,4 @@
-import { type Vec, deskAngle, origin } from './space';
+import { type Vec, deskAngle, origin, speakerJack } from './space';
 import { Mesh, M, Fx } from './mesh';
 const iron = 0x323839,
   black = 0x171d20,
@@ -248,6 +248,86 @@ function taskChair(b: Mesh) {
   b.fx = Fx.None;
 }
 
+export function speakerReturn(b: Mesh) {
+  const [x, y, z] = speakerJack;
+  const axis = (offset: number): Vec => [x + offset, y, z];
+  // Inset side plate, hex nut, insulating collar and the empty socket.
+  b.box(1.013, y, z, 0.003, 0.044, 0.058, iron, M.Enamel, 0.001);
+  for (const dz of [-0.021, 0.021]) b.rod([1.012, y, z + dz], [1.01, y, z + dz], 0.002, brass, M.Steel, 8);
+  b.rod(axis(0.006), axis(0.003), 0.011, brass, M.Steel, 6);
+  b.rod(axis(0.003), axis(0), 0.008, black, M.Leather, 16);
+  b.lathe(
+    axis(0.003),
+    axis(-0.0005),
+    [
+      [0, 0.007],
+      [1, 0.007],
+      [1, 0.004],
+      [0, 0.004],
+    ],
+    brass,
+    M.Steel,
+    16,
+  );
+  b.fx = Fx.Plug;
+  b.rod(axis(0.013), axis(0), 0.003, 0xe5bd77, M.Steel, 12);
+  b.rod(axis(0.009), axis(0.008), 0.0031, black, M.Leather, 12);
+  b.lathe(
+    axis(0),
+    axis(-0.034),
+    [
+      [0, 0.006],
+      [0.06, 0.009],
+      [0.62, 0.009],
+      [0.69, 0.006],
+      [1, 0.0045],
+      [1, 0],
+    ],
+    black,
+    M.Leather,
+    16,
+  );
+  b.rod(axis(-0.003), axis(-0.016), 0.0091, 0xb85428, M.Enamel, 16);
+  for (let i = 0; i < 3; i++)
+    b.rod(axis(-0.024 - i * 0.003), axis(-0.025 - i * 0.003), 0.0065 - i * 0.0004, iron, M.Leather, 12);
+
+  // A slack loop settles onto the desktop and returns behind the cabinet.
+  // Keep the first ring in the boot and the last in the tower's side jack.
+  b.fx = Fx.Lead;
+  b.wire(
+    [
+      axis(-0.033),
+      [0.963, 0.85, 0.026],
+      [0.952, 0.847, 0.025],
+      [0.942, 0.838, 0.022],
+      [0.935, 0.825, 0.017],
+      [0.931, 0.814, 0.009],
+      [0.929, 0.807, -0.002],
+      [0.929, 0.804, -0.018],
+      [0.931, 0.804, -0.04],
+      [0.936, 0.804, -0.074],
+      [0.946, 0.804, -0.11],
+      [0.966, 0.804, -0.149],
+      [0.993, 0.804, -0.18],
+      [1.027, 0.804, -0.205],
+      [1.065, 0.804, -0.22],
+      [1.101, 0.805, -0.227],
+      [1.126, 0.812, -0.229],
+      [1.142, 0.826, -0.23],
+      [1.153, 0.839, -0.23],
+      [1.164, 0.844, -0.23],
+      [1.177, 0.844, -0.23],
+    ],
+    0.0036,
+    black,
+    M.Leather,
+    8,
+  );
+  b.fx = Fx.None;
+  b.rod([1.176, 0.844, -0.23], [1.199, 0.844, -0.23], 0.008, black, M.Leather, 12);
+  b.rod([1.194, 0.844, -0.23], [1.199, 0.844, -0.23], 0.011, brass, M.Steel, 12);
+}
+
 export function workstation(b: Mesh) {
   b.at(origin, deskAngle);
   b.box(0.12, 0.76, 0.019, 2.54, 0.08, 0.962, 0x945c3a, M.Wood, 0.016);
@@ -354,6 +434,8 @@ export function workstation(b: Mesh) {
   b.plate([0.744, 1.204, -0.051], 0.413, 0.51, 0xffffff, M.Graph, Fx.Computer);
   for (const x of [-0.482, 1.085]) {
     b.box(x, 0.94, -0.007, 0.143, 0.278, 0.175, 0x553321, M.Wood, 0.012);
+    b.box(x, 0.822, 0.081, 0.084, 0.016, 0.003, brass, M.Steel, 0.001);
+    b.label([x, 0.822, 0.083], 0.078, 0.013, 'VALTEC   •   04', 0xffefbd);
     for (const y of [0.901, 1.016]) {
       // Rolled rubber surrounds, recessed cones and brass retainer rings.
       const r = y < 1 ? 0.06 : 0.036;
@@ -397,26 +479,7 @@ export function workstation(b: Mesh) {
           );
     }
   }
-  b.rod([1.088, 0.916, 0.094], [1.088, 0.916, 0.101], 0.019, 0x443425, M.Steel, 16);
-  b.rod([1.088, 0.916, 0.101], [1.088, 0.916, 0.102], 0.011, black, M.Leather, 16);
-  b.label([1.087, 0.837, 0.085], 0.095, 0.019, 'LINE   •   R', 0xffefbd);
-  b.fx = Fx.Lead;
-  b.curve([1.088, 0.916, 0.159], [1.08, 0.82, 0.24], [1.197, 0.812, 0.27], 0.005, black, M.Leather);
-  b.fx = Fx.None;
-  b.curve([1.197, 0.812, 0.27], [1.407, 0.81, 0.25], [1.357, 0.81, -0.15], 0.005, black, M.Leather);
-  b.fx = Fx.Plug;
-  b.rod([1.088, 0.916, 0.066], [1.088, 0.916, 0.102], 0.006, 0xffcb82, M.Steel, 12);
-  for (let i = 0; i < 4; i++)
-    b.rod(
-      [1.088, 0.916, 0.139 + i * 0.004],
-      [1.088, 0.916, 0.141 + i * 0.004],
-      0.015,
-      0x382e23,
-      M.Leather,
-      12,
-    );
-  b.fx = Fx.None;
-  b.rod([1.088, 0.916, 0.101], [1.088, 0.916, 0.159], 0.014, 0xc86a38, M.Enamel, 12, Fx.Plug);
+  speakerReturn(b);
   b.box(1.279, 1.053, -0.081, 0.162, 0.502, 0.503, cream, M.Enamel, 0.012);
   for (let i = 0; i < 16; i++) b.box(1.277, 0.839 + i * 0.011, 0.171, 0.118, 0.004, 0.004, iron);
   b.box(1.28, 1.213, 0.173, 0.129, 0.024, 0.012, iron);

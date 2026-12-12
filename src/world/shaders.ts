@@ -1,6 +1,7 @@
 import { streets } from './streets';
 import { rain } from './rain';
 import { lighting } from './lighting';
+import { speakerTravel } from './space';
 // Shared by the depth, reflection and visible passes. Space is right handed, Y up.
 const common = `
 precision highp float;
@@ -108,9 +109,10 @@ void main(){
  if(fx==5)P+=vec3(-.488,0,.873)*drawer*.265;
  if(fx==7||fx==58){
  float pull=smoothstep(.0,.48,cable),fall=smoothstep(.42,.93,cable);
- vec3 plug=vec3(-.067*pull+.026*fall,-.095*fall,.119*pull-.016*fall);
- float t=fx==7?0.:coord.y;
- P+=(1.-t)*(1.-t)*plug+2.*t*(1.-t)*vec3(-.032*pull,-.01*fall,.119*pull);
+ // Withdraw along the side socket axis, then drop to the desk. Only the
+ // slack section follows the boot; the far termination remains stationary.
+ vec3 travel=vec3(${speakerTravel.join(',')})*vec3(pull,fall,pull);
+ P+=travel*(fx==7?1.:1.-smoothstep(0.,.32,coord.y));
  }
  if(fx==8)P.x+=bus;
  if(fx==11)P.x+=blanket*.31;

@@ -3,10 +3,12 @@ import type { FrameDamage } from '../tui/damage';
 import type { GridMetrics } from '../tui/grid';
 import type { TuiTheme } from '../tui/palette';
 import { Canvas2DRenderer } from './canvas2d';
+import { TerminalPass } from './crt';
 import { WebGL2Renderer } from './webgl2';
-import type { BackendName, Renderer, RenderMode, RenderStats } from './types';
+import type { BackendName, CrtSettings, HudFrame, Renderer, RenderMode, RenderStats } from './types';
 
 export class RendererManager {
+  readonly terminal = new TerminalPass();
   private container: HTMLElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private renderer: Renderer | null = null;
@@ -62,6 +64,7 @@ export class RendererManager {
   private createBackend(mode: RenderMode): BackendName {
     if (!this.container || !this.metrics || !this.theme) return 'canvas2d';
 
+    this.terminal.dispose();
     this.renderer?.dispose();
     if (this.canvas && this.canvas.parentElement === this.container) {
       this.container.removeChild(this.canvas);
@@ -82,18 +85,19 @@ export class RendererManager {
         // Fallback smoothly to Canvas2D if WebGL context is ever lost
         this.createBackend('canvas2d');
       });
-      if (glRenderer.attach(c, this.metrics, this.theme)) {
+      if (glRenderer.attach(c, this.metrics, this.theme) && this.terminal.attach(glRenderer.context!)) {
         this.renderer = glRenderer;
         return 'webgl2';
       }
       // Failed WebGL2 init -> swap fresh canvas for Canvas2D
+      glRenderer.dispose();
       if (c.parentElement === this.container) {
         this.container.removeChild(c);
       }
     }
 
     const c2d = mountCanvas();
-    const c2dRenderer = new Canvas2DRenderer();
+    const c2dRenderer = new Canvas2DRenderer(this.terminal);
     c2dRenderer.attach(c2d, this.metrics, this.theme);
     this.renderer = c2dRenderer;
     return 'canvas2d';
@@ -113,13 +117,19 @@ export class RendererManager {
     this.renderer?.rebuildAtlas();
   }
 
-  render(fb: AsciiFramebuffer, damage: FrameDamage): RenderStats {
-    if (!this.renderer) return this.lastStats;
+  render(fb: AsciiFramebuffer, damage: FrameDamage, settings: CrtSettings, now: number, trace: number, hud?: HudFrame): RenderStats {
+    if (!this.renderer || !this.theme) return this.lastStats;
     this.lastStats = this.renderer.render(fb, damage);
+    if (this.renderer instanceof Canvas2DRenderer) {
+      this.renderer.present(settings, now, trace, hud);
+    } else {
+      this.terminal.render(settings, this.theme, now, trace, hud);
+    }
     return this.lastStats;
   }
 
   dispose(): void {
+    this.terminal.dispose();
     this.renderer?.dispose();
     if (this.canvas && this.canvas.parentElement) {
       this.canvas.parentElement.removeChild(this.canvas);

@@ -6,6 +6,13 @@ import type { TuiTheme } from '../tui/palette';
 export type RenderMode = 'auto' | 'webgl2' | 'canvas2d';
 export type BackendName = 'webgl2' | 'canvas2d';
 
+// Cached, unmounted artwork. A short strip is anchored at the bottom of the
+// display. The apartment and open menus use the whole view.
+export interface HudFrame {
+  readonly pixels: HTMLCanvasElement;
+  readonly changed: boolean;
+}
+
 export interface RenderMetrics {
   readonly cols: number;
   readonly rows: number;

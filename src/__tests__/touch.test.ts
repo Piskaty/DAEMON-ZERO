@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GameEngine } from '../game/store';
+import { HudTexture } from '../render/hudTexture';
 import { AsciiFramebuffer } from '../tui/framebuffer';
+import { THEMES } from '../tui/palette';
 import { clientToCell, computeGridMetrics } from '../tui/grid';
 import { HitTestRegistry } from '../tui/hitTest';
 import { InputRouter } from '../ui/inputRouter';
 import { renderActiveModal } from '../ui/modals';
 import { NightCanvas } from '../ui/nightCanvas';
 import { stickVector, TouchContacts } from '../ui/touch';
+import { TouchCanvas } from '../ui/touchCanvas';
 import { apartmentDeck, codaActions, dockHeight, menuDeck, terminalDeck, type Deck } from '../ui/touchLayout';
 import { computeWorkspaceLayout } from '../ui/workspaceLayout';
 import { advance } from '../world/state';
@@ -30,6 +33,66 @@ const free: Walk['touchState'] = {
   learning: true,
 };
 const keys = (d: Deck) => d.buttons.map((b) => b.action[1]);
+
+describe('canvas controls', () => {
+  it('caches a device-pixel key strip and redraws with the room, theme and pressed keys', () => {
+    const g = play();
+    const ctx = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      fillText: vi.fn(),
+    };
+    const surface = { getContext: () => ctx };
+    vi.stubGlobal('document', { createElement: () => surface });
+    const controls = new TouchCanvas();
+    const deck = terminalDeck(390, 844, g, false, false, false);
+    const draw = (pressed: string[] = [], theme = THEMES[0]!) =>
+      controls.draw(390, 844, 2, deck, pressed, 0, 0, theme);
+    const first = draw();
+    expect(first.pixels).toBe(surface);
+    expect(first.pixels.width).toBe(780);
+    expect(first.pixels.height).toBe(192);
+    expect(ctx.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, -1496);
+    expect(ctx.fillText.mock.calls.map(([text]) => text)).toContain('SHELL');
+    expect(draw().changed).toBe(false);
+    expect(draw(['F3']).changed).toBe(true);
+    expect(draw(['F3'], THEMES[1]!).changed).toBe(true);
+    const base = document.createElement('canvas');
+    const room = (changed: boolean) =>
+      controls.draw(390, 844, 2, { buttons: [] }, [], 0, 0, g.activeTheme, base, changed);
+    expect(room(false).pixels.height).toBe(1688);
+    expect(room(false).changed).toBe(false);
+    expect(room(true).changed).toBe(true);
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(draw().pixels.height).toBe(192);
+  });
+
+  it('reuses GPU storage for motion, skips idle uploads and restores the strip after menus', () => {
+    const gl = {
+      createTexture: () => ({}),
+      bindTexture: vi.fn(),
+      texParameteri: vi.fn(),
+      texImage2D: vi.fn(),
+      texSubImage2D: vi.fn(),
+    };
+    const texture = new HudTexture(gl as unknown as WebGL2RenderingContext);
+    gl.texImage2D.mockClear();
+    const pixels = { width: 390, height: 96 } as HTMLCanvasElement;
+    texture.bind({ pixels, changed: false });
+    texture.bind({ pixels, changed: false });
+    expect(gl.texImage2D).toHaveBeenCalledTimes(1);
+    expect(gl.texSubImage2D).not.toHaveBeenCalled();
+    texture.bind({ pixels, changed: true });
+    expect(gl.texSubImage2D).toHaveBeenCalledTimes(1);
+    pixels.height = 844;
+    texture.bind({ pixels, changed: true });
+    pixels.height = 96;
+    texture.bind({ pixels, changed: true });
+    expect(gl.texImage2D).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('thumb controls', () => {
   it('scales walking from a dead zone to a bounded circle, including diagonal drags', () => {

@@ -18,7 +18,7 @@ On phones and tablets, use the left stick to walk and swipe with your other thum
 
 At the desk, choose **Shell**, **Code**, **Files** or **Intel**. Tap a text area or **Type** to bring up the keyboard. **{ }** opens programming symbols, **ABC** brings back the editing keys, **Run** verifies the current file and **Hide** returns to the pane controls. Swipe across the map, case board or programs to reach the rest of the screen. **Room** takes you back to 4B.
 
-Touch controls appear automatically on touchscreens. Add `?touch=1` to try them with a mouse, or `?touch=0` for the desktop layout on a hybrid device.
+Touch controls appear automatically on touchscreens. Add `?touch=1` to try them with a mouse, or `?touch=0` for the desktop layout on a hybrid device. The dial, key strip, menus and captions follow your terminal theme. Try `:theme phosphor-crt` for green phosphor.
 
 ## Keyboard controls
 
@@ -92,7 +92,9 @@ The save retains facts in `daemon_zero_save_v1`. Changing views cannot grant ver
 
 ## Rendering and sound
 
-See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one game engine. While walking, the real workstation draws with inert hit targets into a native-size colour texture in the same WebGL2 context. The curved glass samples its mip chain at distance. A camera move and final projection correction align the screen with the native grid. A second canvas texture carries live monitoring data and a separate one carries the journal pins. HTML hosts the surfaces and the invisible input bridge.
+See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one game engine. While walking, the real workstation draws with inert hit targets into a native-size colour texture in the same WebGL2 context. The curved glass samples its mip chain at distance. A camera move and final projection correction align the screen with the native grid. A second canvas texture carries live monitoring data and a separate one carries the journal pins.
+
+The page mounts one visible game canvas and an invisible text input for the native keyboard. The room and workstation composite the controls in their final rendering passes, keeping them off the physical monitor. The workstation uploads only the bottom key strip during normal typing. Canvas2D keeps the grid in an offscreen buffer so closing a menu restores the cells beneath it.
 
 A module worker builds the room, the city and the indexed meshes while WebGL2 compiles the shaders. When available, `KHR_parallel_shader_compile` lets the game check for completion without blocking a frame. The worker also generates five material maps and a 164 × 72 × 124 volume of sky visibility and ambient occlusion. Moving props stay out of this volume. Four buffers transfer to the renderer, about 13.2 MiB for this scene. The worker then exits. If workers are blocked, fail, or take more than eight seconds, a lazy import runs the same builder locally.
 

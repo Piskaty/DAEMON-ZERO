@@ -6,6 +6,8 @@ import type { SceneData } from './build';
 import { type Pose, type Vec, desk, forward, cross, rotate, lamp, tv, range, tubeRect } from './space';
 import { clock } from './story';
 import { climate, lights, locations, trains, type Flat } from './state';
+import { HudTexture } from '../render/hudTexture';
+import type { HudFrame } from '../render/types';
 import type { NightShift } from '../game/night';
 
 type GL = WebGL2RenderingContext;
@@ -175,7 +177,7 @@ export class Renderer4B {
   private floorUpdate = -1;
   private shadow = new Target(this.g, false, false, true);
   private paper = texture(this.g, true);
-  private hud = texture(this.g);
+  private hud = new HudTexture(this.g);
   private files = new Pinboard();
   private cards = texture(this.g, true);
   private scope = texture(this.g, true);
@@ -292,13 +294,12 @@ export class Renderer4B {
     );
     upload(this.g, this.scope, this.telemetry, true);
   }
-  draw(n: NightShift, s: Flat, f: Frame, ui: HTMLCanvasElement, changed: boolean) {
+  draw(n: NightShift, s: Flat, f: Frame, hud: HudFrame) {
     const g = this.g,
       w = g.drawingBufferWidth,
       h = g.drawingBufferHeight;
     g.activeTexture(g.TEXTURE0);
     this.feed(n, s, f);
-    if (changed) upload(g, this.hud, ui);
     const power = lights(s),
       weather = climate(s.seed, s.time);
     if (n.op === 14 && s.pending === 14) power[2] = 1 - range(f.since, 0.6, 1.3) + range(f.since, 2.4, 3.8);
@@ -570,7 +571,9 @@ export class Renderer4B {
     g.useProgram(this.finish);
     bind(this.finish, 'glow', this.glow.tex, 2);
     bind(this.finish, 'scene', this.scene.tex, 0);
-    bind(this.finish, 'hud', this.hud, 1);
+    g.activeTexture(g.TEXTURE1);
+    this.hud.bind(hud);
+    g.uniform1i(location(g, this.finish, 'hud'), 1);
     g.uniform1f(location(g, this.finish, 'focus'), f.focus);
     g.uniform1f(location(g, this.finish, 'grain'), n.game.crtSettings.grain * 0.006);
     g.drawArrays(g.TRIANGLES, 0, 3);
@@ -589,7 +592,15 @@ export class Renderer4B {
     ])
       t.dispose();
     this.programs.dispose();
-    for (const t of [this.paper, this.hud, this.scope, this.cards, this.volume, this.surfaces, this.backdrop])
+    for (const t of [
+      this.paper,
+      this.hud.texture,
+      this.scope,
+      this.cards,
+      this.volume,
+      this.surfaces,
+      this.backdrop,
+    ])
       g.deleteTexture(t);
     g.deleteBuffer(this.buffer);
     g.deleteBuffer(this.index);

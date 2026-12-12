@@ -134,7 +134,6 @@ export class TouchController {
     this.input.hideIme();
     this.input.touchMode = this.world.touchMode = this.scenes.ui.touchMode = true;
     this.canvas = new TouchCanvas();
-    this.stage.appendChild(this.canvas.element);
     window.visualViewport?.addEventListener('resize', this.fit);
     window.visualViewport?.addEventListener('scroll', this.fit);
     window.addEventListener('resize', this.fit);
@@ -339,7 +338,7 @@ export class TouchController {
     if (key === '^Enter' || key === 'Escape' || (key === 'Tab' && this.scenes.active) || !this.canType())
       this.input.hideIme();
   }
-  draw() {
+  draw = (base?: HTMLCanvasElement, changed = false) => {
     if (!this.canvas) return;
     const { viewportW: w, viewportH: h, dpr } = this.metrics(),
       g = this.game;
@@ -371,8 +370,19 @@ export class TouchController {
       : state
         ? apartmentDeck(w, h, g, state)
         : terminalDeck(w, h, g, scene, this.input.focused, !!this.scenes.ui.field, this.symbols);
-    this.canvas.draw(w, h, dpr, this.deck, this.contacts.pressed, this.dx, this.dz);
-  }
+    return this.canvas.draw(
+      w,
+      h,
+      dpr,
+      this.deck,
+      this.contacts.pressed,
+      this.dx,
+      this.dz,
+      g.activeTheme,
+      base,
+      changed,
+    );
+  };
   dispose() {
     this.reset();
     this.stage.removeEventListener('pointerdown', this.down);
@@ -386,7 +396,6 @@ export class TouchController {
     window.visualViewport?.removeEventListener('resize', this.fit);
     window.visualViewport?.removeEventListener('scroll', this.fit);
     if (this.canvas) {
-      this.canvas.element.remove();
       this.input.hideIme();
       for (const prop of ['position', 'top', 'left', 'width', 'height'])
         this.stage.style.removeProperty(prop);

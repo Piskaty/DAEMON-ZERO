@@ -1,14 +1,48 @@
 import { describe, it, expect, vi } from 'vitest';
 import { buffers, buildScene } from '../world/build';
+import { speakerReturn } from '../world/desk';
 import { Atlas, Mesh, M, Fx, stride, tileSize, layers, voxels } from '../world/mesh';
 import { bakeVolume } from '../world/irradiance';
 import { makeMaterials } from '../world/materials';
 import { Preparation } from '../world/prepare';
 import { FramePacing } from '../world/pacing';
-import { start, desk } from '../world/space';
+import { start, desk, deskAngle, range, rotate, speakerTravel } from '../world/space';
 import { pixels, windowRects } from '../world/visibility';
 
 describe('4B graphics preparation', () => {
+  it('keeps the right speaker lead behind the grille and above the desk throughout unplugging', () => {
+    const b = new Mesh(new Atlas(false));
+    speakerReturn(b);
+    const [dx, dy] = rotate(speakerTravel, -deskAngle);
+    // Both translations are monotone. Check the extremes of the actual mesh
+    // in desk coordinates, including the jacket and outer edge of each ring.
+    let front = -Infinity,
+      bottom = Infinity,
+      pin = -Infinity,
+      loosePin = -Infinity,
+      far = -Infinity;
+    for (let i = 0; i < b.data.length; i += stride) {
+      const fx = b.data[i + 12]!;
+      const x = b.data[i]!,
+        y = b.data[i + 1]!,
+        z = b.data[i + 2]!;
+      const t = b.data[i + 7]!;
+      const weight = fx === Fx.Plug ? 1 : fx === Fx.Lead ? 1 - range(t, 0, 0.32) : 0;
+      front = Math.max(front, z);
+      bottom = Math.min(bottom, y + dy * weight);
+      if (fx === Fx.Plug) {
+        pin = Math.max(pin, x);
+        loosePin = Math.max(loosePin, x + dx * weight);
+      }
+      if (fx === Fx.Lead && t === 1) far = Math.max(far, x + dx * weight);
+    }
+    expect(front).toBeLessThan(0.08);
+    expect(bottom).toBeGreaterThanOrEqual(0.8);
+    expect(bottom).toBeLessThan(0.801);
+    expect(pin).toBeGreaterThan(1.0135);
+    expect(loosePin).toBeLessThan(1.006);
+    expect(far).toBeCloseTo(1.177, 4);
+  });
   it('joins the surface and normals across a pipe elbow without internal caps', () => {
     const b = new Mesh(new Atlas(false));
     b.wire(

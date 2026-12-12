@@ -9,19 +9,28 @@ import { GlyphAtlas } from '../tui/atlas';
 import type { DamageSpan, FrameDamage } from '../tui/damage';
 import type { GridMetrics } from '../tui/grid';
 import type { TuiTheme } from '../tui/palette';
-import type { Renderer, RenderStats } from './types';
+import type { CrtSettings, HudFrame, Renderer, RenderStats } from './types';
+import type { TerminalPass } from './crt';
 
 export class Canvas2DRenderer implements Renderer {
   readonly name = 'canvas2d' as const;
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
+  private output: CanvasRenderingContext2D | null = null;
+  private film?: WebGL2RenderingContext;
   private metrics: GridMetrics | null = null;
   private theme: TuiTheme | null = null;
   private atlas: GlyphAtlas | null = null;
 
+  constructor(private readonly crt: TerminalPass) {}
+
   attach(canvas: HTMLCanvasElement, metrics: GridMetrics, theme: TuiTheme): boolean {
-    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
-    if (!ctx) return false;
+    this.output = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    // Keep an unmodified grid for incremental damage, including under menus.
+    const ctx = document.createElement('canvas').getContext('2d', { alpha: false });
+    if (!ctx || !this.output) return false;
+    const fx = document.createElement('canvas').getContext('webgl2', { alpha: true, antialias: false, depth: false });
+    if (fx && this.crt.attach(fx)) this.film = fx;
     this.canvas = canvas;
     this.ctx = ctx;
     this.theme = theme;
@@ -31,9 +40,10 @@ export class Canvas2DRenderer implements Renderer {
 
   resize(metrics: GridMetrics): void {
     this.metrics = metrics;
-    if (this.canvas) {
-      this.canvas.width = metrics.pixelW;
-      this.canvas.height = metrics.pixelH;
+    for (const surface of [this.canvas, this.ctx?.canvas, this.film?.canvas]) {
+      if (!surface) continue;
+      surface.width = metrics.pixelW;
+      surface.height = metrics.pixelH;
     }
     this.atlas = new GlyphAtlas(metrics.cellW, metrics.cellH, metrics.dpr);
   }
@@ -171,7 +181,22 @@ export class Canvas2DRenderer implements Renderer {
     };
   }
 
+  present(settings: CrtSettings, now: number, trace: number, hud?: HudFrame) {
+    if (!this.output || !this.ctx || !this.theme) return;
+    this.output.drawImage(this.ctx.canvas, 0, 0);
+    if (hud) this.output.drawImage(hud.pixels, 0, this.output.canvas.height - hud.pixels.height);
+    const gl = this.film;
+    if (!gl || !settings.enabled) return;
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.crt.render(settings, this.theme, now, trace);
+    this.output.drawImage(gl.canvas, 0, 0);
+  }
+
   dispose(): void {
+    this.film = undefined;
+    this.output = null;
     this.atlas?.clearTintCache();
     this.atlas = null;
     this.ctx = null;

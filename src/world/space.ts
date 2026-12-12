@@ -64,7 +64,10 @@ export function direction(p: Pose, point: Vec) {
 export const chair = (): Pose => ({ eye: desk(-0.44, 1.58, 1.37), yaw: deskAngle + 0.19, pitch: -0.26 });
 export const seat = (): Pose => ({ eye: desk(0, 1.235, 0.803), yaw: deskAngle, pitch: -0.135 });
 export const focus = (): Pose => ({ eye: desk(0, 1.165, 0.366), yaw: deskAngle, pitch: 0 });
-export const speaker = (): Pose => ({ eye: desk(0.902, 1.14, 0.638), yaw: deskAngle + 0.228, pitch: -0.382 });
+// The return jack faces the space between the telemetry screen and the right cabinet.
+export const speakerJack: Vec = [1.006, 0.85, 0.026];
+export const speakerTravel = rotate([-0.029, -0.0408, 0], deskAngle);
+export const speaker = (): Pose => ({ eye: desk(0.766, 1.064, 0.438), yaw: deskAngle + 0.51, pitch: -0.44 });
 // The visible portion of the curved tube has to project to the native grid at the end of the move.
 export function tubeRect(aspect: number) {
   const r = aspect / 1.53935;
@@ -100,7 +103,8 @@ export function approach(from: Pose, t: number) {
 export type Bounds = { center: Vec; size: Vec; angle: number };
 export const bounds = (center: Vec, size: Vec, angle = 0): Bounds => ({ center, size, angle });
 export const blockers = [
-  bounds(desk(0.13, 0.5, 0.014), [2.62, 1, 0.95], deskAngle),
+  // The picking ray must pass above the tabletop to reach the side jack.
+  bounds(desk(0.13, 0.4, 0.014), [2.62, 0.8, 0.95], deskAngle),
   bounds(desk(0, 0.5, 0.91), [0.55, 1, 0.57], deskAngle),
   bounds([-3.64, 0.52, 0.52], [0.76, 1.04, 3.35]),
   bounds([-2.63, 0.37, 2.24], [2.43, 0.74, 1.41]),

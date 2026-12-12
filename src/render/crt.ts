@@ -1,5 +1,6 @@
 import { hexToRgbaFloats, type TuiTheme } from '../tui/palette';
-import type { CrtSettings } from './types';
+import { HudTexture } from './hudTexture';
+import type { CrtSettings, HudFrame } from './types';
 
 const CRT_VERT = `#version 300 es
 precision highp float;
@@ -17,6 +18,8 @@ const CRT_FRAG = `#version 300 es
 precision highp float;
 
 uniform vec2 uResolution;
+uniform sampler2D uControls;
+uniform int uControlHeight;
 uniform float uScanlines;
 uniform float uPitch;
 uniform float uGrain;
@@ -63,12 +66,18 @@ void main() {
     uLineInk * (scan * uTint * 1.4 + glitchAdd * 0.55) * remaining +
     vec3(max(grain, 0.0));
 
-  fragColor = vec4(clamp(rgb, 0.0, 1.0), alpha);
+  vec4 control = vec4(0.);
+  if (int(p.y) < uControlHeight) {
+    control = texelFetch(uControls, ivec2(int(p.x), uControlHeight - 1 - int(p.y)), 0);
+    // Keep fine lettering readable at the lower corners of the tube.
+    alpha *= 1. - control.a * .55;
+  }
+  float cover = control.a * (1. - alpha);
+  fragColor = vec4(clamp(rgb + control.rgb * cover, 0., 1.), alpha + cover);
 }
 `;
 
-export class CrtOverlayRenderer {
-  private canvas: HTMLCanvasElement | null = null;
+export class TerminalPass {
   private gl: WebGL2RenderingContext | null = null;
   private prog: WebGLProgram | null = null;
   private vao: WebGLVertexArrayObject | null = null;
@@ -80,22 +89,14 @@ export class CrtOverlayRenderer {
   private uTint: WebGLUniformLocation | null = null;
   private uInk: WebGLUniformLocation | null = null;
   private uMotion: WebGLUniformLocation | null = null;
+  private controls?: HudTexture;
+  private uHeight: WebGLUniformLocation | null = null;
 
   private lastGrainTick = 0;
   private grainSeed = 1;
   private glitchSurge = 0;
 
-  attach(canvas: HTMLCanvasElement): boolean {
-    this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', {
-      alpha: true,
-      premultipliedAlpha: true,
-      antialias: false,
-      depth: false,
-      stencil: false,
-    });
-    if (!gl) return false;
-
+  attach(gl: WebGL2RenderingContext): boolean {
     const vs = gl.createShader(gl.VERTEX_SHADER);
     const fs = gl.createShader(gl.FRAGMENT_SHADER);
     if (!vs || !fs) return false;
@@ -132,32 +133,27 @@ export class CrtOverlayRenderer {
     this.uTint = gl.getUniformLocation(prog, 'uTint');
     this.uInk = gl.getUniformLocation(prog, 'uLineInk');
     this.uMotion = gl.getUniformLocation(prog, 'uMotion');
+    this.uHeight = gl.getUniformLocation(prog, 'uControlHeight');
+    gl.useProgram(prog);
+    gl.uniform1i(gl.getUniformLocation(prog, 'uControls'), 0);
+    gl.activeTexture(gl.TEXTURE0);
+    this.controls = new HudTexture(gl);
     return true;
-  }
-
-  resize(pixelW: number, pixelH: number): void {
-    if (!this.canvas) return;
-    this.canvas.width = pixelW;
-    this.canvas.height = pixelH;
-    this.gl?.viewport(0, 0, pixelW, pixelH);
   }
 
   triggerGlitchSurge(strength = 0.85): void {
     this.glitchSurge = Math.max(this.glitchSurge, Math.min(1, strength));
   }
 
-  render(settings: CrtSettings, theme: TuiTheme, nowMs: number, traceRatio = 0): void {
+  render(settings: CrtSettings, theme: TuiTheme, nowMs: number, traceRatio: number, hud?: HudFrame): void {
     const gl = this.gl;
-    const canvas = this.canvas;
-    if (!canvas || !gl || !this.prog || !this.vao) return;
+    if (!gl || !this.prog || !this.vao || (!settings.enabled && !hud)) return;
+    gl.useProgram(this.prog);
+    gl.activeTexture(gl.TEXTURE0);
+    this.controls!.bind(hud);
+    gl.uniform1i(this.uHeight, hud?.pixels.height ?? 0);
 
-    if (!settings.enabled) {
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      return;
-    }
-
-    const reduced = settings.reducedMotion;
+    const reduced = settings.reducedMotion || !settings.enabled;
     const grainRate = reduced ? 0 : settings.grainRate;
     if (grainRate > 0 && nowMs - this.lastGrainTick >= 1000 / grainRate) {
       this.lastGrainTick = nowMs;
@@ -190,21 +186,23 @@ export class CrtOverlayRenderer {
           : theme.fg[1];
     const [ir, ig, ib] = hexToRgbaFloats(inkHex);
 
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.prog);
-    gl.uniform2f(this.uRes, canvas.width, canvas.height);
-    gl.uniform1f(this.uScan, settings.scanlines / 100);
+    gl.uniform2f(this.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    gl.uniform1f(this.uScan, settings.enabled ? settings.scanlines / 100 : 0);
     gl.uniform1f(this.uPitch, settings.pitch * (window.devicePixelRatio || 1));
     gl.uniform1f(this.uGrain, reduced ? 0 : settings.grain / 100);
-    gl.uniform1f(this.uVig, settings.vignette / 100);
+    gl.uniform1f(this.uVig, settings.enabled ? settings.vignette / 100 : 0);
     gl.uniform1f(this.uTint, settings.tint / 100);
     gl.uniform3f(this.uInk, ir, ig, ib);
     gl.uniform3f(this.uMotion, this.grainSeed, glitchY, glitchAmp);
 
+    // Composite onto the freshly rendered grid, never onto the CRT texture
+    // inside the apartment or the browser's previous frame.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
   }
 
   dispose(): void {
@@ -212,10 +210,11 @@ export class CrtOverlayRenderer {
     if (gl) {
       if (this.prog) gl.deleteProgram(this.prog);
       if (this.vao) gl.deleteVertexArray(this.vao);
+      if (this.controls) gl.deleteTexture(this.controls.texture);
     }
     this.gl = null;
     this.prog = null;
     this.vao = null;
-    this.canvas = null;
+    this.controls = undefined;
   }
 }

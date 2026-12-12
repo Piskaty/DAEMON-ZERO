@@ -24,6 +24,7 @@ import {
   seat,
   focus,
   speaker,
+  speakerJack,
   tween,
   lerp,
   cross,
@@ -32,6 +33,9 @@ import { Soundscape } from './sound';
 import { pin, missing, delivery, civic, hasCoda, coda, codaKey, coffee, sip, clock, witness } from './story';
 import { nightLines } from '../game/investigation';
 import { advance, apartment, stations, locations, lights, trains, type Place } from './state';
+import { BG, FG } from '../tui/palette';
+import { caption, font, panel } from '../ui/hud';
+import type { HudFrame } from '../render/types';
 import { type Frame, Renderer4B, ScenePrograms } from './renderer';
 
 function target(id: string, center: Vec, size: Vec, reach = 1.6, angle = 0): Target {
@@ -51,7 +55,7 @@ export const targets = [
   target('door', [2.811, 1.206, 2.884], [1.271, 2.386, 0.253]),
   target('fuse', [3.776, 1.647, 2.867], [0.411, 0.588, 0.33]),
   target('drawer', desk(0.98, 0.31, 0.464), [0.514, 0.562, 0.169], 1.86, deskAngle),
-  target('plug', desk(1.09, 0.974, 0.178), [0.21, 0.331, 0.274], 1.79, deskAngle),
+  target('plug', desk(1.048, 0.94, 0.012), [0.222, 0.285, 0.19], 1.79, deskAngle),
   target('feed', desk(0.749, 1.246, -0.079), [0.479, 0.615, 0.169], 1.88, deskAngle),
   target('phones', desk(-0.238, 0.963, 1.218), [0.269, 0.439, 0.239], 1.46, deskAngle),
   target('lamp', desk(-0.787, 1.18, 0.08), [0.48, 0.88, 0.42], 1.68, deskAngle),
@@ -940,7 +944,7 @@ export class Walk {
           n.cable();
           this.delayed = [];
           this.echo = [];
-          this.roomSound.play('plug', desk(1, 0.9, 0.16));
+          this.roomSound.play('plug', desk(...speakerJack));
         }
         if (age > 1.41) this.pulling = undefined;
       }
@@ -1136,10 +1140,15 @@ export class Walk {
       header = this.panel;
       hint = this.choice;
     }
-    // The touch canvas lays out these same live captions around the thumb controls.
+    // On touchscreens these captions are arranged around the controls.
+    const theme = this.g.activeTheme,
+      { fg, bg } = theme;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (this.touchMode) this.captions = { header, title, hit };
     const key = JSON.stringify([
       this.touchMode,
+      theme.id,
+      dpr,
       w,
       h,
       header,
@@ -1148,56 +1157,41 @@ export class Walk {
       this.hidden,
       this.paused,
       this.dir,
+      s.dot && !!name,
       s.dot,
       this.loopback && [n.offline, n.notes, this.echo],
     ]);
     if (this.uiKey === key) return false;
     this.uiKey = key;
-    this.ui.width = w;
-    this.ui.height = h;
-    if (this.hidden && !this.paused) return true;
-    const c = this.ui.getContext('2d')!;
-    c.font = '13px "JetBrains Mono", monospace';
-    c.textAlign = 'center';
-    c.shadowColor = '#000';
-    c.shadowBlur = 6;
-    function label(msg: string, y: number, color: string) {
-      if (!msg) return;
-      const lines: string[] = [];
-      const max = Math.min(w - 64, 804);
-      let line = '';
-      for (const token of msg.split(' ')) {
-        if (c.measureText(line + ' ' + token).width > max && line) {
-          lines.push(line);
-          line = '';
-        }
-        line += line ? ' ' + token : token;
-      }
-      if (line) lines.push(line);
-      const W = Math.min(w - 26, Math.max(...lines.map((v) => c.measureText(v).width)) + 36);
-      const offset = y > h / 2 ? lines.length - 1 : 0;
-      c.fillStyle = 'rgba(6,14,17,.88)';
-      c.fillRect((w - W) / 2, y - 22 - offset * 18, W, 33 + (lines.length - 1) * 18);
-      c.fillStyle = color;
-      for (const [i, t] of lines.entries()) c.fillText(t, w / 2, y + (i - offset) * 18, W - 22);
+    const pw = Math.round(w * dpr),
+      ph = Math.round(h * dpr);
+    if (this.ui.width !== pw || this.ui.height !== ph) {
+      this.ui.width = pw;
+      this.ui.height = ph;
     }
+    const c = this.ui.getContext('2d')!;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    if (this.hidden && !this.paused) return true;
+    const width = Math.min(w - 26, 840);
     if (this.paused) {
-      c.fillStyle = 'rgba(2,9,13,.44)';
+      c.fillStyle = bg[BG.VOID] + '88';
       c.fillRect(0, 0, w, h);
-      label('4B    /    ' + clock(n) + '    /    PAUSED', h / 2 - 24, '#c6f4ce');
-      if (!this.touchMode) label('Esc    Resume', h / 2 + 24, '#e6dcc0');
+      caption(c, '4B   /   ' + clock(n) + '   /   PAUSED', w / 2, h / 2 - 43, width, 'title', theme);
+      if (!this.touchMode) caption(c, 'Esc    Resume', w / 2, h / 2 + 41, width, 'keys', theme);
       return true;
     }
     if (this.loopback && !this.dir && !this.pulling) {
       const W = Math.min(465, w - 30),
         left = (w - W) * 0.5;
-      c.fillStyle = 'rgba(4,13,16,.91)';
-      c.fillRect(left, 56, W, 100);
+      panel(c, left, 56, W, 100, bg[BG.VOID] + 'ee', fg[FG.BODY] + '42');
+      c.font = font(13, false);
+      c.textBaseline = 'alphabetic';
       c.textAlign = 'left';
       for (const [i, name] of ['LOCAL', 'MAYA', 'ARCHITECT'].entries()) {
         const notes = i === 1 ? this.echo : n.notes,
           y = 76 + 31 * i;
-        c.fillStyle = c.strokeStyle = ['#e4d7b4', '#75eae2', '#ff8a62'][i]!;
+        c.fillStyle = c.strokeStyle = [fg[FG.BRIGHT], fg[FG.CYAN], fg[FG.ACCENT_ALT]][i]!;
         c.fillText(name, left + 11, y + 4);
         c.fillText(
           i === 1 && (n.offline || n.signalSolved)
@@ -1227,21 +1221,21 @@ export class Walk {
       c.textAlign = 'center';
     }
     if (!this.dir && !this.panel && !this.loopback && this.t !== 2.05 && s.dot) {
-      c.fillStyle = '#fffbdf';
+      c.fillStyle = name ? fg[FG.ACCENT] : fg[FG.BRIGHT];
       c.beginPath();
       c.arc(w / 2, h / 2, 1.7, 0, 6.29);
       c.fill();
     }
     if (this.touchMode) return true;
-    if (!this.dir)
-      label(header, h - 81 - 18 * Math.floor((hint.length * 8) / Math.max(1, w - 64)), '#e6dcc0');
-    label(hint, h - 37, hit ? '#fbdc95' : '#d6dddb');
-    label(title, 34, '#c6f4ce');
+    const top = caption(c, hint, w / 2, h - 24, width, 'keys', theme);
+    if (!this.dir) caption(c, header, w / 2, top - 9, width, 'speech', theme);
+    caption(c, title, w / 2, 12, width, 'title', theme);
     return true;
   }
-  render() {
+  render(controls?: (base: HTMLCanvasElement, changed: boolean) => HudFrame | undefined) {
     const changed = this.paint();
-    this.gpu!.draw(this.g.night, this.s, this.f, this.ui, changed);
+    const hud = controls?.(this.ui, changed);
+    this.gpu!.draw(this.g.night, this.s, this.f, hud ?? { pixels: this.ui, changed });
   }
   private cancelLoad() {
     this.compiling?.dispose();

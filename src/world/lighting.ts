@@ -1,4 +1,4 @@
-import { lantern } from './space';
+import { lantern, speakerJack, speakerTravel } from './space';
 import { voxels } from './mesh';
 
 // Material functions for the visible room and its planar reflection.
@@ -139,6 +139,19 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    ambient+=vec3(.066,.024,.004)*power.w/(.061+dot(bulbDelta,bulbDelta));
  }
  vec3 result=energy*tungsten*surfaceLight(d,n,v,diffuse,f0,max(.31,rough));
+ // Light from the telemetry screen catches the side jack and rubber sleeve.
+ // Use its live, mip-filtered colour, including the amber alarm state.
+ vec2 local=vec2(.79,-.051)-deskPos;
+ vec3 feed=vec3(local.x,1.083-P.y,local.y);
+ float dist2=dot(feed,feed);
+ if(dist2<.39 && local.y<0. && off<1.){
+   feed.xz=transpose(deskBasis)*local;
+   vec3 tint=textureLod(scope,vec2(.5),8.).rgb;
+   float spill=(1.-off)*smoothstep(.0,.105,-local.y)*(1.-smoothstep(.1,.39,dist2));
+   vec3 light=tint*(.48*spill/(.083+dist2));
+   result+=light*surfaceLight(feed,n,v,diffuse,f0,max(.46,rough));
+   ambient+=light*.22;
+ }
  // The wall lamps are shielded from above. Model their length by using
  // the nearest point of each fitting for the specular lobe.
  vec3 kd=vec3(-3.71,1.726,P.z<.2?clamp(P.z,-.64,-.09):clamp(P.z,.51,1.06))-P;
@@ -161,7 +174,14 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    vec2 a=max(abs(deskPos-vec2(0.,-.16))-vec2(.237,.2),vec2(0.));
    vec2 k=max(abs(deskPos-vec2(0.,.333))-vec2(.306,.106),vec2(0.));
    float edge=min(min(length(a),length(k)),min(length(deskPos-vec2(-.902,-.018))-.104,length(deskPos-vec2(-.482,-.007))-.073));
+   vec2 speaker=abs(deskPos-vec2(1.085,-.007))-vec2(.0715,.0875);
+   edge=min(edge,max(speaker.x,speaker.y));
    ao*=.38+.62*smoothstep(-.02,.087,edge);
+   // The copper collar makes contact only at the end of the pull.
+   vec2 jack=vec2(${speakerJack[0]},${speakerJack[2]})+deskBasis*vec2(${speakerTravel[0]},${speakerTravel[2]});
+   vec2 pin=deskPos-jack;
+   pin.x-=clamp(pin.x,-.032,.006);
+   ao*=1.-.72*smoothstep(.72,.93,cable)*(1.-smoothstep(.003,.019,length(pin)));
  }
  result*=.48+.52*ao;
  result+=diffuse*(ambient*ao+direct*(.46+.54*ao));

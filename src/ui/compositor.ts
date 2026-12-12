@@ -2,7 +2,6 @@ import { Walk } from '../world/walk';
 import { NightCanvas } from './nightCanvas';
 import { sharedTsEngine } from '../langs/tsEngine';
 import { GameEngine } from '../game/store';
-import { CrtOverlayRenderer } from '../render/crt';
 import { RendererManager } from '../render/manager';
 import { AmbientVoidField } from '../tui/ambient';
 import { FrameDamageTracker } from '../tui/damage';
@@ -29,7 +28,6 @@ import { computeWorkspaceLayout } from './workspaceLayout';
 export class TuiCompositor {
   readonly game: GameEngine;
   private readonly stageEl: HTMLElement;
-  private readonly crtCanvas: HTMLCanvasElement;
   private readonly imeInput: HTMLTextAreaElement;
 
   private metrics: GridMetrics;
@@ -37,7 +35,6 @@ export class TuiCompositor {
   private readonly damage = new FrameDamageTracker();
   private readonly hits = new HitTestRegistry();
   private readonly renderer = new RendererManager();
-  private readonly crt = new CrtOverlayRenderer();
   private readonly transitions = new TransitionController();
   private readonly ambient = new AmbientVoidField();
   private readonly fx = new VisualFxController();
@@ -70,12 +67,10 @@ export class TuiCompositor {
 
   constructor(
     stageEl: HTMLElement,
-    crtCanvas: HTMLCanvasElement,
     imeInput: HTMLTextAreaElement,
     opts?: { skipBoot?: boolean; persist?: boolean },
   ) {
     this.stageEl = stageEl;
-    this.crtCanvas = crtCanvas;
     this.imeInput = imeInput;
 
     this.game = new GameEngine({ skipBoot: opts?.skipBoot, persist: opts?.persist });
@@ -107,7 +102,7 @@ export class TuiCompositor {
       this.dirty = true;
     };
     this.game.onGlitchSurge = (strength: number) => {
-      this.crt.triggerGlitchSurge(strength);
+      this.renderer.terminal.triggerGlitchSurge(strength);
       this.dirty = true;
     };
     this.game.onThemeChanged = (theme) => {
@@ -139,8 +134,6 @@ export class TuiCompositor {
 
   start(): void {
     this.renderer.attach(this.stageEl, this.metrics, this.game.activeTheme, this.game.renderMode);
-    this.crt.attach(this.crtCanvas);
-    this.crt.resize(this.metrics.pixelW, this.metrics.pixelH);
 
     this.detachInput = this.input.attach();
     this.touch.attach();
@@ -217,7 +210,6 @@ export class TuiCompositor {
     this.fb.resize(next.cols, next.rows);
     this.damage.invalidate();
     this.renderer.resize(next);
-    this.crt.resize(next.pixelW, next.pixelH);
     this.dirty = true;
   }
 
@@ -448,7 +440,6 @@ export class TuiCompositor {
     if (grid && this.world.loading) return;
     if (inWorld !== this.showingWorld) {
       this.showingWorld = inWorld;
-      this.crtCanvas.style.visibility = inWorld ? 'hidden' : '';
       this.stageEl.style.cursor = inWorld ? 'none' : '';
       this.hits.clear();
       this.damage.invalidate();
@@ -510,26 +501,17 @@ export class TuiCompositor {
         }
         this.syncBodyDataset();
       }
-      this.world.render();
-      this.touch.draw();
+      this.world.render(this.touch.draw);
       return;
     }
-    if (this.dirty) {
+    const hud = this.touch.draw();
+    if (this.dirty || hud?.changed) {
       this.dirty = false;
       this.compose(nowMs);
       const dmg = this.damage.diff(this.fb);
-      if (this.fb.scene || dmg.full || dmg.changedCells > 0 || dmg.hasSwatches) {
-        this.renderer.render(this.fb, dmg);
-      }
-      this.crt.render(
-        this.game.crtSettings,
-        this.game.activeTheme,
-        nowMs,
-        this.game.defense.trace / 100,
-      );
+      this.renderer.render(this.fb, dmg, this.game.crtSettings, nowMs, this.game.defense.trace / 100, hud);
       this.syncBodyDataset();
     }
-    this.touch.draw();
   }
 
   /**
@@ -575,10 +557,7 @@ export class TuiCompositor {
 
     this.damage.invalidate();
     const dmg = this.damage.diff(this.fb);
-    if (this.fb.scene || dmg.full || dmg.changedCells > 0 || dmg.hasSwatches) {
-      this.renderer.render(this.fb, dmg);
-    }
-    this.crt.render(this.game.crtSettings, this.game.activeTheme, nowMs, this.game.defense.trace / 100);
+    this.renderer.render(this.fb, dmg, this.game.crtSettings, nowMs, this.game.defense.trace / 100);
   }
 
   dispose(): void {
@@ -592,6 +571,5 @@ export class TuiCompositor {
     this.detachPointer?.();
     lofiMusic.setSilence(false);
     this.renderer.dispose();
-    this.crt.dispose();
   }
 }

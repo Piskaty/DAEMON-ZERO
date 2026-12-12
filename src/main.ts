@@ -4,12 +4,11 @@ import './index.css';
 import { TuiCompositor } from './ui/compositor';
 
 const stage = document.querySelector<HTMLElement>('.tui-stage')!;
-const crt = stage.querySelector('canvas')!;
 const ime = stage.querySelector('textarea')!;
 const skipBoot = new URLSearchParams(location.search).get('autostart') === '1';
 // Optional local review of verified saves from the campaign solver. Never touch the player's storage.
 const review = import.meta.env.DEV && new URLSearchParams(location.search).get('review4b');
-const game = new TuiCompositor(stage, crt, ime, { skipBoot, persist: review ? false : undefined });
+const game = new TuiCompositor(stage, ime, { skipBoot, persist: review ? false : undefined });
 async function start() {
   if (import.meta.env.DEV && review) {
     const fixtures = import.meta.glob<string>('../coverage/review4b/*.txt', {
