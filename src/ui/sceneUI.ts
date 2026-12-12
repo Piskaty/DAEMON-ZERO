@@ -31,6 +31,7 @@ export const pad = (v: number) => String(v).padStart(2, '0');
 // Immediate-mode scene widgets. Layout, focus and hit tests all use terminal cells.
 // A small viewport is a movable window onto the same layout, never a scaled bitmap.
 export class SceneUI {
+  touchMode = false;
   fb!: AsciiFramebuffer;
   private overscan?: AsciiFramebuffer;
   private art?: HTMLCanvasElement;
@@ -285,6 +286,7 @@ export class SceneUI {
       .slice(0, Math.max(0, available));
     if (!value) return;
     f.buf.insertText(value);
+    this.reveal = true;
     f.change?.();
     this.g.markDirty();
   }
@@ -295,9 +297,14 @@ export class SceneUI {
     c.run(x, y);
     this.g.markDirty();
   }
-  private pan(dx: number, dy: number) {
+  pan(dx: number, dy: number) {
+    const x = this.offsetX, y = this.offsetY;
     this.offsetX = clamp(this.offsetX + dx, 0, this.w - this.target.cols);
     this.offsetY = clamp(this.offsetY + dy, 0, this.h - this.target.rows);
+    return this.offsetX !== x || this.offsetY !== y;
+  }
+  revealField() {
+    if (this.editing) this.reveal = true;
   }
   // Return false for native text composition and clipboard events.
   key(e: KeyboardEvent): boolean {
@@ -543,7 +550,7 @@ export class SceneUI {
     ] as const;
     const size = Math.min(12, Math.floor(cols / 4));
     if (cols > 65)
-      out.drawAlignedText(size * 2, row, cols - size * 4, 'Pan view · PgUp / PgDn', 'center', FG.MUTED);
+      out.drawAlignedText(size * 2, row, cols - size * 4, this.touchMode ? 'Swipe to pan' : 'Pan view · PgUp / PgDn', 'center', FG.MUTED);
     buttons.forEach(([id, label, dx, dy, enabled], i) => {
       const x = i < 2 ? i * size : cols - (4 - i) * size;
       const hot = enabled && this.hot('pan-' + id);

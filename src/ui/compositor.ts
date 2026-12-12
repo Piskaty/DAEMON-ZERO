@@ -18,6 +18,8 @@ import { renderContextPane } from './contextPane';
 import { renderEditorPane } from './editorPane';
 import { renderExplorerPane } from './explorerPane';
 import { InputRouter } from './inputRouter';
+import { TouchController } from './touch';
+import { dockHeight } from './touchLayout';
 import { renderActiveModal } from './modals';
 import { renderShellPane } from './shellPane';
 import { renderStatusRail } from './statusRail';
@@ -40,12 +42,13 @@ export class TuiCompositor {
   private readonly ambient = new AmbientVoidField();
   private readonly fx = new VisualFxController();
   private readonly input: InputRouter;
+  private readonly touch: TouchController;
   private readonly scenes: NightCanvas;
   private readonly world: Walk;
   private showingWorld = false;
+  private dock = 0;
   private readonly inertHits = new HitTestRegistry();
   private lastSceneMs = 0;
-  private detachBeforeKey: (() => void) | null = null;
 
   private rafId = 0;
   private resizeObserver: ResizeObserver | null = null;
@@ -86,7 +89,12 @@ export class TuiCompositor {
 
     this.world = new Walk(this.game);
     this.scenes = new NightCanvas(this.game.night);
-    this.input = new InputRouter(this.game, this.imeInput, this.scenes);
+    this.input = new InputRouter(this.game, this.imeInput, this.scenes, this.beforeKey);
+    this.touch = new TouchController(
+      stageEl, this.game, this.world, this.scenes, this.hits, this.input,
+      () => this.metrics, () => this.handleResize(),
+      () => { if (this.fx.hasActiveTitleCard(performance.now())) this.fx.dismissTitleCard(); },
+    );
 
     // Wire GameEngine visual hooks
     this.game.onDirty = () => {
@@ -135,24 +143,8 @@ export class TuiCompositor {
     this.crt.resize(this.metrics.pixelW, this.metrics.pixelH);
 
     this.detachInput = this.input.attach();
+    this.touch.attach();
     this.detachPointer = this.attachPointerListeners();
-    const onBeforeKey = (event: KeyboardEvent) => {
-      if (this.world.key(event)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        this.dirty = true;
-        return;
-      }
-      // A shortcut can arrive before the first animation frame of a new scene.
-      // Refresh the hit list before the router dispatches it to the old controls.
-      if (!this.world.active && this.dirty && this.scenes.active) this.compose(performance.now());
-      if (this.fx.hasActiveTitleCard(performance.now())) {
-        this.fx.dismissTitleCard();
-        this.dirty = true;
-      }
-    };
-    window.addEventListener('keydown', onBeforeKey, { capture: true });
-    this.detachBeforeKey = () => window.removeEventListener('keydown', onBeforeKey, { capture: true });
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.stageEl);
@@ -188,20 +180,40 @@ export class TuiCompositor {
     });
   }
 
+  private beforeKey = (event: KeyboardEvent): boolean => {
+    if (this.world.key(event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.dirty = true;
+      return true;
+    }
+    // A shortcut can arrive before the first animation frame of a new scene.
+    if (!this.world.active && this.dirty && this.scenes.active) this.compose(performance.now());
+    if (this.fx.hasActiveTitleCard(performance.now())) {
+      this.fx.dismissTitleCard();
+      this.dirty = true;
+    }
+    return false;
+  };
+
   private handleResize(): void {
     const rect = this.stageEl.getBoundingClientRect();
-    const w = Math.max(320, rect.width || window.innerWidth);
-    const h = Math.max(240, rect.height || window.innerHeight);
-    const next = computeGridMetrics(w, h, window.devicePixelRatio || 1);
+    const w = rect.width || window.innerWidth;
+    const h = rect.height || window.innerHeight;
+    this.dock = this.touch.enabled ? dockHeight(h, this.game.modal) : 0;
+    const next = computeGridMetrics(w, h, window.devicePixelRatio || 1, this.dock);
     if (
       next.cols === this.metrics.cols &&
       next.rows === this.metrics.rows &&
+      next.cellH === this.metrics.cellH &&
+      next.offsetY === this.metrics.offsetY &&
       next.pixelW === this.metrics.pixelW &&
       next.pixelH === this.metrics.pixelH
     ) {
       return;
     }
     this.metrics = next;
+    if (this.touch.enabled && this.game.activeBuffer) this.game.activeBuffer.cursorNeedsReveal = true;
     this.fb.resize(next.cols, next.rows);
     this.damage.invalidate();
     this.renderer.resize(next);
@@ -218,7 +230,7 @@ export class TuiCompositor {
     };
 
     const onMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0) return;
+      if (this.touch.enabled || e.button !== 0) return;
       this.isPointerDown = true;
       lofiMusic.unlockFromGesture();
       this.scenes.gesture();
@@ -239,6 +251,7 @@ export class TuiCompositor {
     };
 
     const onMouseMove = (e: MouseEvent) => {
+      if (this.touch.enabled) return;
       if (this.world.move(e)) return;
       const { col, row } = getCell(e);
       if (this.isPointerDown && activeDrag?.onDrag) {
@@ -254,6 +267,7 @@ export class TuiCompositor {
     };
 
     const onMouseUp = () => {
+      if (this.touch.enabled) return;
       this.world.release();
       this.isPointerDown = false;
       activeDrag = null;
@@ -292,7 +306,7 @@ export class TuiCompositor {
         : 'desk';
     if (ds.scene !== scene) {
       ds.scene = scene;
-      this.input.focusIme();
+      if (!this.touch.enabled) this.input.focusIme();
     }
     ds.state =
       this.game.modal === 'boot'
@@ -326,12 +340,20 @@ export class TuiCompositor {
       fb.rows,
       this.game.layout,
       this.game.explorerVisible,
+      this.touch.enabled ? this.game.activePane : undefined,
     );
 
     if (this.game.modal === 'boot') {
       renderActiveModal(fb, hits, this.game, this.cursorVisible);
     } else {
-      renderTopBar(
+      if (this.touch.enabled) {
+        const n = this.game.night;
+        const status = n.clockLabel + '   TRACE ' + Math.round(this.game.defense.trace) + '% ';
+        if (layout.topBar.h) {
+          fb.drawText(1, 0, this.game.mission.codeName, FG.BRIGHT, BG.VOID, ATTR_BOLD, fb.cols - status.length - 2);
+          fb.drawText(fb.cols - status.length, 0, status, FG.CYAN, BG.VOID, ATTR_BOLD);
+        }
+      } else renderTopBar(
         fb,
         hits,
         layout.topBar,
@@ -347,12 +369,16 @@ export class TuiCompositor {
       if (layout.editor) {
         renderEditorPane(fb, hits, layout.editor, this.game, this.cursorVisible);
       }
-      renderShellPane(fb, hits, layout.shell, this.game, this.cursorVisible);
+      if (!this.touch.enabled || this.game.activePane === 'shell') {
+        renderShellPane(fb, hits, layout.shell, this.game, this.cursorVisible);
+      }
       if (layout.context) {
         renderContextPane(fb, hits, layout.context, this.game, nowMs);
       }
 
-      renderStatusRail(fb, layout.statusRail, this.game, this.cursorVisible);
+      if (layout.statusRail.h || this.game.exMode) {
+        renderStatusRail(fb, layout.statusRail, this.game, this.cursorVisible, this.touch.enabled);
+      }
     }
 
     // Subtle music-style-matched ambient backdrop in unoccupied void/well cells
@@ -382,6 +408,8 @@ export class TuiCompositor {
     }
 
     if (!monitor && this.game.modal !== 'none' && this.game.modal !== 'boot') {
+      // Only the modal owns touch targets while it is open.
+      if (this.touch.enabled) hits.clear();
       renderActiveModal(fb, hits, this.game, this.cursorVisible);
     }
 
@@ -410,6 +438,9 @@ export class TuiCompositor {
 
     // Step game simulation (boot timer, live packet bus, active defense sweeps)
     this.game.tick(dtMs);
+    if (this.touch.enabled && this.dock !== dockHeight(this.metrics.viewportH, this.game.modal)) {
+      this.handleResize();
+    }
     const grid = this.renderer.gridGL;
     const inWorld = this.world.update(grid?.context ?? null, delta);
     // Keep the last boot frame during a direct restore. Showing the
@@ -480,6 +511,7 @@ export class TuiCompositor {
         this.syncBodyDataset();
       }
       this.world.render();
+      this.touch.draw();
       return;
     }
     if (this.dirty) {
@@ -497,6 +529,7 @@ export class TuiCompositor {
       );
       this.syncBodyDataset();
     }
+    this.touch.draw();
   }
 
   /**
@@ -552,11 +585,11 @@ export class TuiCompositor {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     this.resizeObserver?.disconnect();
+    this.touch.dispose();
     this.world.dispose();
     this.scenes.dispose();
     this.detachInput?.();
     this.detachPointer?.();
-    this.detachBeforeKey?.();
     lofiMusic.setSilence(false);
     this.renderer.dispose();
     this.crt.dispose();

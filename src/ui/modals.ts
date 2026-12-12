@@ -433,8 +433,8 @@ function renderPaletteModal(
   game: GameEngine,
   cursorVisible: boolean,
 ): void {
-  const w = Math.min(76, Math.max(46, fb.cols - 8));
-  const h = Math.min(24, Math.max(14, fb.rows - 6));
+  const w = Math.min(fb.cols, 76, Math.max(46, fb.cols - 8));
+  const h = Math.min(fb.rows, 24, Math.max(14, fb.rows - 6));
   const col = Math.floor((fb.cols - w) / 2);
   const row = Math.floor((fb.rows - h) / 2);
 
@@ -444,18 +444,18 @@ function renderPaletteModal(
   hits.register({ id: 'modal:body', col, row, wCols: w, hRows: h, zIndex: 20, cursor: 'default', onClick: () => {} });
 
   // Search box
-  const searchRow = row + 2;
+  const searchRow = row + (h < 10 ? 1 : 2);
   fb.fillRect(col + 2, searchRow, w - 4, 1, BG.WELL, FG.BRIGHT);
   fb.drawText(col + 3, searchRow, '> ' + game.paletteQuery, FG.BRIGHT, BG.WELL, ATTR_BOLD, w - 8);
   if (cursorVisible) {
     const cx = Math.min(col + w - 4, col + 5 + game.paletteQuery.length);
     fb.setCell(cx, searchRow, 0x2588, FG.ACCENT, BG.WELL);
   }
-  fb.drawRule(col + 1, row + 3, w - 2, FG.BORDER, 0x2500, BG.SURFACE);
+  if (h >= 10) fb.drawRule(col + 1, row + 3, w - 2, FG.BORDER, 0x2500, BG.SURFACE);
 
   const items = getPaletteItems(game);
-  const listTop = row + 4;
-  const listH = Math.max(3, h - 6);
+  const listTop = row + (h < 10 ? 2 : 4);
+  const listH = Math.max(1, h - (h < 10 ? 3 : 6));
   if (items.length === 0) {
     fb.drawText(col + 3, listTop + 1, 'No matching commands or themes.', FG.MUTED, BG.SURFACE);
   } else {
@@ -526,11 +526,11 @@ function renderPaletteModal(
     drawScrollbar(fb, col + w - 2, listTop, listH, scrollStart, listH, items.length, BG.SURFACE);
   }
 
-  fb.drawText(col + 2, row + h - 2, '↑/↓ Navigate   Enter Select   Esc Cancel   Type to filter themes & ops', FG.MUTED, BG.SURFACE, ATTR_DIM, w - 4);
+  if (h >= 10) fb.drawText(col + 2, row + h - 2, '↑/↓ Navigate   Enter Select   Esc Cancel   Type to filter themes & ops', FG.MUTED, BG.SURFACE, ATTR_DIM, w - 4);
 }
 
 function renderCrtModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
-  const w = Math.min(68, Math.max(48, fb.cols - 8));
+  const w = Math.min(fb.cols, 68, Math.max(48, fb.cols - 8));
   const h = 19;
   const col = Math.floor((fb.cols - w) / 2);
   const row = Math.floor((fb.rows - h) / 2);
@@ -638,8 +638,9 @@ function renderCrtModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameE
 }
 
 function renderMusicModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
-  const w = Math.min(74, Math.max(52, fb.cols - 6));
-  const h = 23;
+  const w = Math.min(fb.cols, 74, Math.max(52, fb.cols - 6));
+  const compact = fb.rows < 23;
+  const h = compact ? 18 : 23;
   const col = Math.floor((fb.cols - w) / 2);
   const row = Math.floor((fb.rows - h) / 2);
 
@@ -666,7 +667,7 @@ function renderMusicModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Gam
 
   // 1. Live Braille Audio Spectrum Visualizer
   const specW = Math.max(20, w - 6);
-  const specH = 3;
+  const specH = compact ? 1 : 3;
   const headerInfo = `♪ ${activeStyle.name.toUpperCase()}  ·  ${activeStyle.bpm} BPM  ·  ${activeStyle.keyLabel}  ·  BAR ${String(lofiMusic.getCurrentBar() + 1).padStart(2, '0')}`;
   fb.drawText(col + 3, y, headerInfo, isArmed ? FG.ACCENT : FG.MUTED, BG.SURFACE, ATTR_BOLD, specW);
   y++;
@@ -693,7 +694,7 @@ function renderMusicModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Gam
     const isSelRow = game.musicRowIndex === idx;
     const isCurrent = music.style === st.id;
     const rowBg = isSelRow ? BG.ELEVATED : BG.SURFACE;
-    fb.fillRect(col + 2, y, w - 4, 2, rowBg, FG.BODY);
+    fb.fillRect(col + 2, y, w - 4, compact ? 1 : 2, rowBg, FG.BODY);
 
     const prefix = isSelRow ? '▸ ' : '  ';
     const badge = isCurrent ? (isArmed ? '[PLAYING]' : '[ACTIVE]') : `[${st.index}]`;
@@ -715,14 +716,14 @@ function renderMusicModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Gam
       rowBg,
       isCurrent ? ATTR_BOLD : ATTR_NONE,
     );
-    fb.drawText(col + 7, y + 1, st.description, FG.MUTED, rowBg, ATTR_DIM, w - 10);
+    if (!compact) fb.drawText(col + 7, y + 1, st.description, FG.MUTED, rowBg, ATTR_DIM, w - 10);
 
     hits.register({
       id: `music:style:${idx}`,
       col: col + 2,
       row: y,
       wCols: w - 4,
-      hRows: 2,
+      hRows: compact ? 1 : 2,
       zIndex: 25,
       cursor: 'pointer',
       onClick: () => {
@@ -737,7 +738,7 @@ function renderMusicModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Gam
         }
       },
     });
-    y += 2;
+    y += compact ? 1 : 2;
   });
 
   y++;
@@ -848,8 +849,8 @@ function renderMusicModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Gam
 }
 
 function renderMissionsModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
-  const w = Math.min(86, Math.max(54, fb.cols - 6));
-  const h = Math.min(26, Math.max(18, fb.rows - 4));
+  const w = Math.min(fb.cols, 86, Math.max(54, fb.cols - 6));
+  const h = Math.min(fb.rows, 26, Math.max(18, fb.rows - 4));
   const col = Math.floor((fb.cols - w) / 2);
   const row = Math.floor((fb.rows - h) / 2);
 
@@ -927,7 +928,7 @@ function renderMissionsModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: 
 
   // Footer quick buttons for Contract Board & Sandbox Lab
   const footRow = row + h - 2;
-  const contractBtn = ' [CONTRACT BOARD (6)] ';
+  const contractBtn = w < 44 ? ' [CONTRACTS] ' : ' [CONTRACT BOARD (6)] ';
   const sandboxBtn = ' [SANDBOX LAB] ';
   const conHover = hits.hoveredId === 'map:contracts';
   fb.drawText(
@@ -987,8 +988,8 @@ function renderMissionsModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: 
 
 function renderContractsModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
   const items = [...CONTRACT_MISSIONS, SANDBOX_MISSION];
-  const w = Math.min(82, Math.max(52, fb.cols - 8));
-  const h = Math.min(20, items.length * 2 + 6);
+  const w = Math.min(fb.cols, 82, Math.max(52, fb.cols - 8));
+  const h = Math.min(fb.rows, 20, items.length * 2 + 6);
   const col = Math.floor((fb.cols - w) / 2);
   const row = Math.floor((fb.rows - h) / 2);
 
@@ -1117,8 +1118,8 @@ function renderHelpModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Game
 function renderDebriefModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
   const d = game.debrief;
   if (!d) return;
-  const w = Math.min(72, Math.max(48, fb.cols - 8));
-  const h = Math.min(20, fb.rows - 4);
+  const w = Math.min(fb.cols, 72, Math.max(48, fb.cols - 8));
+  const h = Math.min(w < 60 ? 28 : 20, fb.rows - 2);
   const col = Math.floor((fb.cols - w) / 2);
   const row = Math.floor((fb.rows - h) / 2);
 
@@ -1192,7 +1193,7 @@ function renderDebriefModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: G
 }
 
 function renderBurnedModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
-  const w = Math.min(68, Math.max(46, fb.cols - 8));
+  const w = Math.min(fb.cols, 68, Math.max(46, fb.cols - 8));
   const h = 14;
   const col = Math.floor((fb.cols - w) / 2);
   const row = Math.floor((fb.rows - h) / 2);
@@ -1225,8 +1226,8 @@ function renderBurnedModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Ga
 function renderEndingModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
   const end = game.activeEnding;
   if (!end) return;
-  const w = Math.min(78, Math.max(52, fb.cols - 6));
-  const h = Math.min(22, fb.rows - 4);
+  const w = Math.min(fb.cols, 78, Math.max(52, fb.cols - 6));
+  const h = Math.min(w < 60 ? 32 : 22, fb.rows - 2);
   const col = Math.floor((fb.cols - w) / 2);
   const row = Math.floor((fb.rows - h) / 2);
 

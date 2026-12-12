@@ -12,7 +12,15 @@ Run `bun run dev` and open the local address it prints. A fresh game starts by t
 
 Add `?autostart=1` to open directly at the keyboard. An unfinished verified story scene can resume on reload. On Canvas2D, the room is illustrated. Use **O** for the objects menu and the labelled controls for calls and story decisions.
 
-## Controls
+## Touch controls
+
+On phones and tablets, use the left stick to walk and swipe with your other thumb to look around. Aim the dot at an object and tap its name to use it. **Desk** takes you to the computer. Tap **Stay seated** during the approach to stop in the chair, then **Lean in** to work or **Stand up** to leave. **Menu** includes the handset, room shortcuts, look speed, graphics quality and pause.
+
+At the desk, choose **Shell**, **Code**, **Files** or **Intel**. Tap a text area or **Type** to bring up the keyboard. **{ }** opens programming symbols, **ABC** brings back the editing keys, **Run** verifies the current file and **Hide** returns to the pane controls. Swipe across the map, case board or programs to reach the rest of the screen. **Room** takes you back to 4B.
+
+Touch controls appear automatically on touchscreens. Add `?touch=1` to try them with a mouse, or `?touch=0` for the desktop layout on a hybrid device.
+
+## Keyboard controls
 
 | In 4B | Action |
 | --- | --- |

@@ -94,6 +94,10 @@ export class Walk {
   private returnTo?: Pose;
   private before?: Pose;
   private keys = new Set<string>();
+  private stickX = 0;
+  private stickZ = 0;
+  touchMode = false;
+  private captions = { header: '', title: '', hit: '' };
   private dragging = false;
   private moved = 0;
   private held = false;
@@ -241,6 +245,28 @@ export class Walk {
   get moving() {
     return !!this.dir;
   }
+  get touchState() {
+    return {
+      ...this.captions,
+      paused: this.paused,
+      panel: this.panel ? this.action : null,
+      seated: this.seated,
+      resting: !!this.before,
+      atMonitor: this.t === 2.05,
+      direction: this.dir,
+      loopback: this.loopback,
+      pulling: !!this.pulling,
+      learning: this.elapsed < 14,
+    };
+  }
+  setStick(x: number, z: number) {
+    this.stickX = x;
+    this.stickZ = z;
+  }
+  swipe(dx: number, dy: number, shortSide: number) {
+    const speed = (2.6 * this.s.sensitivity) / Math.max(300, shortSide);
+    this.look(dx * speed, -dy * speed);
+  }
   private get hit() {
     return pick(this.pose, targets);
   }
@@ -252,6 +278,7 @@ export class Walk {
   };
   private blur = () => {
     this.keys.clear();
+    this.setStick(0, 0);
     this.dragging = this.held = false;
     this.unlock();
   };
@@ -775,15 +802,16 @@ export class Walk {
     const k = (s: string) => Number(this.keys.has(s));
     this.look((k('arrowright') - k('arrowleft')) * dt * 1.72, (k('arrowup') - k('arrowdown')) * dt * 1.38);
     if (this.seated || this.before || this.panel || this.t === 2.05) return;
-    const x = k('d') - k('a'),
-      z = k('s') - k('w');
+    const x = k('d') - k('a') + this.stickX,
+      z = k('s') - k('w') + this.stickZ;
     if (!x && !z) return;
     if (this.step < this.s.time) {
       this.roomSound.play('step', this.pose.eye);
       this.step = this.s.time + 0.496;
     }
     const v = rotate([x, 0, z], this.pose.yaw);
-    const eye = collide(add(this.pose.eye, scale(v, ((k('shift') ? 2.45 : 1.55) * dt) / Math.hypot(x, z))));
+    const speed = (k('shift') ? 2.45 : 1.55) / Math.max(1, Math.hypot(x, z));
+    const eye = collide(add(this.pose.eye, scale(v, speed * dt)));
     eye[1] = 1.52 + (this.g.crtSettings.reducedMotion ? 0 : 0.012 * Math.sin(this.s.time * 10));
     this.pose = { ...this.pose, eye };
   }
@@ -1108,7 +1136,10 @@ export class Walk {
       header = this.panel;
       hint = this.choice;
     }
+    // The touch canvas lays out these same live captions around the thumb controls.
+    if (this.touchMode) this.captions = { header, title, hit };
     const key = JSON.stringify([
+      this.touchMode,
       w,
       h,
       header,
@@ -1154,7 +1185,7 @@ export class Walk {
       c.fillStyle = 'rgba(2,9,13,.44)';
       c.fillRect(0, 0, w, h);
       label('4B    /    ' + clock(n) + '    /    PAUSED', h / 2 - 24, '#c6f4ce');
-      label('Esc    Resume', h / 2 + 24, '#e6dcc0');
+      if (!this.touchMode) label('Esc    Resume', h / 2 + 24, '#e6dcc0');
       return true;
     }
     if (this.loopback && !this.dir && !this.pulling) {
@@ -1201,6 +1232,7 @@ export class Walk {
       c.arc(w / 2, h / 2, 1.7, 0, 6.29);
       c.fill();
     }
+    if (this.touchMode) return true;
     if (!this.dir)
       label(header, h - 81 - 18 * Math.floor((hint.length * 8) / Math.max(1, w - 64)), '#e6dcc0');
     label(hint, h - 37, hit ? '#fbdc95' : '#d6dddb');

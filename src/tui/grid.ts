@@ -28,9 +28,12 @@ export function computeGridMetrics(
   viewportW: number,
   viewportH: number,
   rawDpr = 1,
+  dockHeight = 0,
 ): GridMetrics {
-  const safeW = Math.max(320, Math.floor(viewportW));
-  const safeH = Math.max(240, Math.floor(viewportH));
+  const safeW = Math.max(dockHeight ? 280 : 320, Math.floor(viewportW));
+  const safeH = Math.max(dockHeight ? 100 : 240, Math.floor(viewportH));
+  // Keep the real drawing buffer size for 3D and only inset terminal cells.
+  const contentH = safeH - dockHeight;
   const dpr = Math.min(2, Math.max(1, rawDpr));
 
   let cellW: number;
@@ -54,10 +57,14 @@ export function computeGridMetrics(
     cellW = cellH / 2;
   }
 
+  if (dockHeight) {
+    cellH = contentH < 100 ? 12 : safeW < 360 || contentH < 350 ? 14 : safeW < 960 ? 16 : 18;
+    cellW = cellH / 2;
+  }
   const cols = Math.max(40, Math.floor(safeW / cellW));
-  const rows = Math.max(18, Math.floor(safeH / cellH));
+  const rows = Math.max(dockHeight ? 4 : 18, Math.floor(contentH / cellH));
   const offsetX = Math.floor((safeW - cols * cellW) / 2);
-  const offsetY = Math.floor((safeH - rows * cellH) / 2);
+  const offsetY = Math.floor((contentH - rows * cellH) / 2);
 
   const colPx = new Int32Array(cols + 1);
   for (let c = 0; c <= cols; c++) {

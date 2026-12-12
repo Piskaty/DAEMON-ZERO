@@ -1,5 +1,6 @@
 import type { CellRect } from '../tui/grid';
 import type { LayoutPreset } from '../game/types';
+import type { ActivePane } from '../game/store';
 
 export interface WorkspaceLayout {
   readonly compact: boolean;
@@ -16,7 +17,21 @@ export function computeWorkspaceLayout(
   rows: number,
   preset: LayoutPreset,
   explorerVisible: boolean,
+  touchPane?: ActivePane,
 ): WorkspaceLayout {
+  if (touchPane) {
+    const rail = rows >= 10 ? 1 : 0;
+    const pane = { col: 0, row: rail, w: cols, h: rows - rail * 2 };
+    return {
+      compact: true,
+      topBar: { col: 0, row: 0, w: cols, h: rail },
+      statusRail: { col: 0, row: rows - rail, w: cols, h: rail },
+      shell: pane,
+      editor: touchPane === 'editor' ? pane : null,
+      explorer: touchPane === 'explorer' ? pane : null,
+      context: touchPane === 'context' ? pane : null,
+    };
+  }
   const topH = 2;
   const statusH = 1;
   const bodyRow = topH;

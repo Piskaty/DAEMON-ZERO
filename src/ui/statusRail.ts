@@ -9,6 +9,7 @@ export function renderStatusRail(
   rect: CellRect,
   game: GameEngine,
   cursorVisible: boolean,
+  touch = false,
 ): void {
   const { col, row, w } = rect;
 
@@ -59,6 +60,11 @@ export function renderStatusRail(
     return;
   }
 
+  if (touch) {
+    const message = game.night.pulseCue || (game.activePane === 'shell' ? 'Tap to type' : 'Swipe to scroll');
+    fb.drawText(x, row, message, FG.MUTED, BG.STATUS_BG, ATTR_NONE, w - x - 1);
+    return;
+  }
   const shortcuts =
     w >= 115
       ? '[Tab] Pane  [Ctrl+Enter] Run/Verify  [Ctrl+K] Palette  [:] Cmd  [F1] Hint  [F2] Layout  [?] Help'

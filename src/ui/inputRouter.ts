@@ -11,19 +11,46 @@ import { closeModalClean, getPaletteItems } from './modals';
 
 const PANE_ORDER: readonly ActivePane[] = ['explorer', 'editor', 'shell', 'context'];
 
+// Keep a character before the caret. Several software keyboards suppress
+// Backspace completely when the focused native control is empty.
+const IME_ANCHOR = '\u200b';
+
+export function editingKey(type: string) {
+  switch (type) {
+    case 'deleteContentBackward': return 'Backspace';
+    case 'deleteContentForward': return 'Delete';
+    case 'insertParagraph':
+    case 'insertLineBreak': return 'Enter';
+    default: return undefined;
+  }
+}
+
 export class InputRouter {
   private readonly game: GameEngine;
   private readonly imeInput: HTMLTextAreaElement;
   private isComposing = false;
+  touchMode = false;
 
-  constructor(game: GameEngine, imeInput: HTMLTextAreaElement, private readonly scenes: NightCanvas) {
+  constructor(
+    game: GameEngine,
+    imeInput: HTMLTextAreaElement,
+    private readonly scenes: NightCanvas,
+    private readonly beforeKey: (event: KeyboardEvent) => boolean,
+  ) {
     this.game = game;
     this.imeInput = imeInput;
   }
 
   attach(): () => void {
     const onKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
-    const onInput = () => this.handleImeInput();
+    const onBeforeInput = (e: InputEvent) => {
+      if (!this.touchMode || this.isComposing || e.isComposing || !e.cancelable) return;
+      const key = editingKey(e.inputType);
+      if (!key) return;
+      e.preventDefault();
+      this.press(key);
+    };
+    const onInput = (e: Event) => this.handleImeInput((e as InputEvent).inputType);
     const onCompStart = () => {
       this.isComposing = true;
     };
@@ -37,16 +64,20 @@ export class InputRouter {
       this.imeInput.value = '';
     };
 
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    this.imeInput.addEventListener('beforeinput', onBeforeInput);
     this.imeInput.addEventListener('input', onInput);
+    this.imeInput.addEventListener('blur', onBlur);
     this.imeInput.addEventListener('compositionstart', onCompStart);
     this.imeInput.addEventListener('compositionend', onCompEnd);
     window.addEventListener('paste', onPaste);
     window.addEventListener('blur', onBlur);
 
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+      this.imeInput.removeEventListener('beforeinput', onBeforeInput);
       this.imeInput.removeEventListener('input', onInput);
+      this.imeInput.removeEventListener('blur', onBlur);
       this.imeInput.removeEventListener('compositionstart', onCompStart);
       this.imeInput.removeEventListener('compositionend', onCompEnd);
       window.removeEventListener('paste', onPaste);
@@ -54,7 +85,24 @@ export class InputRouter {
     };
   }
 
+  // Route exactly once. An Enter consumed by a story decision must never
+  // also confirm the debrief underneath it.
+  press(key: string, ctrlKey = false, shiftKey = false): void {
+    const init = { key, code: key, ctrlKey, shiftKey, bubbles: true, cancelable: true };
+    this.handleKeyDown(new KeyboardEvent('keydown', init));
+    window.dispatchEvent(new KeyboardEvent('keyup', init));
+  }
+
+  get focused() {
+    return document.activeElement === this.imeInput;
+  }
+
+  hideIme(): void {
+    this.imeInput.blur();
+  }
+
   focusIme(): void {
+    if (this.touchMode && !this.isComposing) this.imeInput.value = IME_ANCHOR;
     try {
       this.imeInput.focus({ preventScroll: true });
     } catch {
@@ -62,10 +110,14 @@ export class InputRouter {
     }
   }
 
-  private handleImeInput(): void {
+  private handleImeInput(inputType = ''): void {
     if (this.isComposing) return;
-    const text = this.imeInput.value;
-    this.imeInput.value = '';
+    const value = this.imeInput.value;
+    const text = this.touchMode ? value.replace(IME_ANCHOR, '') : value;
+    this.imeInput.value = this.touchMode ? IME_ANCHOR : '';
+    // Android may report a non-cancelable beforeinput followed by input.
+    const key = this.touchMode && editingKey(inputType);
+    if (key) return this.press(key);
     if (!text) return;
     this.insertTypedText(text);
   }
@@ -77,7 +129,7 @@ export class InputRouter {
     this.insertTypedText(text);
   }
 
-  private insertTypedText(text: string): void {
+  insertTypedText(text: string): void {
     const g = this.game;
     if (g.night.show) {
       if (this.scenes.spatial && (g.night.view === 'room' || g.night.view === 'signal')) return;
@@ -128,7 +180,7 @@ export class InputRouter {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
-    if (this.isComposing) return;
+    if (this.beforeKey(e) || this.isComposing || e.isComposing) return;
     lofiMusic.unlockFromGesture();
     this.scenes.gesture();
     const g = this.game;
