@@ -1,0 +1,1230 @@
+import { Preparation } from './prepare';
+import { FramePacing } from './pacing';
+import type { GameEngine } from '../game/store';
+import { lofiMusic } from '../audio/lofiEngine';
+import {
+  type Pose,
+  type Vec,
+  type Target,
+  bearings,
+  direction,
+  add,
+  scale,
+  rotate,
+  clamp,
+  range,
+  chair,
+  approach,
+  start,
+  collide,
+  pick,
+  desk,
+  deskAngle,
+  forward,
+  seat,
+  focus,
+  speaker,
+  tween,
+  lerp,
+  cross,
+} from './space';
+import { Soundscape } from './sound';
+import { pin, missing, delivery, civic, hasCoda, coda, codaKey, coffee, sip, clock, witness } from './story';
+import { nightLines } from '../game/investigation';
+import { advance, apartment, stations, locations, lights, trains, type Place } from './state';
+import { type Frame, Renderer4B, ScenePrograms } from './renderer';
+
+function target(id: string, center: Vec, size: Vec, reach = 1.6, angle = 0): Target {
+  return { id, center, size, reach, angle };
+}
+export const targets = [
+  target('maker', [-3.624, 1.164, 0.865], [0.694, 0.552, 0.42]),
+  target('counter', [-3.596, 0.99, 0.43], [0.644, 0.2, 0.401]),
+  target('desk', desk(-0.742, 0.866, 0.156), [0.194, 0.153, 0.177], 1.61, deskAngle),
+  target('sill', [-0.66, 0.645, -2.77], [0.689, 0.185, 0.294]),
+  target('bed', [-2.664, 0.562, 2.214], [2.318, 0.54, 1.341]),
+  target('tape', [-1.249, 1.199, 2.037], [0.317, 0.241, 0.374]),
+  target('clock', [-1.249, 1.225, 2.622], [0.324, 0.257, 0.368]),
+  target('board', [3.9, 1.957, 0.477], [0.28, 1.241, 2.386], 1.97),
+  target('photo', [3.822, 1.872, 0.48], [0.207, 0.378, 0.667], 1.95),
+  target('radio', [3.587, 1.229, -0.315], [0.415, 0.352, 0.691]),
+  target('door', [2.811, 1.206, 2.884], [1.271, 2.386, 0.253]),
+  target('fuse', [3.776, 1.647, 2.867], [0.411, 0.588, 0.33]),
+  target('drawer', desk(0.98, 0.31, 0.464), [0.514, 0.562, 0.169], 1.86, deskAngle),
+  target('plug', desk(1.09, 0.974, 0.178), [0.21, 0.331, 0.274], 1.79, deskAngle),
+  target('feed', desk(0.749, 1.246, -0.079), [0.479, 0.615, 0.169], 1.88, deskAngle),
+  target('phones', desk(-0.238, 0.963, 1.218), [0.269, 0.439, 0.239], 1.46, deskAngle),
+  target('lamp', desk(-0.787, 1.18, 0.08), [0.48, 0.88, 0.42], 1.68, deskAngle),
+  target('phone', desk(-0.556, 0.864, 0.367), [0.25, 0.17, 0.29], 1.57, deskAngle),
+  target('sit', desk(0, 0.935, 0.01), [0.86, 0.97, 0.51], 1.92, deskAngle),
+  target('sit', desk(0, 0.529, 0.932), [0.66, 1.096, 0.63], 1.7, deskAngle),
+  target('blinds', [0.89, 1.99, -2.712], [0.19, 1.23, 0.19]),
+  target('window', [0, 1.79, -2.978], [8, 2.52, 0.092], 1.48),
+  target('rest', [-2.89, 0.59, -2.14], [0.84, 1.27, 0.81]),
+];
+const verbs: Record<string, string> = {
+  maker: 'Make coffee',
+  counter: 'Counter',
+  desk: 'Mug',
+  sill: 'Window sill',
+  tape: 'Play cassette',
+  clock: 'Check clock',
+  bed: 'Lie down',
+  board: 'Review evidence',
+  photo: 'Turn photo over',
+  radio: 'Tune radio',
+  door: 'Look through peephole',
+  fuse: 'Read meter',
+  drawer: 'Slide bottom drawer',
+  plug: 'Check speaker line',
+  feed: 'Monitor rules',
+  phones: 'Headphones',
+  lamp: 'Switch desk light',
+  phone: 'Pick up handset',
+  sit: 'Sit down',
+  blinds: 'Adjust blinds',
+  window: 'Look through the glass',
+  rest: 'Sit by the radiator',
+};
+export class Walk {
+  gpu?: Renderer4B;
+  private session?: object;
+  private pose = start();
+  private from = chair();
+  private returnTo?: Pose;
+  private before?: Pose;
+  private keys = new Set<string>();
+  private dragging = false;
+  private moved = 0;
+  private held = false;
+  private ignored = new Set<string>();
+  private roomSound = new Soundscape();
+  private drawerOpen = false;
+  private lastSeat?: Pose;
+  private get paused() {
+    return this.g.modal === 'help' && (this.g.night.view === 'room' || this.loopback);
+  }
+  private panel = '';
+  private choice = '';
+  private action: 'door' | 'inbox' | 'drawer' | 'reply' | 'close' = 'close';
+  private inbox = 0;
+  private sleeping = false;
+  private presenting = false;
+  private after = 0;
+  private since = 0;
+  private delay = 0;
+  private pulling?: { from: Pose; at: number };
+  private echo: number[] = [];
+  private delayed: { at: number; notes: number[] }[] = [];
+  private get loopback() {
+    return this.g.night.view === 'signal' && this.g.night.hasSignal && !this.epilogue;
+  }
+  private pull() {
+    const n = this.g.night;
+    if (!n.notes.length || n.offline || n.signalSolved || this.pulling) return;
+    n.open('signal');
+    this.blur();
+    this.returnTo = { ...speaker(), eye: desk(0.902, 1.52, 1.045), pitch: -0.47 };
+    this.pulling = { from: this.pose, at: this.s.time };
+  }
+  private testUntil = 0;
+  private step = 0;
+
+  private seenTrain = false;
+  private failed?: WebGL2RenderingContext;
+  private resting = 0;
+  private place?: Pose;
+  private get epilogue() {
+    return hasCoda(this.g.night);
+  }
+  gesture() {
+    this.roomSound.unlock();
+  }
+  private show(text: string, choice = 'Esc   Close', action: Walk['action'] = 'close') {
+    this.action = action;
+    this.panel = text;
+    this.choice = choice;
+    this.blur();
+  }
+  private dismiss() {
+    this.panel = this.choice = '';
+    this.keys.clear();
+  }
+  private output = (name: string, test: boolean) => {
+    const s = this.s;
+    const device = s.output === 'lamp' && (!s.lamp || lights(s)[3] === 0) ? 'pager' : s.output;
+    this.notice((test ? 'TEST   /   ' : '') + name + '   →   ' + device);
+    if (test) this.testUntil = s.time + 2;
+
+    if (device === 'pager') {
+      this.roomSound.play('buzz');
+      this.roomSound.play('buzz', undefined, 0.29);
+    }
+    this.g.night.alert = (test ? 'TEST   /   ' : '') + name + '   →   ' + device;
+  };
+
+  private wasDesk = false;
+  private wasActive = false;
+  private t = 0;
+  private dir = 0;
+  private seated = false;
+  private stop = false;
+  private hidden = false;
+  private ring = false;
+  private stats = false;
+  private ui = document.createElement('canvas');
+  private uiKey = '--';
+  private message = '';
+  private until = 0;
+  private prep?: Preparation;
+  private compiling?: ScenePrograms;
+  private pace = new FramePacing();
+  private elapsed = 0;
+  private lastSave = 0;
+  private guide() {
+    const n = this.g.night;
+    const site = bearings[n.bearing];
+    if (!site || this.epilogue || this.dir || this.panel) return '';
+    const turn = direction(this.pose, site.point);
+
+    return site.name + '   /   ' + (turn || 'Straight ahead') + '    ·    Esc   Clear';
+  }
+  private perf = '';
+  private sipAt = -5;
+  private f: Frame = {
+    mug: locations.counter,
+    grip: 0,
+    tip: 0,
+    cord: 0,
+    since: 0,
+    pose: this.pose,
+    focus: 0,
+    slide: 0,
+    drawer: 0,
+    plug: 0,
+    slats: 0,
+    lamp: 1,
+    alert: 0,
+    patch: [0, 0, 0],
+    wipe: 0,
+    office: 0,
+    off: false,
+    bed: 0,
+    fixed: 0,
+    dawn: 0,
+    scale: 1,
+  };
+  constructor(private g: GameEngine) {
+    this.g.night.onOutput = this.output;
+    window.addEventListener('keyup', this.up);
+    window.addEventListener('blur', this.blur);
+    window.addEventListener('pagehide', this.persist);
+  }
+  get s() {
+    return (this.g.save.apartment ??= apartment());
+  }
+  get active() {
+    return (
+      !!this.gpu &&
+      (this.paused ||
+        this.epilogue ||
+        (this.g.modal === 'none' && (this.g.night.view === 'room' || this.loopback)))
+    );
+  }
+  get loading() {
+    return (
+      !!this.prep &&
+      !this.prep.failed &&
+      (this.epilogue || (this.g.modal === 'none' && (this.g.night.view === 'room' || this.loopback)))
+    );
+  }
+  get moving() {
+    return !!this.dir;
+  }
+  private get hit() {
+    return pick(this.pose, targets);
+  }
+  private persist = () => this.g.persistSave();
+  private up = (e: KeyboardEvent) => {
+    this.keys.delete(e.key.toLowerCase());
+    this.ignored.delete(e.code);
+    if (e.key === 'Enter' || e.key.toLowerCase() === 'e') this.held = false;
+  };
+  private blur = () => {
+    this.keys.clear();
+    this.dragging = this.held = false;
+    this.unlock();
+  };
+  private unlock() {
+    if (document.pointerLockElement === this.gpu?.g.canvas) document.exitPointerLock();
+  }
+  private notice(text: string, duration = 4) {
+    this.message = text;
+    this.until = this.s.time + duration;
+  }
+  private approach() {
+    if (this.dir) return;
+    this.place = undefined;
+    this.resting = 0;
+    this.before = undefined;
+    this.sleeping = false;
+    this.lastSeat = this.seated ? this.pose : undefined;
+    if (!this.seated) {
+      this.from = this.pose;
+      this.t = 0;
+    } else {
+      this.t = 1.22;
+      this.from = chair();
+    }
+    this.dir = 1;
+    this.stop = false;
+    this.seated = false;
+    this.blur();
+  }
+  private stand() {
+    this.lastSeat = this.seated ? this.pose : undefined;
+    this.from = chair();
+    this.t = this.seated ? 1.28 : 2.05;
+    this.seated = false;
+    this.dir = -1;
+    this.stop = false;
+    this.blur();
+  }
+  private look(x: number, y: number) {
+    if (this.paused || this.panel || this.pulling || this.dir || !this.active || this.t === 2.05) return;
+    this.pose = { ...this.pose, yaw: this.pose.yaw + x, pitch: clamp(this.pose.pitch + y, -1.42, 1.38) };
+  }
+  down(_e: MouseEvent) {
+    this.gesture();
+    if (!this.active) return false;
+    if (this.paused || this.panel || this.pulling) return true;
+    this.dragging = true;
+    this.moved = 0;
+    if (document.pointerLockElement) this.use(this.hit);
+    return true;
+  }
+  move(e: MouseEvent) {
+    if (!this.active) return false;
+    if (this.dragging || document.pointerLockElement) {
+      this.moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+      const k = 0.0026 * this.s.sensitivity;
+      this.look(e.movementX * k, -e.movementY * k);
+    }
+    return true;
+  }
+  release() {
+    if (this.active && this.dragging && this.moved < 5 && !document.pointerLockElement && !this.pulling)
+      this.use(this.hit);
+    this.dragging = false;
+  }
+  key(e: KeyboardEvent) {
+    this.gesture();
+    if (e.repeat && this.ignored.has(e.code)) return true;
+    const k = e.key.toLowerCase(),
+      n = this.g.night,
+      s = this.s;
+    if (this.loading) return false;
+    if (!this.active) {
+      if (this.epilogue) {
+        if (!e.repeat) codaKey(n, k);
+        return true;
+      }
+      return false;
+    }
+    if (this.paused) {
+      if (!e.repeat && ['escape', 'enter', 'f1', 'pause'].includes(k)) {
+        this.g.modal = 'none';
+        this.g.markDirty();
+      }
+      return true;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey || ['f5', 'f12'].includes(k)) return false;
+    lofiMusic.unlockFromGesture();
+    if (e.repeat || (this.held && ['e', 'enter'].includes(k))) return true;
+    this.ignored.add(e.code);
+    if (this.panel) {
+      if (k === 'x' && n.op === 12 && this.action === 'drawer') {
+        this.dismiss();
+        this.g.openFileInEditor('localhost', '/home/kvale/ops/echo.ts');
+        this.g.activePane = 'editor';
+        this.approach();
+      } else if (k === 'escape' || k === 'enter') this.dismiss();
+      else if (this.action === 'door' && (k === '1' || k === '2')) {
+        n.answerDoor(k === '1');
+        this.dismiss();
+        this.notice(n.notice);
+      } else if (this.action === 'reply' && (k === '1' || k === '2')) {
+        this.dismiss();
+        n.reply(k === '2');
+        this.notice(n.call?.[4] ?? '', 7);
+      } else if (this.action === 'inbox') {
+        if (k === 'n') {
+          this.dismiss();
+          this.inbox = (this.inbox + 1) % Math.max(1, this.g.comms.length);
+          this.use('phone');
+        }
+        if (k === 'k') {
+          this.notice(pin(n, 'Handset ' + this.g.comms.length + ' / ' + this.inbox, this.panel));
+          this.dismiss();
+        }
+      }
+      return true;
+    }
+    if (this.dir) {
+      if (k === ' ' || k === 'escape') {
+        this.stop = true;
+        if (this.t > 1.23) this.dir = -1;
+        else if (this.dir < 0) this.dir = 1;
+      }
+      return true;
+    }
+    if (k === 'escape' && n.bearing >= 0) {
+      n.bearing = -1;
+      return true;
+    }
+    if ((k === 'f1' || k === 'pause') && !this.epilogue) {
+      this.blur();
+      this.g.modal = 'help';
+      this.g.helpScroll = 0;
+      this.g.markDirty();
+      return true;
+    }
+    if (this.loopback) {
+      if (this.pulling) return true;
+      if (k === 'escape' || k === 'f3') {
+        if (this.returnTo) {
+          this.pose = this.returnTo;
+          this.returnTo = undefined;
+        }
+        n.open('room');
+        return true;
+      }
+      if (k === 'c' || (k === 'e' && this.hit === 'plug')) {
+        this.pull();
+        return true;
+      }
+      if (k === 'enter' && n.signalSolved) {
+        n.open('room');
+        this.approach();
+        return true;
+      }
+      if (k === '1' || k === '2') {
+        n.decide(k === '1' ? 'maya' : 'quiet');
+        return true;
+      }
+      if (['a', 's', 'd'].includes(k)) {
+        n.sound('asd'.indexOf(k));
+        if (!n.offline && !n.signalSolved) this.delayed.push({ notes: n.notes, at: s.time + 0.125 });
+        return true;
+      }
+      if (!['h', 'f9', 'v', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(k)) return true;
+    }
+    if (this.epilogue) {
+      if (k === 'b' && (n.op === 3 || n.op === 12)) {
+        if (this.t === 2.05) {
+          this.t = 0;
+          this.pose = chair();
+        }
+        this.use('bed');
+        return true;
+      }
+      if (codaKey(n, k)) {
+        if (k === 'k') this.notice('11F   /   Witness saved to F6');
+        return true;
+      }
+      if (k === 'o' && n.op === 18 && s.morning === 'phase-zero') {
+        this.f.off = !this.f.off;
+        this.roomSound.play('relay');
+        return true;
+      }
+      if (k === 'f3' || (k === 'escape' && this.t === 2.05)) {
+        if (this.t === 2.05) this.stand();
+        else this.approach();
+        return true;
+      }
+      if (
+        k === 'm' ||
+        k === 'enter' ||
+        (k === 'escape' && !this.before && !this.seated) ||
+        ['f4', 'f6', 'f7', 'f8'].includes(k)
+      )
+        return true;
+    }
+    if (k === '?' || k === '/') {
+      this.show(
+        '4B   /   ' +
+          clock(n) +
+          '   ·   ' +
+          n.game.mission.codeName +
+          '    ' +
+          (n.lead ?? nightLines[n.op] ?? ''),
+        'WASD Move   ·   Drag or arrows Look   ·   E Use   ·   F3 Desk   ·   F1 Pause   ·   G Quality   ·   P Mouse look   ·   [ ] Speed   ·   + − FOV   ·   I Instant sit   ·   . Dot   ·   J Call   ·   U Handset   ·   C Sip   ·   B Bed   ·   Q Blinds   ·   L Light   ·   R Radio   ·   H HUD   ·   V Sound   ·   M Campaign',
+      );
+      return true;
+    }
+    if (k === 'b') {
+      this.use('bed');
+      return true;
+    }
+    if (k === 'u' && !this.epilogue) {
+      this.blur();
+      n.open('handset');
+      return true;
+    }
+    if (k === 'r') {
+      this.use('radio');
+      return true;
+    }
+    if (k === 'c') {
+      if (s.sips && s.cup === 'hand') this.sipAt = s.time;
+      this.notice(sip(s));
+      this.persist();
+      this.roomSound.play('cup');
+      return true;
+    }
+    if (k === 'j') {
+      this.use('phone');
+      return true;
+    }
+    if (k === 'q') {
+      this.use('blinds');
+      return true;
+    }
+    if (k === 'k' && n.op === 1 && this.seenTrain && !s.platform) {
+      this.notice(
+        pin(n, 'Metro East', 'SERVICE SUSPENDED. A train crossed the east platform while the sign was lit.'),
+      );
+      return true;
+    }
+    if (['f4', 'f6', 'f7', 'f8'].includes(k)) {
+      this.blur();
+      return false;
+    }
+    if (k === 'f9') this.stats = !this.stats;
+    else if (k === 'g') {
+      this.pace.toggle();
+      this.notice(this.pace.scale === 1 ? 'Full quality' : 'Lower render cost   /   Native text');
+    } else if (k === 'h') this.hidden = !this.hidden;
+    else if (k === 'f3' || k === 'enter' || (k === 'escape' && !this.before && !this.seated)) {
+      this.held = true;
+      this.approach();
+    } else if (k === 'escape' || (k === ' ' && this.seated)) {
+      if (this.before) {
+        this.pose = this.before;
+        this.before = undefined;
+        this.sleeping = false;
+        this.place = undefined;
+      } else if (this.seated) this.stand();
+    } else if (k === 'e') {
+      this.held = true;
+      this.use(this.hit);
+    } else if (k === 'l') this.use('lamp');
+    else if (k === 'm') {
+      n.open('desk');
+      this.g.executeExCommand('missions');
+    } else if (k === 'v') {
+      this.g.toggleSound();
+      this.notice(this.g.save.soundMuted ? 'Sound off' : 'Sound on');
+    } else if (k === 'p') {
+      if (document.pointerLockElement) this.unlock();
+      else {
+        try {
+          const c = this.gpu!.g.canvas as HTMLCanvasElement;
+          void c.requestPointerLock()?.catch(() => this.notice('Drag to look'));
+        } catch {
+          this.notice('Drag to look');
+        }
+      }
+    } else if (k === '+' || k === '=' || k === '-') {
+      s.fov = clamp(s.fov + (k === '-' ? 2 : -2), 44, 82);
+      this.notice('Field of view   ' + s.fov + '°');
+    } else if (k === '[' || k === ']') {
+      s.sensitivity = clamp(s.sensitivity + (k === '[' ? -0.125 : 0.125), 0.25, 3);
+      this.notice('Look speed   ' + s.sensitivity.toFixed(2));
+    } else if (k === 'i') {
+      s.instant = !s.instant;
+      this.notice(s.instant ? 'Instant seating' : 'Animated seating');
+    } else if (k === '.') s.dot = !s.dot;
+    else if (k === '1' || k === '2') {
+      if (n.incoming && !this.epilogue) {
+        n.reply(k === '2');
+        this.notice(n.call?.[4] ?? '');
+      }
+    } else {
+      this.keys.add(k);
+      this.walk(0.053);
+    }
+    return true;
+  }
+  private use(id: string) {
+    if (this.dir || this.panel || this.t === 2.05 || (this.loopback && id !== 'plug')) return;
+    const s = this.s,
+      n = this.g.night;
+    switch (id) {
+      case 'lamp':
+        s.lamp = !s.lamp;
+        this.roomSound.play('switch');
+        break;
+      case 'phone': {
+        if (this.epilogue && n.op === 11) {
+          this.notice(pin(n, 'Landline', 'Nadia   /   The relay comes back to 4B. Right under your floor.'));
+          break;
+        }
+        if (this.epilogue && s.phase === 'armed') {
+          codaKey(n, 'enter');
+          break;
+        }
+        if (n.incoming && !this.epilogue) {
+          const [name, text, a, b] = n.call!;
+          this.show(name + '   /   ' + text, 'Reply   1   ' + a + '     2   ' + b, 'reply');
+          break;
+        }
+        if (n.hasSignal && !n.signalSolved && !this.epilogue) {
+          n.open('signal');
+          break;
+        }
+        if (n.op === 17 && !this.epilogue && !n.data.choices.echo) {
+          n.open('handset');
+          break;
+        }
+        const msg = this.g.comms.at(-1 - this.inbox);
+        if (msg)
+          this.show(
+            msg.sender + '    ' + msg.timestamp + '   /   ' + msg.text,
+            'N   Next message     K   Pin     Esc   Close',
+            'inbox',
+          );
+        break;
+      }
+      case 'maker':
+      case 'counter':
+      case 'sill':
+      case 'desk': {
+        if (s.cup === 'counter' && s.sips && s.time - s.poured < 1.61) {
+          this.notice('Filling the cup…');
+          break;
+        }
+        const at = (id === 'maker' ? 'counter' : id) as Place;
+        const picked = coffee(s, at, clock(n));
+        this.notice(picked);
+        this.roomSound.play('cup', locations[at], s.cup === at ? 0.26 : 0);
+        break;
+      }
+      case 'sit':
+        this.approach();
+        break;
+      case 'blinds':
+        s.blinds = (s.blinds + 0.5) % 1.5;
+        this.delay = s.time + 0.87;
+        this.roomSound.play('tap', [0.9, 1.5, -2.7]);
+        break;
+      case 'window': {
+        this.f.wipe = 1;
+        this.f.patch = add(
+          this.pose.eye,
+          scale(forward(this.pose), (-3 - this.pose.eye[2]) / forward(this.pose)[2]),
+        );
+        const report = witness(n);
+        if (report) this.notice(report);
+        else if (n.op === 1 && this.seenTrain && !s.platform)
+          this.notice(
+            pin(
+              n,
+              'Metro East',
+              'SERVICE SUSPENDED. A train crossed the east platform while the sign was lit.',
+            ),
+          );
+        else if (n.op === 7)
+          this.notice(pin(n, 'Mercy', 'The roof sign is still on. Clara’s trust is in the ledger.'));
+        else if (n.op === 10)
+          this.notice(
+            pin(n, 'Twin towers', 'The same office opens again every six seconds. One sequence is a loop.'),
+          );
+        else
+          this.notice(
+            s.platform ? 'Metro East    /    02:21   Arriving' : 'Metro East    /    SERVICE SUSPENDED',
+          );
+        break;
+      }
+      case 'bed':
+      case 'rest': {
+        if (n.live && !this.g.missionCompleted && id === 'bed') {
+          this.notice('The line is live. Finish the operation first.');
+          break;
+        }
+        this.before ??= this.pose;
+        this.seated = false;
+        this.t = 0;
+        this.sleeping = id === 'bed';
+        this.place = this.sleeping
+          ? { eye: [-3.117, 1.014, 1.873], yaw: 0.874, pitch: 0.115 }
+          : { eye: [-2.89, 1.22, -2.09], yaw: 0.63, pitch: -0.09 };
+        this.resting = 0.76;
+        if (this.sleeping && this.epilogue && (n.op === 3 || n.op === 12)) codaKey(n, 'b');
+        break;
+      }
+      case 'door':
+        if (n.knock)
+          this.show(
+            'Nadia is waiting in the stairwell. The chain is still on.',
+            '1  Open door     2  Stay quiet',
+            'door',
+          );
+        else this.notice(delivery(n, false) || 'A bicycle on the landing. The chain is still on.');
+        break;
+      case 'drawer':
+        this.drawerOpen = !this.drawerOpen;
+        if (n.op < 9) {
+          this.drawerOpen = false;
+          this.notice('Taped shut. Two dates in Clara’s handwriting.');
+          break;
+        }
+        if (this.drawerOpen) {
+          n.drawer();
+          this.notice(n.notice);
+        }
+        if (n.op === 12 && this.drawerOpen && !this.epilogue) {
+          this.show(
+            n.notice + '   /   The file on the label is ~/ops/echo.ts.',
+            'X   Inspect copy      Esc   Close',
+            'drawer',
+          );
+        }
+        break;
+      case 'clock':
+        n.checkClock();
+        this.show(
+          n.op === 9
+            ? pin(n, 'Missing hours', missing(n))
+            : clock(n) + '   /   Last coffee   ' + (s.stamp || 'No brew recorded'),
+        );
+        break;
+      case 'fuse':
+        this.show(
+          pin(
+            n,
+            'Continuity Lease',
+            'HELION   /   A district is in service when any commercial display on its circuit remains illuminated. Mercy is exempt.',
+          ),
+        );
+        break;
+      case 'tape': {
+        for (const delay of [0, 0.28, 0.817, 1.09]) this.roomSound.play('tape', [-1.26, 1.2, 2.05], delay);
+        const text =
+          s.delivery === 'tape'
+            ? 'The courier. Then my own voice, inside the room.'
+            : n.op === 2
+              ? 'Two bursts, five minutes apart. Same gap as the scheduled message.'
+              : n.op === 3
+                ? 'Two short buzzes. A pause. Same as the vending strip in Maya’s lobby photo.'
+                : n.op >= 9
+                  ? missing(n)
+                  : 'Side A   /   Washer seven rattles. A train. Somebody closes a window.';
+        this.show(pin(n, 'Cassette ' + n.op, text));
+        break;
+      }
+      case 'radio':
+        s.radio = (s.radio + 1) % 4;
+        this.roomSound.play('switch', [3.5, 1.3, -0.6]);
+        this.notice(
+          stations[s.radio] +
+            '   ' +
+            (s.radio === 2
+              ? civic(n)
+              : s.radio === 1
+                ? 'Third shift, this one’s for the laundromat on East.'
+                : ''),
+          7,
+        );
+        break;
+      case 'phones':
+        s.phones = !s.phones;
+        this.notice(s.phones ? 'Headphones on' : 'Room speakers');
+        break;
+      case 'photo':
+        n.inspectPhoto();
+        this.show(
+          pin(
+            n,
+            'Photo ' + n.op,
+            n.op === 3
+              ? 'The lobby, 02:10. Two coffees and the failing strip light. Play the bedside cassette.'
+              : n.op === 4
+                ? 'Vanguard team, 2019. Vance is standing behind Clara.'
+                : 'Clara and me on the East platform. “You owe me one ride.”',
+          ),
+        );
+        break;
+      case 'board':
+      case 'feed':
+        if (!this.epilogue) n.open(id === 'board' ? 'case' : 'kit');
+        else this.notice(n.monitorReadout || 'Filed in the journal.');
+        break;
+      case 'plug':
+        if (n.hasSignal && !this.epilogue) {
+          if (!n.notes.length || n.signalSolved || n.offline) n.open('signal');
+          else this.pull();
+        } else this.notice('Speaker return   /   Local line connected');
+        break;
+      default:
+        if (this.seated) this.approach();
+    }
+    this.persist();
+  }
+  private walk(dt: number) {
+    const k = (s: string) => Number(this.keys.has(s));
+    this.look((k('arrowright') - k('arrowleft')) * dt * 1.72, (k('arrowup') - k('arrowdown')) * dt * 1.38);
+    if (this.seated || this.before || this.panel || this.t === 2.05) return;
+    const x = k('d') - k('a'),
+      z = k('s') - k('w');
+    if (!x && !z) return;
+    if (this.step < this.s.time) {
+      this.roomSound.play('step', this.pose.eye);
+      this.step = this.s.time + 0.496;
+    }
+    const v = rotate([x, 0, z], this.pose.yaw);
+    const eye = collide(add(this.pose.eye, scale(v, ((k('shift') ? 2.45 : 1.55) * dt) / Math.hypot(x, z))));
+    eye[1] = 1.52 + (this.g.crtSettings.reducedMotion ? 0 : 0.012 * Math.sin(this.s.time * 10));
+    this.pose = { ...this.pose, eye };
+  }
+  update(gl: WebGL2RenderingContext | null, ms: number) {
+    const g = this.g,
+      n = g.night,
+      s = this.s;
+    if (this.gpu && this.gpu.g !== gl) {
+      this.blur();
+      this.gpu.dispose();
+      this.gpu = undefined;
+    }
+    const c = this.epilogue;
+    if (this.compiling && gl !== this.compiling.g) this.cancelLoad();
+    if (gl && !this.gpu && gl !== this.failed) {
+      try {
+        const prep = (this.prep ??= new Preparation());
+        const shaders = (this.compiling ??= new ScenePrograms(gl));
+        if (prep.failed) {
+          this.failed = gl;
+          this.cancelLoad();
+        } else if (prep.scene && (n.view === 'room' || this.loopback || c) && shaders.ready()) {
+          this.gpu = new Renderer4B(gl, shaders, prep.scene, prep.label);
+          this.compiling = undefined; // renderer owns the programs from here on
+          this.cancelLoad();
+          this.uiKey = '';
+          this.failed = undefined;
+        }
+      } catch (error) {
+        console.error('Apartment unavailable. Using the illustrated room.', error);
+        this.failed = gl;
+        this.cancelLoad();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      }
+    }
+    if (this.session !== g.network) {
+      this.session = g.network;
+      n.bearing = -1;
+      this.wasDesk = false;
+      this.t = this.dir = 0;
+      this.pose = start();
+      this.seated = false;
+      this.before = undefined;
+      this.elapsed = 0;
+      this.blur();
+      this.place = undefined;
+      this.sleeping = this.presenting = this.seenTrain = this.drawerOpen = false;
+      this.ring = false;
+      this.after = 0;
+      this.inbox = this.until = this.delay = 0;
+      this.pulling = this.returnTo = undefined;
+      this.echo = [];
+      this.delayed = [];
+      this.f.off = false;
+      this.f.dawn = 0;
+      this.dismiss();
+      this.f.lamp = Number(s.lamp);
+      this.f.slats = s.blinds;
+    }
+    if (n.view !== 'room' || c) n.bearing = -1;
+    const dt = document.hidden || this.paused ? 0 : Math.min(0.08, ms / 1000);
+    if (g.modal === 'none' || g.modal === 'debrief' || g.modal === 'ending') {
+      if (advance(s, dt) || Math.abs(s.time - this.lastSave) > 20) {
+        this.persist();
+        this.lastSave = s.time;
+      }
+    }
+    if (n.incoming && n.seconds > 1.92 && n.seconds < 5 && !this.ring) {
+      this.ring = true;
+      this.roomSound.play('buzz', desk(-0.55, 0.82, 0.35));
+      this.roomSound.play('buzz', desk(-0.55, 0.82, 0.35), 0.37);
+    }
+    if (c && !this.presenting) {
+      this.presenting = true;
+      this.after = 0;
+      this.since = 0;
+      this.dismiss();
+      if (!this.wasActive && this.wasDesk) {
+        this.t = 2.05;
+        this.pose = focus();
+        this.dir = 0;
+      }
+      if (n.op === 8) {
+        this.roomSound.play('relay');
+        this.roomSound.play('relay', undefined, 0.16);
+      }
+      if (n.op === 14)
+        this.notice('Civic radio   /   Emergency allocation. Commercial loads have priority.', 4);
+      if (n.op === 11) {
+        this.roomSound.play('buzz');
+        this.roomSound.play('buzz', undefined, 0.37);
+      }
+    }
+    if (!c) this.presenting = false;
+    const f = this.f;
+    f.alert +=
+      (Number(this.testUntil > s.time || !!(s.rule && n.samples.get(s.rule)?.alert)) - f.alert) *
+      Math.min(1, dt * 2.6);
+    this.roomSound.update(
+      this.active ? this.pose : focus(),
+      s,
+      !this.active || this.t === 2.05,
+      g.save.soundMuted || document.hidden || !this.gpu,
+      f.off,
+      n.op === 17 && !g.missionCompleted && n.seconds > 5,
+      n.op === 12 || (n.op === 14 && c && this.after < 7),
+      n.usage.cpu,
+    );
+    if (!this.active || !gl) {
+      if (this.wasActive) this.blur();
+      this.wasActive = false;
+      this.wasDesk = g.modal === 'none' && n.view === 'desk';
+      return false;
+    }
+    if (this.paused) return true;
+    if (!c && (this.wasDesk || (this.t === 2.05 && this.dir === 0))) this.stand();
+    if (this.loopback) {
+      while (this.delayed[0] && this.delayed[0].at <= s.time) this.echo = this.delayed.shift()!.notes;
+      if (this.pulling) {
+        const age = g.crtSettings.reducedMotion ? 2 : s.time - this.pulling.at;
+        this.pose = tween(this.pulling.from, speaker(), range(age, 0, 0.81));
+        if (age > 0.82 && !n.offline) {
+          this.t = 0;
+          this.seated = this.sleeping = false;
+          this.place = this.before = undefined;
+          n.cable();
+          this.delayed = [];
+          this.echo = [];
+          this.roomSound.play('plug', desk(1, 0.9, 0.16));
+        }
+        if (age > 1.41) this.pulling = undefined;
+      }
+    }
+    if (c) {
+      this.after += dt;
+      if (this.t === 0 || this.seated) this.since += dt;
+    }
+    if (Math.abs(trains(s.rail)) < 16 && forward(this.pose)[2] < -0.3) this.seenTrain = true;
+    this.wasDesk = false;
+    this.wasActive = true;
+    this.elapsed += dt;
+    const timing = document.hidden ? undefined : this.pace.observe(ms, !!this.dir);
+    if (timing)
+      this.perf = `${timing}   ${gl.drawingBufferWidth}×${gl.drawingBufferHeight}  ${Math.round(this.pace.scale * 100)}%   ${this.gpu!.prepared}`;
+    if (this.dir) {
+      const old = this.t;
+      this.t = clamp(
+        this.t + this.dir * (s.instant || g.crtSettings.reducedMotion ? 3 : dt * (s.used ? 1.44 : 1)),
+        0,
+        2.05,
+      );
+      if ((old - 0.25) * (this.t - 0.25) < 0) this.roomSound.play('sit');
+      if ((old - 0.89) * (this.t - 0.89) < 0) this.roomSound.play('weight');
+      this.pose = approach(this.from, this.t);
+      if (this.lastSeat) {
+        const amount = this.dir > 0 ? range(this.t, 1.22, 1.6) : 1 - range(this.t, 0.83, 1.28);
+        this.pose = tween(this.lastSeat, this.pose, amount);
+      }
+      if (this.stop && (this.t - 1.23) * (old - 1.23) <= 0) {
+        this.dir = 0;
+        this.t = 1.23;
+        this.pose = seat();
+        this.seated = true;
+      }
+      if (this.t >= 2.05) {
+        this.dir = 0;
+        s.used = true;
+        this.blur();
+        if (!c) {
+          this.wasDesk = true;
+          n.open('desk');
+          return false;
+        }
+      }
+      if (this.t <= 0) {
+        this.dir = 0;
+        this.t = 0;
+      }
+    } else if (this.place && this.resting > 0) {
+      this.resting = Math.max(0, this.resting - (g.crtSettings.reducedMotion ? 1 : dt));
+      this.pose = tween(this.before ?? this.pose, this.place, range(0.76 - this.resting, 0, 0.76));
+    } else this.walk(dt);
+    f.pose = this.pose;
+    f.since = this.after;
+    f.grip = clamp(f.grip + (s.cup === 'hand' ? 1 : -1) * dt * 2.75);
+    const look = forward(this.pose),
+      right = rotate([1, 0, 0], this.pose.yaw),
+      up = cross(right, look);
+    const sipTime = s.time - this.sipAt;
+    const tip = (f.tip = range(sipTime, 0, 0.7) - range(sipTime, 1, 1.8));
+    const held = add(
+      this.pose.eye,
+      add(
+        scale(look, 0.426 - tip * 0.217),
+        add(scale(right, 0.204 - tip * 0.171), scale(up, -0.281 + tip * 0.148)),
+      ),
+    );
+    f.mug = lerp(locations[s.cup === 'hand' ? s.ring : s.cup], held, range(f.grip, 0, 1));
+    if (f.grip > 0 && f.grip < 1) f.mug[1] += 0.15 * Math.sin(f.grip * Math.PI);
+    if (this.t > 1.3 && f.grip > 0) f.mug[1] -= range(this.t, 1.3, 1.68) * 0.7;
+    f.scale = this.pace.scale;
+    f.focus = range(this.t, 1.67, 2.05);
+    f.slide = 0.092 * range(this.t, 0, 0.4) - 0.067 * range(this.t, 0.45, 1.04);
+    f.wipe = Math.max(0, f.wipe - dt / 36);
+    const sway = s.time - this.delay + 0.87;
+    f.cord =
+      this.delay && sway >= 0 && !g.crtSettings.reducedMotion
+        ? 0.077 * Math.sin(sway * 9) * Math.exp(-1.9 * sway)
+        : 0;
+    f.slats += (s.blinds - f.slats) * Math.min(1, dt * 7);
+    f.lamp += (Number(s.lamp) - f.lamp) * Math.min(1, dt * 12);
+    f.fixed = s.platform ? (c && n.op === 1 ? range(this.since, 1.8, 4.7) : 1) : 0;
+    f.dawn =
+      c && n.op === 18 && s.morning !== 'sudo-su-0x00'
+        ? range(this.after, 1, 13) * (s.morning === 'glass-house' ? 1 : 0.45)
+        : 0;
+    f.bed += (Number(this.sleeping) - f.bed) * Math.min(1, dt * 4);
+    f.drawer += (Number(this.drawerOpen) - f.drawer) * Math.min(1, dt * 8);
+    f.plug = clamp(f.plug + (n.offline ? 1 : -1) * dt * 2.14);
+    if (this.delay < s.time && c && n.op === 18 && s.morning === 'sudo-su-0x00')
+      f.office += (s.blinds - f.office) * Math.min(1, dt * 9);
+    return true;
+  }
+  private paint() {
+    const n = this.g.night,
+      s = this.s;
+    const w = window.innerWidth,
+      h = window.innerHeight;
+    const held = s.cup === 'hand';
+    const name = this.hit;
+    let hit = this.dir ? '' : (verbs[name] ?? '');
+    if (['counter', 'sill', 'desk'].includes(name))
+      hit = held ? 'Put mug down' : s.cup === name ? 'Pick up mug' : '';
+    if (name === 'maker' || (name === 'counter' && s.cup === 'counter'))
+      hit = held
+        ? 'Put mug down'
+        : s.sips
+          ? 'Pick up mug'
+          : s.brew < 0 || s.brew < s.poured
+            ? 'Brew coffee'
+            : s.time - s.brew < 6
+              ? 'Brewing…'
+              : 'Pour coffee';
+    if (['maker', 'counter'].includes(name) && s.cup === 'counter' && s.sips && s.time - s.poured < 1.61)
+      hit = 'Pouring…';
+    if (name === 'plug' && n.hasSignal && n.notes.length && !n.offline) hit = 'Pull cable';
+    const call = n.incoming && n.seconds > 2 && n.seconds < 18;
+    const ending = this.epilogue;
+    let header =
+      this.until > s.time
+        ? this.message
+        : call
+          ? n.call![0] + '    /    ' + n.call![1]
+          : n.knock
+            ? 'Three knocks on the landing.'
+            : n.op === 9 && this.elapsed < 11
+              ? '04:17   /   Play the tape by the bed. The line is still open.'
+              : n.op > 1 && this.elapsed < 8
+                ? (nightLines[n.op] ?? '')
+                : '';
+    let hint = this.dir
+      ? this.dir > 0
+        ? 'Space   Stay seated'
+        : ''
+      : this.seated
+        ? 'E   Lean in     Space   Stand'
+        : this.before
+          ? 'Esc   Get up'
+          : hit
+            ? 'E    ' + hit
+            : held
+              ? 'C   Sip'
+              : this.elapsed < 22
+                ? 'WASD   Move     Drag   Look     E   Use     F3   Desk     ?   Keys'
+                : '';
+    if (call && !hit && !this.dir) hint = 'J   Answer      F3   Desk      ?   Keys';
+    let title = this.stats
+      ? this.perf
+      : n.live && n.story && !ending
+        ? n.clockLabel +
+          '     TRACE ' +
+          Math.round(this.g.defense.trace) +
+          '%   ' +
+          (n.pulseCue || n.monitorReadout)
+        : this.guide();
+    if (n.live && n.bearing >= 0 && !this.dir && !this.panel) header = this.guide();
+    if (ending && !this.dir) {
+      const [words, keys] = coda(n);
+      header = this.until > s.time ? this.message : words;
+      hint = (this.t === 2.05 ? 'F3  Stand     ' : hit ? 'E  ' + hit + '     ' : '') + keys;
+      if (this.t === 2.05 && !title)
+        title =
+          n.op === 15
+            ? 'BORROWED LIGHT   /   CONTINUITY CONTROL'
+            : 'VERIFIED     /     ' + n.game.mission.codeName;
+    }
+    if (this.loopback && !this.dir) {
+      const notes = !!n.notes.length;
+      title = '04:17    /    LOOPBACK TEST';
+      header = n.signalSolved
+        ? n.data.choices.signal === 'maya'
+          ? 'Maya   /   That came from inside your apartment. I’m coming up.'
+          : 'ARCHITECT   /   Open the bottom drawer. The one you taped shut.'
+        : this.pulling
+          ? ''
+          : n.offline
+            ? notes
+              ? 'ARCHITECT   /   You can stop playing now, Kieran.'
+              : 'The cable is out. Try the same notes.'
+            : notes
+              ? 'Zero milliseconds? Try disconnecting the right speaker.'
+              : 'Maya   /   Play a few notes. I want to check the delay.';
+      hint = this.pulling
+        ? ''
+        : n.signalSolved
+          ? 'Enter   Reconstruct timeline     Esc   Room'
+          : n.offline && notes
+            ? '1   Tell Maya       2   Keep quiet'
+            : 'A   S   D    Play    ' + (!n.offline && notes ? 'C   Pull cable     ' : '') + 'Esc   Room';
+    }
+    if (this.panel) {
+      header = this.panel;
+      hint = this.choice;
+    }
+    const key = JSON.stringify([
+      w,
+      h,
+      header,
+      hint,
+      title,
+      this.hidden,
+      this.paused,
+      this.dir,
+      s.dot,
+      this.loopback && [n.offline, n.notes, this.echo],
+    ]);
+    if (this.uiKey === key) return false;
+    this.uiKey = key;
+    this.ui.width = w;
+    this.ui.height = h;
+    if (this.hidden && !this.paused) return true;
+    const c = this.ui.getContext('2d')!;
+    c.font = '13px "JetBrains Mono", monospace';
+    c.textAlign = 'center';
+    c.shadowColor = '#000';
+    c.shadowBlur = 6;
+    function label(msg: string, y: number, color: string) {
+      if (!msg) return;
+      const lines: string[] = [];
+      const max = Math.min(w - 64, 804);
+      let line = '';
+      for (const token of msg.split(' ')) {
+        if (c.measureText(line + ' ' + token).width > max && line) {
+          lines.push(line);
+          line = '';
+        }
+        line += line ? ' ' + token : token;
+      }
+      if (line) lines.push(line);
+      const W = Math.min(w - 26, Math.max(...lines.map((v) => c.measureText(v).width)) + 36);
+      const offset = y > h / 2 ? lines.length - 1 : 0;
+      c.fillStyle = 'rgba(6,14,17,.88)';
+      c.fillRect((w - W) / 2, y - 22 - offset * 18, W, 33 + (lines.length - 1) * 18);
+      c.fillStyle = color;
+      for (const [i, t] of lines.entries()) c.fillText(t, w / 2, y + (i - offset) * 18, W - 22);
+    }
+    if (this.paused) {
+      c.fillStyle = 'rgba(2,9,13,.44)';
+      c.fillRect(0, 0, w, h);
+      label('4B    /    ' + clock(n) + '    /    PAUSED', h / 2 - 24, '#c6f4ce');
+      label('Esc    Resume', h / 2 + 24, '#e6dcc0');
+      return true;
+    }
+    if (this.loopback && !this.dir && !this.pulling) {
+      const W = Math.min(465, w - 30),
+        left = (w - W) * 0.5;
+      c.fillStyle = 'rgba(4,13,16,.91)';
+      c.fillRect(left, 56, W, 100);
+      c.textAlign = 'left';
+      for (const [i, name] of ['LOCAL', 'MAYA', 'ARCHITECT'].entries()) {
+        const notes = i === 1 ? this.echo : n.notes,
+          y = 76 + 31 * i;
+        c.fillStyle = c.strokeStyle = ['#e4d7b4', '#75eae2', '#ff8a62'][i]!;
+        c.fillText(name, left + 11, y + 4);
+        c.fillText(
+          i === 1 && (n.offline || n.signalSolved)
+            ? 'OFFLINE'
+            : !notes.length
+              ? '–'
+              : i === 1
+                ? '+125 ms'
+                : i === 2
+                  ? '+0 ms'
+                  : notes.map((v) => 'ASD'[v]).join(''),
+          left + W - 78,
+          y + 4,
+        );
+        c.beginPath();
+        for (let x = 0; x < W - 173; x++) {
+          const t = (x * 8) / (W - 173),
+            index = Math.floor(t),
+            u = t - index,
+            note = notes[index];
+          const v =
+            note === undefined ? 0 : Math.sin(u * Math.PI) * Math.sin(2 * Math.PI * (note + 1) * u) * 11;
+          c.lineTo(left + 92 + x, y - v);
+        }
+        c.stroke();
+      }
+      c.textAlign = 'center';
+    }
+    if (!this.dir && !this.panel && !this.loopback && this.t !== 2.05 && s.dot) {
+      c.fillStyle = '#fffbdf';
+      c.beginPath();
+      c.arc(w / 2, h / 2, 1.7, 0, 6.29);
+      c.fill();
+    }
+    if (!this.dir)
+      label(header, h - 81 - 18 * Math.floor((hint.length * 8) / Math.max(1, w - 64)), '#e6dcc0');
+    label(hint, h - 37, hit ? '#fbdc95' : '#d6dddb');
+    label(title, 34, '#c6f4ce');
+    return true;
+  }
+  render() {
+    const changed = this.paint();
+    this.gpu!.draw(this.g.night, this.s, this.f, this.ui, changed);
+  }
+  private cancelLoad() {
+    this.compiling?.dispose();
+    this.compiling = undefined;
+    this.prep?.dispose();
+    this.prep = undefined;
+  }
+  dispose() {
+    this.roomSound.dispose();
+    this.g.night.onOutput = undefined;
+    this.blur();
+    this.cancelLoad();
+    this.gpu?.dispose();
+    window.removeEventListener('keyup', this.up);
+    window.removeEventListener('blur', this.blur);
+    window.removeEventListener('pagehide', this.persist);
+  }
+}

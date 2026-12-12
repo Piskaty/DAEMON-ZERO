@@ -63,8 +63,7 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
     act: 1,
     codeName: 'SHIFT_ZERO',
     title: 'The Curtain',
-    brief:
-      '02:14 AM at Vanguard Sentinel. A synthetic DDoS flood is hammering Helion Global’s edge gateway. Inspect /var/log/soc-alerts.log to spot the hidden severity-5 intrusion buried inside the NOISE_FLOOD traffic, then repair ~/ops/filterAlerts.ts with strict TypeScript narrowing and run ts-run ~/ops/filterAlerts.ts --verify.',
+    brief: 'Maya is getting buried in alerts. What slipped through? Start with /var/log/soc-alerts.log. F6 opens the case board.',
     monologue: [
       'Hello, friend. 02:14 AM. Rain against the laundromat glass downstairs.',
       'Helion’s edge nodes are lighting up red, but look at the cadence—too rhythmic, too clean.',
@@ -152,15 +151,18 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
     objectives: [
       {
         id: 'm01-obj-log',
-        label: 'Inspect /var/log/soc-alerts.log in Shell (cat or grep)',
-        check: (s) =>
-          s.commandHistory.some((c) => c.includes('soc-alerts.log')) ||
-          Boolean(s.flags.m01Verified),
+        label: 'Inspect /var/log/soc-alerts.log',
+        check: (s) => Boolean(s.flags['read:localhost:/var/log/soc-alerts.log']),
       },
       {
         id: 'm01-obj-ts',
         label: 'Repair ~/ops/filterAlerts.ts and pass ts-run --verify',
         check: (s) => Boolean(s.flags.m01Verified),
+      },
+      {
+        id: 'm01-obj-case',
+        label: 'F6 · Connect two exhibits and file a finding',
+        check: (s) => Boolean(s.flags.deduction),
       },
     ],
     hints: [
@@ -200,7 +202,7 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
     },
     unlocksTools: ['ssh', 'crontab'],
     debriefLines: [
-      'The DDoS flood was pure theater. Underneath it, two surgical hits touched /internal/meridian/sync.',
+      'The DDoS flood was pure theater. Underneath it, two hits on MERIDIAN, four seconds apart.',
       'Project MERIDIAN isn’t listed in any Vanguard client runbook.',
       'Maya just cleared your SSH tunnel onto edge-gw-01. Time to see who opened the door.',
     ],
@@ -215,11 +217,10 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
     act: 1,
     codeName: 'GHOST_IN_THE_CRON',
     title: 'Leave It Untouched',
-    brief:
-      'SSH into kvale@edge-gw-01 to inspect the breach. Check crontab -l to locate the persistence beacon, read the XOR key hidden in /etc/motd.d/99-banner, and write ~/ops/decodeDrop.ts to decrypt /opt/edge/.cache/beacon.b64.',
+    brief: 'A scheduled task on edge-gw-01 is leaving something behind. Find out who was meant to read it. Check the schedule and decode the message.',
     monologue: [
       'A rootkit left on a billion-dollar gateway. Signed 0x00.',
-      'Weirdest part? Whoever wrote the cron comment knew my name before I ever logged in.',
+      'Weirdest part? The first thing I noticed was the timing. Five minutes between every drop.',
     ],
     openingComms: [
       {
@@ -293,20 +294,22 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
       {
         id: 'm02-obj-ssh',
         label: 'Connect to edge-gw-01 via ssh kvale@edge-gw-01',
-        check: (s) =>
-          Boolean(s.network.findHost('edge-gw-01')?.compromised) || Boolean(s.flags.m02Verified),
+        check: (s) => Boolean(s.network.findHost('edge-gw-01')?.compromised),
       },
       {
         id: 'm02-obj-cron',
-        label: 'Inspect crontab -l and locate beacon.b64 + XOR key',
-        check: (s) =>
-          s.commandHistory.some((c) => c.includes('crontab') || c.includes('99-banner') || c.includes('beacon.b64')) ||
-          Boolean(s.flags.m02Verified),
+        label: 'Read the schedule on edge-gw-01 (crontab -l)',
+        check: (s) => Boolean(s.flags['schedule:edge-gw-01']),
       },
       {
         id: 'm02-obj-decode',
         label: 'Implement decodeBeacon() in ~/ops/decodeDrop.ts & verify',
         check: (s) => Boolean(s.flags.m02Verified),
+      },
+      {
+        id: 'm02-obj-case',
+        label: 'F6 · Connect two exhibits and file a finding',
+        check: (s) => Boolean(s.flags.deduction),
       },
     ],
     hints: [
@@ -358,11 +361,10 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
     act: 1,
     codeName: 'FRAMED_ACCOUNT',
     title: 'Collateral',
-    brief:
-      'Helion’s internal audit flagged Maya Lin’s service account (svc-maya) during the DDoS window. Inspect /var/log/audit-events.jsonl on edge-gw-01 (use jq or cat), then write ~/ops/verifyAuditChain.ts using crypto.hmacSha256 to prove svc-maya’s entries were forged with a stale key and expose the true source IP.',
+    brief: 'Maya’s badge went red. The review board wants answers. Compare the lobby still with the audit trail on edge-gw-01. Who do you believe?',
     monologue: [
       'They went after Maya. Cleanest SRE in the building, pinned with an automated audit trail.',
-      'Whoever fabricated those log lines used an expired HMAC key. Sloppy—or rushed.',
+      'Two coffees. One access badge. There’s a time stamp on the receipt.',
     ],
     openingComms: [
       {
@@ -370,7 +372,7 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
         sender: 'ml1n (Maya)',
         channel: '#vanguard-soc',
         timestamp: '03:02:19',
-        text: 'Kieran, Helion’s Elena Park just froze my badge. They say svc-maya exported MERIDIAN keys at 02:10. I wasn’t even on that box!',
+        text: 'kieran. they froze my badge. they say i exported something at 02:10. i was downstairs getting your coffee.',
         tone: 'red',
       },
       {
@@ -378,7 +380,7 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
         sender: 'ARCHITECT',
         channel: '#null_collective',
         timestamp: '03:02:45',
-        text: 'Prove the forgery cryptographically. Live HMAC secret is in /etc/vanguard/audit.key. Formula: `${seq}|${timestamp}|${actor}|${ip}|${action}`.',
+        text: 'Can you check the signatures? The trusted key is in /etc/vanguard/audit.key. The signed fields are `${seq}|${timestamp}|${actor}|${ip}|${action}`.',
         tone: 'accent',
       },
     ],
@@ -431,19 +433,22 @@ export const ACT1_MISSIONS: readonly MissionDef[] = [
     objectives: [
       {
         id: 'm03-obj-inspect',
-        label: 'Inspect /var/log/audit-events.jsonl or /etc/vanguard/audit.key',
-        check: (s) =>
-          s.commandHistory.some((c) => c.includes('audit-events') || c.includes('audit.key') || c.includes('jq')) ||
-          Boolean(s.flags.m03Verified),
+        label: 'Compare edge-gw-01:/var/log/audit-events.jsonl and localhost:/etc/vanguard/audit.key',
+        check: (s) => Boolean(s.flags['read:edge-gw-01:/var/log/audit-events.jsonl'] && s.flags['read:localhost:/etc/vanguard/audit.key']),
       },
       {
         id: 'm03-obj-verify',
         label: 'Implement findForgedEntries() and pass ts-run --verify',
         check: (s) => Boolean(s.flags.m03Verified),
       },
+      {
+        id: 'm03-obj-case',
+        label: 'F6 · Connect two exhibits and file a finding',
+        check: (s) => Boolean(s.flags.deduction),
+      },
     ],
     hints: [
-      'Check `/etc/vanguard/audit.key` on localhost or inspect `edge-gw-01:/var/log/audit-events.jsonl` via `ssh` + `jq`.',
+      'Check `/etc/vanguard/audit.key` on localhost and inspect `edge-gw-01:/var/log/audit-events.jsonl` via `ssh` + `jq`.',
       'For each record `r`, compute `const expected = crypto.hmacSha256(liveSecret, `${r.seq}|${r.timestamp}|${r.actor}|${r.ip}|${r.action}`);` and keep records where `r.sig !== expected`.',
       'Implementation:\n  const forged = records.filter((r) => crypto.hmacSha256(liveSecret, `${r.seq}|${r.timestamp}|${r.actor}|${r.ip}|${r.action}`) !== r.sig);\n  return { forgedSeqs: forged.map((r) => r.seq), attackerIps: Array.from(new Set(forged.map((r) => r.ip))) };',
     ],

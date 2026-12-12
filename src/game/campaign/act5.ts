@@ -355,7 +355,7 @@ export const ACT5_MISSIONS: readonly MissionDef[] = [
     codeName: 'CONTAINMENT_BREACH',
     title: 'Live Blue-Team Encounter',
     brief:
-      'CODE RED! Elena Park initiated live containment and is firing containment probes on TCP:9443 while shifting meridian-db’s port-knock sequence. Load ~/ops/live-defense.sieve and monitor PACKETS for signature changes, then write ~/ops/adaptiveSync.ts to fetch the knock sequence from http://ci-runner:8090/beacon, call net.knock("meridian-db", ports), and pull all 5 encrypted ledger chunks.',
+      'Load ~/ops/live-defense.sieve and verify ~/ops/adaptiveSync.ts. Press F8 to go live. The first pulse waits for all three. Watch PACKETS for a change on the fifth pulse. You can edit and reload the filter while the line is open.',
     monologue: [
       'Elena isn’t waiting anymore. She’s rotating knock ports and firing killer probes in real time.',
       'Watch the PACKETS pane—if she shifts probe flags mid-stream, patch SIEVE and reload without dropping the sync.',
@@ -366,7 +366,7 @@ export const ACT5_MISSIONS: readonly MissionDef[] = [
         sender: 'siren_soc (Elena)',
         channel: '#siren-tap',
         timestamp: '06:42:01',
-        text: 'CODE RED CONTAINMENT. Rotating meridian-db knock ports and firing TCP:9443 KILL_SESSION probes now!',
+        text: 'CODE RED CONTAINMENT. Rotating meridian-db knock ports and arming TCP:9443 KILL_SESSION probes!',
         tone: 'red',
       },
       {
@@ -458,7 +458,7 @@ export const ACT5_MISSIONS: readonly MissionDef[] = [
     },
     defaultOpenFile: '/home/kvale/ops/adaptiveSync.ts',
     packetScenario: {
-      intervalMs: 700,
+      intervalMs: 1400,
       dynamicShiftAtTick: 5,
       shiftCommsMessage:
         '[SIREN_SOC // Elena Park]: Switching containment probe signature from KILL_SESSION to DEEP_PURGE!',

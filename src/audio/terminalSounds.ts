@@ -1,4 +1,5 @@
 export type TerminalSoundCue =
+  | 'knock'
   | 'key'
   | 'navigate'
   | 'adjust'
@@ -16,6 +17,7 @@ class TerminalSoundEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) this.setRain(false);
   }
 
   isMuted(): boolean {
@@ -23,11 +25,11 @@ class TerminalSoundEngine {
   }
 
   toggleMute(): boolean {
-    this.muted = !this.muted;
+    this.setMuted(!this.muted);
     return this.muted;
   }
 
-  private ensureContext(): AudioContext | null {
+  ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
@@ -46,9 +48,76 @@ class TerminalSoundEngine {
     return this.ctx;
   }
 
+  // The returning signal is a quieter octave. Only the remote line has a delay.
+  note(index: number, offline: boolean): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const frequency = [220, 329.63, 440][index] ?? 220;
+    const strike = (pitch: number, level: number, delay: number) => {
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = ctx.currentTime + delay;
+      oscillator.frequency.value = pitch;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(level, start + 0.009);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
+      oscillator.connect(gain);
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = offline && pitch === frequency / 2 ? 0.77 : delay ? -0.4 : 0;
+      gain.connect(pan).connect(ctx.destination);
+      oscillator.start(start);
+      oscillator.stop(start + 0.46);
+    };
+    strike(frequency, 0.055, 0);
+    strike(frequency / 2, offline ? 0.05 : 0.026, 0);
+    if (!offline) strike(frequency, 0.025, 0.125);
+  }
+
+  private rain: AudioBufferSourceNode | null = null;
+  private rainBuffer: AudioBuffer | null = null;
+
+  setRain(active: boolean): void {
+    if (!active || this.muted) {
+      this.rain?.stop();
+      this.rain = null;
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || this.rain) return;
+    if (!this.rainBuffer) {
+      const buf = ctx.createBuffer(1, ctx.sampleRate * 5, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let low = 0;
+      for (let i = 0; i < data.length; i++) {
+        const noise = Math.random() - 0.5;
+        low = 0.965 * low + 0.035 * noise;
+        data[i] = (low * 0.09 + noise * 0.009) * (1 + 0.15 * Math.sin(i * 2 * Math.PI / data.length));
+      }
+      this.rainBuffer = buf;
+    }
+    this.rain = ctx.createBufferSource();
+    this.rain.buffer = this.rainBuffer;
+    this.rain.loop = true;
+    this.rain.connect(ctx.destination);
+    this.rain.start();
+  }
+
   private synthBuffer(ctx: AudioContext, cue: TerminalSoundCue): AudioBuffer {
     const sr = ctx.sampleRate;
 
+    if (cue === 'knock') {
+      const buf = ctx.createBuffer(1, sr * 2, sr);
+      const data = buf.getChannelData(0);
+      for (const start of [0, 0.18, 0.37, 0.95, 1.15]) {
+        for (let i = 0; i < sr * 0.18; i++) {
+          const t = i / sr;
+          data[Math.floor(start * sr) + i] = Math.exp(-t * 29) *
+            (0.48 * Math.sin(830 * t) + 0.26 * Math.sin(1450 * t) + 0.12 * (Math.random() - 0.5));
+        }
+      }
+      return buf;
+    }
     if (cue === 'key' || cue === 'navigate' || cue === 'adjust') {
       const dur = cue === 'key' ? 0.028 : cue === 'navigate' ? 0.022 : 0.018;
       const len = Math.floor(sr * dur);

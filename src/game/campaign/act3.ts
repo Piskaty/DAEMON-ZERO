@@ -140,8 +140,7 @@ export const ACT3_MISSIONS: readonly MissionDef[] = [
       {
         id: 'm07-obj-audit',
         label: 'Audit /srv/ledger-api/src/reclassify.ts on ledger-api-02',
-        check: (s) =>
-          s.commandHistory.some((c) => c.includes('reclassify.ts')) || Boolean(s.flags.m07Verified),
+        check: (s) => Boolean(s.flags['read:ledger-api-02:/srv/ledger-api/src/reclassify.ts']),
       },
       {
         id: 'm07-obj-exploit',
@@ -368,10 +367,9 @@ export const ACT3_MISSIONS: readonly MissionDef[] = [
     codeName: 'MISSING_HOURS',
     title: '04:17 AM',
     psychGlitch: true,
-    brief:
-      'You woke up slumped over your keyboard at 04:17 AM with three missing hours. Run `git log`, `ps aux`, and inspect `~/.bash_history` on localhost. Then implement ~/ops/reconstruct.ts to correlate local keyboard timestamps with ARCHITECT’s #null_collective posts and uncover the 0ms anomaly.',
+    brief: '04:17 AM. Three hours missing. Maya is calling. Step away from the screen (F3), test the line, then compare your local activity and the chat timeline.',
     monologue: [
-      '04:17 AM. My coffee is stone cold. There’s a branch checked out I didn’t create.',
+      '04:17 AM. The room is cold. There’s a branch checked out I didn’t create.',
       'And `ps aux` shows a daemon running under my own UID: `/home/kvale/.local/bin/daemon0`.',
       'Friend... did I lose three hours again?',
     ],
@@ -452,7 +450,7 @@ export const ACT3_MISSIONS: readonly MissionDef[] = [
         '}',
         '',
         '// Read ~/ops/timeline.json and find every timestamp where an ARCHITECT post',
-        '// occurred within 0ms of a local keyboard event on Kieran’s machine.',
+        '// coincided with a local keyboard event on Kieran’s machine.',
         'export function findZeroDeltaMatches(): number[] {',
         '  const raw = fs.read("/home/kvale/ops/timeline.json");',
         '  const data = JSON.parse(raw) as TimelineData;',
@@ -466,13 +464,16 @@ export const ACT3_MISSIONS: readonly MissionDef[] = [
       {
         id: 'm09-obj-forensics',
         label: 'Inspect local forensics (ps aux, git log, or cat ~/.bash_history)',
-        check: (s) =>
-          s.commandHistory.some((c) => c.includes('ps') || c.includes('git') || c.includes('bash_history')) ||
-          Boolean(s.flags.m09Verified),
+        check: (s) => Boolean(s.flags['ps:localhost'] || s.flags['git:localhost'] || s.flags['read:localhost:/home/kvale/.bash_history']),
+      },
+      {
+        id: 'm09-signal',
+        label: 'F3 · Run the sound check and decide who to tell',
+        check: (s) => Boolean(s.flags.soundCheck),
       },
       {
         id: 'm09-obj-corr',
-        label: 'Correlate 0ms timestamp overlap in ~/ops/reconstruct.ts',
+        label: 'Find matching timestamps in ~/ops/reconstruct.ts',
         check: (s) => Boolean(s.flags.m09Verified),
       },
     ],

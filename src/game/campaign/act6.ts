@@ -38,7 +38,7 @@ export const ENDINGS: Readonly<Record<'phase-zero' | 'glass-house' | 'sudo-su-0x
       '0x00 cascades across every Helion shard and offshore tape archive.',
       'Predatory debt-acceleration tables evaporate into cryptographic dust—while every hospital, grid, and water partition stays untouched.',
       'By sunrise, emergency news tickers freeze over Manhattan. Clara’s medical trust unlocks automatically at 07:00 AM.',
-      'Kieran closes the laptop lid as rain washes the window. "We did it cleanly, friend."',
+      'Kieran leans away from the tube as rain washes the window. "We did it cleanly, friend."',
     ],
   },
   'glass-house': {
@@ -301,9 +301,7 @@ export const ACT6_MISSIONS: readonly MissionDef[] = [
       {
         id: 'm17-obj-kill',
         label: 'Terminate runaway daemon0 process (`ps aux` then `kill -9 1337`)',
-        check: (s) =>
-          !s.network.findHost('localhost')?.processes.some((p) => p.pid === 1337) ||
-          Boolean(s.flags.m17Verified),
+        check: (s) => Boolean(!s.network.findHost('localhost')?.processes.some((p) => p.pid === 1337)),
       },
       {
         id: 'm17-obj-reconcile',

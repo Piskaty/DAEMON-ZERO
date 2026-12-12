@@ -1,4 +1,3 @@
-import react from '@vitejs/plugin-react';
 import path from 'path';
 import { defineConfig } from 'vite';
 
@@ -8,7 +7,6 @@ const compilerWarningKB = 3600;
 export default defineConfig(() => {
   return {
     plugins: [
-      react(),
       {
         name: 'check-client-chunk-sizes',
         apply: 'build',
@@ -37,9 +35,16 @@ export default defineConfig(() => {
         output: {
           codeSplitting: {
             groups: [
+              { name: 'world-core', test: /src\/world\/(?:space|mesh|print)\.ts$/, priority: 2 },
+              // The browser only needs the second copy of the builder if workers fail.
+              {
+                name: 'scene-fallback',
+                test: /src\/world\/(?:build|city|desk|interior|irradiance|materials|practicals|room|transit)\.ts$/,
+                priority: 1,
+              },
+              { name: 'apartment', test: /src\/world\// },
               { name: 'campaign', test: /src\/game\/(?:campaign\/|contracts\.ts$)/ },
               { name: 'ts-compiler', test: /node_modules\/typescript\// },
-              { name: 'react-vendor', test: /node_modules\/(?:react|react-dom|scheduler)\// },
             ],
           },
         },

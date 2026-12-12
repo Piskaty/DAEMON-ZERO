@@ -146,6 +146,10 @@ export function renderContextPane(
     lines.push({ text: '', fg: FG.BODY });
 
     lines.push({ text: '▸ OBJECTIVES', fg: FG.CYAN, bold: true });
+    if (game.night.hasClock && game.night.story && !game.night.live) {
+      for (const text of wrapText('F4 · Plan a route. F8 starts live traffic when ready.', contentW))
+        lines.push({ text, fg: FG.YELLOW, bold: true });
+    }
     for (const obj of m.objectives) {
       const ok = obj.check(rtState);
       const prefix = ok ? '[✓] ' : obj.optional ? '[◦] ' : '[ ] ';
@@ -445,7 +449,15 @@ function renderPacketsView(
   const remainingRows = Math.max(0, bodyTop + bodyH - y);
   const recent = remainingRows > 0 ? bus.history.slice(-remainingRows) : [];
   if (recent.length === 0 && remainingRows > 0) {
-    writeLine('No live packet stream in this operation.', FG.MUTED, ATTR_DIM);
+    writeLine(
+      game.mission.packetScenario && !game.night.activeClock
+        ? game.night.live
+          ? 'Waiting for sync + filter'
+          : 'F8 · Start live traffic'
+        : 'No packets received.',
+      FG.MUTED,
+      ATTR_DIM,
+    );
   } else {
     for (let i = 0; i < recent.length && y < bottom; i++) {
       const entry = recent[recent.length - 1 - i];
@@ -458,7 +470,10 @@ function renderPacketsView(
             : entry.statusTag === 'MIRROR' || entry.statusTag === 'TAG'
               ? FG.MAGENTA
               : FG.CYAN;
-      const line = `${tag} ${entry.frame.proto}:${entry.frame.port} ${entry.frame.src} ttl=${entry.frame.header.ttl}`;
+      const line =
+        game.mission.number === 15
+          ? `${tag} ${entry.frame.flags.join(' ')}`
+          : `${tag} ${entry.frame.proto}:${entry.frame.port} ${entry.frame.src} ttl=${entry.frame.header.ttl}`;
       writeLine(line, tagFg, entry.statusTag === 'LEAK!' ? ATTR_BOLD : ATTR_NONE);
     }
   }

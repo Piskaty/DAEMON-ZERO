@@ -1,3 +1,5 @@
+import { Walk } from '../world/walk';
+import { NightCanvas } from './nightCanvas';
 import { sharedTsEngine } from '../langs/tsEngine';
 import { GameEngine } from '../game/store';
 import { CrtOverlayRenderer } from '../render/crt';
@@ -38,7 +40,12 @@ export class TuiCompositor {
   private readonly ambient = new AmbientVoidField();
   private readonly fx = new VisualFxController();
   private readonly input: InputRouter;
-  private detachTitleDismiss: (() => void) | null = null;
+  private readonly scenes: NightCanvas;
+  private readonly world: Walk;
+  private showingWorld = false;
+  private readonly inertHits = new HitTestRegistry();
+  private lastSceneMs = 0;
+  private detachBeforeKey: (() => void) | null = null;
 
   private rafId = 0;
   private resizeObserver: ResizeObserver | null = null;
@@ -62,13 +69,13 @@ export class TuiCompositor {
     stageEl: HTMLElement,
     crtCanvas: HTMLCanvasElement,
     imeInput: HTMLTextAreaElement,
-    opts?: { skipBoot?: boolean },
+    opts?: { skipBoot?: boolean; persist?: boolean },
   ) {
     this.stageEl = stageEl;
     this.crtCanvas = crtCanvas;
     this.imeInput = imeInput;
 
-    this.game = new GameEngine({ skipBoot: opts?.skipBoot });
+    this.game = new GameEngine({ skipBoot: opts?.skipBoot, persist: opts?.persist });
 
     const rect = stageEl.getBoundingClientRect();
     const w = Math.max(320, rect.width || window.innerWidth);
@@ -77,7 +84,9 @@ export class TuiCompositor {
     this.fb = new AsciiFramebuffer(this.metrics.cols, this.metrics.rows);
     this.damage.invalidate();
 
-    this.input = new InputRouter(this.game, this.imeInput);
+    this.world = new Walk(this.game);
+    this.scenes = new NightCanvas(this.game.night);
+    this.input = new InputRouter(this.game, this.imeInput, this.scenes);
 
     // Wire GameEngine visual hooks
     this.game.onDirty = () => {
@@ -127,14 +136,23 @@ export class TuiCompositor {
 
     this.detachInput = this.input.attach();
     this.detachPointer = this.attachPointerListeners();
-    const onKeyDismiss = () => {
+    const onBeforeKey = (event: KeyboardEvent) => {
+      if (this.world.key(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.dirty = true;
+        return;
+      }
+      // A shortcut can arrive before the first animation frame of a new scene.
+      // Refresh the hit list before the router dispatches it to the old controls.
+      if (!this.world.active && this.dirty && this.scenes.active) this.compose(performance.now());
       if (this.fx.hasActiveTitleCard(performance.now())) {
         this.fx.dismissTitleCard();
         this.dirty = true;
       }
     };
-    window.addEventListener('keydown', onKeyDismiss, { capture: true });
-    this.detachTitleDismiss = () => window.removeEventListener('keydown', onKeyDismiss, { capture: true });
+    window.addEventListener('keydown', onBeforeKey, { capture: true });
+    this.detachBeforeKey = () => window.removeEventListener('keydown', onBeforeKey, { capture: true });
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.stageEl);
@@ -203,14 +221,17 @@ export class TuiCompositor {
       if (e.button !== 0) return;
       this.isPointerDown = true;
       lofiMusic.unlockFromGesture();
+      this.scenes.gesture();
       if (this.fx.hasActiveTitleCard(performance.now())) {
         this.fx.dismissTitleCard();
       }
       // Keep native text input focused after a canvas click.
       e.preventDefault();
       this.input.focusIme();
+      if (this.world.down(e)) return;
       const { col, row } = getCell(e);
       this.ambient.triggerRipple(col, row, performance.now());
+      if (this.dirty && (this.scenes.active || this.fb.scene)) this.compose(performance.now());
       const hit = this.hits.hitAt(col, row);
       activeDrag = hit?.onDrag ? hit : null;
       hit?.onClick?.(col, row, e.shiftKey);
@@ -218,6 +239,7 @@ export class TuiCompositor {
     };
 
     const onMouseMove = (e: MouseEvent) => {
+      if (this.world.move(e)) return;
       const { col, row } = getCell(e);
       if (this.isPointerDown && activeDrag?.onDrag) {
         activeDrag.onDrag(col, row);
@@ -232,11 +254,13 @@ export class TuiCompositor {
     };
 
     const onMouseUp = () => {
+      this.world.release();
       this.isPointerDown = false;
       activeDrag = null;
     };
 
     const onWheel = (e: WheelEvent) => {
+      if (this.world.active) return;
       e.preventDefault();
       const { col, row } = getCell(e);
       const hit = this.hits.hitWheelAt(col, row);
@@ -261,6 +285,15 @@ export class TuiCompositor {
 
   private syncBodyDataset(): void {
     const ds = document.body.dataset;
+    const scene = this.game.night.resolution
+      ? 'resolution'
+      : this.game.night.show
+        ? this.game.night.view
+        : 'desk';
+    if (ds.scene !== scene) {
+      ds.scene = scene;
+      this.input.focusIme();
+    }
     ds.state =
       this.game.modal === 'boot'
         ? 'boot'
@@ -277,10 +310,16 @@ export class TuiCompositor {
     ds.trace = String(Math.round(this.game.defense.trace));
   }
 
-  private compose(nowMs: number): void {
+  private compose(nowMs: number, monitor = false): void {
     const fb = this.fb;
     fb.clear(BG.VOID, FG.BODY);
-    this.hits.clear();
+    const hits = monitor ? this.inertHits : this.hits;
+    hits.clear();
+    if (!monitor && this.scenes.active) {
+      this.scenes.render(fb, hits, nowMs, this.cursorVisible);
+      this.lastSceneMs = nowMs;
+      return;
+    }
 
     const layout = computeWorkspaceLayout(
       fb.cols,
@@ -290,11 +329,11 @@ export class TuiCompositor {
     );
 
     if (this.game.modal === 'boot') {
-      renderActiveModal(fb, this.hits, this.game, this.cursorVisible);
+      renderActiveModal(fb, hits, this.game, this.cursorVisible);
     } else {
       renderTopBar(
         fb,
-        this.hits,
+        hits,
         layout.topBar,
         this.game,
         this.fps,
@@ -303,14 +342,14 @@ export class TuiCompositor {
       );
 
       if (layout.explorer) {
-        renderExplorerPane(fb, this.hits, layout.explorer, this.game, nowMs, this.fx.getActivePulses(nowMs));
+        renderExplorerPane(fb, hits, layout.explorer, this.game, nowMs, this.fx.getActivePulses(nowMs));
       }
       if (layout.editor) {
-        renderEditorPane(fb, this.hits, layout.editor, this.game, this.cursorVisible);
+        renderEditorPane(fb, hits, layout.editor, this.game, this.cursorVisible);
       }
-      renderShellPane(fb, this.hits, layout.shell, this.game, this.cursorVisible);
+      renderShellPane(fb, hits, layout.shell, this.game, this.cursorVisible);
       if (layout.context) {
-        renderContextPane(fb, this.hits, layout.context, this.game, nowMs);
+        renderContextPane(fb, hits, layout.context, this.game, nowMs);
       }
 
       renderStatusRail(fb, layout.statusRail, this.game, this.cursorVisible);
@@ -339,15 +378,15 @@ export class TuiCompositor {
       // Tactile border sweeps & floating ASCII action stamps
       this.fx.renderActionOverlays(fb, layout.editor, layout.shell, nowMs);
       // Non-blocking cinematic Act / Mission title card wipe
-      this.fx.renderTitleCard(fb, nowMs);
+      if (!monitor) this.fx.renderTitleCard(fb, nowMs);
     }
 
-    if (this.game.modal !== 'none' && this.game.modal !== 'boot') {
-      renderActiveModal(fb, this.hits, this.game, this.cursorVisible);
+    if (!monitor && this.game.modal !== 'none' && this.game.modal !== 'boot') {
+      renderActiveModal(fb, hits, this.game, this.cursorVisible);
     }
 
     // Apply any active screen-space character transition
-    if (this.transitions.apply(fb, nowMs)) {
+    if (!monitor && this.transitions.apply(fb, nowMs)) {
       this.dirty = true;
     }
   }
@@ -365,11 +404,28 @@ export class TuiCompositor {
   };
 
   private frame(nowMs: number): void {
-    const dtMs = Math.min(50, Math.max(0, nowMs - this.lastTickMs));
+    const delta = Math.max(0, nowMs - this.lastTickMs);
+    const dtMs = document.hidden ? 0 : Math.min(50, delta);
     this.lastTickMs = nowMs;
 
     // Step game simulation (boot timer, live packet bus, active defense sweeps)
     this.game.tick(dtMs);
+    const grid = this.renderer.gridGL;
+    const inWorld = this.world.update(grid?.context ?? null, delta);
+    // Keep the last boot frame during a direct restore. Showing the
+    // illustrated fallback for 200 ms would also expose its input targets.
+    if (grid && this.world.loading) return;
+    if (inWorld !== this.showingWorld) {
+      this.showingWorld = inWorld;
+      this.crtCanvas.style.visibility = inWorld ? 'hidden' : '';
+      this.stageEl.style.cursor = inWorld ? 'none' : '';
+      this.hits.clear();
+      this.damage.invalidate();
+      this.dirty = true;
+    }
+    this.scenes.spatial = !!this.world.gpu;
+    this.scenes.sync();
+    if (!inWorld && this.scenes.needsAnimation && nowMs - this.lastSceneMs >= 50) this.dirty = true;
 
     // Blinking cursor timer (~530ms)
     if (nowMs - this.lastBlinkMs >= 530) {
@@ -379,19 +435,19 @@ export class TuiCompositor {
     }
 
     // Keep animations (transitions, packet pulses, phosphor afterglow, live EQ, ambient field) crisp
-    const hasFxAnim = this.fx.hasActiveAnimations(nowMs);
+    const hasFxAnim = !this.scenes.active && this.fx.hasActiveAnimations(nowMs);
     const ambientTickNeeded =
       !this.game.crtSettings.reducedMotion &&
       (lofiMusic.isPlaying() || this.game.ambientEnabled || this.game.modal === 'none') &&
       nowMs - this.lastAmbientTickMs >= 95;
 
     if (
-      this.transitions.isActive() ||
-      this.ambient.hasActiveRipples(nowMs) ||
+      (!this.scenes.active && this.transitions.isActive()) ||
+      (!this.scenes.active && this.ambient.hasActiveRipples(nowMs)) ||
       this.game.modal === 'boot' ||
       (hasFxAnim && nowMs - this.lastAmbientTickMs >= 32) ||
       (this.game.modal === 'music' && nowMs - this.lastAmbientTickMs >= 55) ||
-      ambientTickNeeded ||
+      (!this.scenes.active && ambientTickNeeded) ||
       (this.game.defense.trace >= 75 && nowMs - this.lastAmbientTickMs >= 160)
     ) {
       this.lastAmbientTickMs = nowMs;
@@ -407,11 +463,30 @@ export class TuiCompositor {
       this.fpsWindowStart = nowMs;
     }
 
+    if (inWorld && grid?.context) {
+      const gl = grid.context;
+      const display = this.world.gpu!.terminal;
+      if (this.dirty || nowMs - this.lastSceneMs > (this.world.moving ? 40 : 170)) {
+        this.dirty = false;
+        this.lastSceneMs = nowMs;
+        this.compose(nowMs, true);
+        const dmg = this.damage.diff(this.fb);
+        if (!display.w || dmg.full || dmg.changedCells || dmg.hasSwatches) {
+          display.bind(gl.drawingBufferWidth, gl.drawingBufferHeight);
+          grid.render(this.fb, dmg, display.fb);
+          gl.activeTexture(gl.TEXTURE0);
+          display.finish();
+        }
+        this.syncBodyDataset();
+      }
+      this.world.render();
+      return;
+    }
     if (this.dirty) {
       this.dirty = false;
       this.compose(nowMs);
       const dmg = this.damage.diff(this.fb);
-      if (dmg.full || dmg.changedCells > 0 || dmg.hasSwatches) {
+      if (this.fb.scene || dmg.full || dmg.changedCells > 0 || dmg.hasSwatches) {
         this.renderer.render(this.fb, dmg);
       }
       this.crt.render(
@@ -467,7 +542,7 @@ export class TuiCompositor {
 
     this.damage.invalidate();
     const dmg = this.damage.diff(this.fb);
-    if (dmg.full || dmg.changedCells > 0 || dmg.hasSwatches) {
+    if (this.fb.scene || dmg.full || dmg.changedCells > 0 || dmg.hasSwatches) {
       this.renderer.render(this.fb, dmg);
     }
     this.crt.render(this.game.crtSettings, this.game.activeTheme, nowMs, this.game.defense.trace / 100);
@@ -477,9 +552,12 @@ export class TuiCompositor {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     this.resizeObserver?.disconnect();
+    this.world.dispose();
+    this.scenes.dispose();
     this.detachInput?.();
     this.detachPointer?.();
-    this.detachTitleDismiss?.();
+    this.detachBeforeKey?.();
+    lofiMusic.setSilence(false);
     this.renderer.dispose();
     this.crt.dispose();
   }

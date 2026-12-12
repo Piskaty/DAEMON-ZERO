@@ -1,3 +1,6 @@
+import { home, verified } from '../world/story';
+import { NightShift } from './night';
+import { programName } from './journal';
 import { CodeBuffer } from '../editor/codeBuffer';
 import * as cryptoUtils from '../langs/cryptoUtils';
 import { parseSieve } from '../langs/sieveParser';
@@ -74,6 +77,7 @@ export interface DebriefSnapshot {
 
 
 export class GameEngine {
+  readonly night = new NightShift(this);
   mission!: MissionDef;
   network!: VirtualNetwork;
   packetBus = new PacketBus();
@@ -154,8 +158,8 @@ export class GameEngine {
     lofiMusic.configure(this.save.music, this.save.soundMuted);
     this.modal = opts?.skipBoot ? 'none' : 'boot';
 
-    const startId = opts?.startMissionId ?? this.save.currentMissionId ?? CAMPAIGN_MISSIONS[0].id;
-    this.loadMission(startId, false);
+    const startId = opts?.startMissionId ?? this.save.currentMissionId ?? CAMPAIGN_MISSIONS[0]!.id;
+    this.loadMission(startId, false, !opts?.skipBoot, !opts?.startMissionId);
   }
 
   get allExtraMissions(): readonly MissionDef[] {
@@ -250,7 +254,7 @@ export class GameEngine {
       terminalSounds.setMuted(this.save.soundMuted);
       lofiMusic.configure(this.save.music, this.save.soundMuted);
       this.persistSave();
-      this.loadMission(this.save.currentMissionId, false);
+      this.loadMission(this.save.currentMissionId, false, true, true);
       this.onThemeChanged?.(this.activeTheme);
       this.markDirty();
       return true;
@@ -263,9 +267,15 @@ export class GameEngine {
     this.onDirty?.();
   }
 
-  loadMission(missionId: string, resetSavedBuffers = false): void {
+  loadMission(missionId: string, resetSavedBuffers = false, room = true, resume = false): void {
     const def = getMissionById(missionId, this.allExtraMissions) ?? CAMPAIGN_MISSIONS[0];
+    if (!def) throw new Error('Empty campaign');
     this.mission = def;
+    if (this.modal !== 'boot') this.modal = 'none';
+    this.shellInput = this.shellDraft = '';
+    this.shellCursor = 0;
+    this.shellHistoryIndex = -1;
+    this.activePane = 'shell';
     this.save.currentMissionId = def.id;
     this.missionCompleted = false;
     this.elapsedMissionSec = 0;
@@ -278,13 +288,33 @@ export class GameEngine {
       delete this.save.savedBuffers[def.id];
     }
 
+    const flat = home(this.night);
+    const record = this.save.completedMissions[def.id];
+    const restore =
+      resume &&
+      record?.completed &&
+      flat.pending === def.number &&
+      def.number <= 18 &&
+      (def.number !== 18 || this.save.unlockedEndings.some((id) => id === flat.morning));
+
     // Build virtual network + seed starter files on localhost
     this.network = new VirtualNetwork(def.hosts);
     const localHost = this.network.findHost('localhost');
     if (localHost) {
       const savedMap = this.save.savedBuffers[def.id] ?? {};
+      for (const [path, content] of Object.entries(savedMap)) {
+        const studio = '/home/kvale/studio/';
+        if (path.startsWith(studio) && programName.test(path.slice(studio.length))) {
+          localHost.vfs.writeFile(path, content);
+        }
+      }
       for (const [fp, starter] of Object.entries(def.starterFiles)) {
-        const content = resetSavedBuffers ? starter : (savedMap[fp] ?? starter);
+        const archive = restore
+          ? this.night.data.programs.find(
+              (p) => p.op === def.number && p.name === 'op' + def.number + '-' + fp.split('/').pop(),
+            )
+          : undefined;
+        const content = resetSavedBuffers ? starter : (archive?.source ?? savedMap[fp] ?? starter);
         const written = localHost.vfs.writeFile(fp, content, { force: true });
         if (!written.ok) {
           console.warn(`[DAEMON://ZERO] Could not restore starter file ${fp}: ${written.error}`);
@@ -296,14 +326,13 @@ export class GameEngine {
     this.packetBus.configure(def.packetScenario);
     this.defense.reset(def.defenseConfig);
 
+    const session = this.network;
     this.network.onTraceDelta = (delta, reason) => {
-      const ev = this.defense.addTrace(delta, reason);
-      this.handleDefenseEvent(ev);
+      if (session === this.network) this.applyTrace(delta, reason);
     };
 
     this.packetBus.onTraceLeak = (delta, reason) => {
-      const ev = this.defense.addTrace(delta, reason);
-      this.handleDefenseEvent(ev);
+      if (session === this.network) this.applyTrace(delta, reason);
     };
 
     this.packetBus.onMirror = (lootName, payload) => {
@@ -316,6 +345,10 @@ export class GameEngine {
     };
 
     this.packetBus.onDynamicShift = (msg) => {
+      this.night.shifted = true;
+      this.night.alert = this.night.op === 15 ? 'DEEP_PURGE · update and reload the filter' : msg;
+      this.contextTab = 'PACKETS';
+      this.contextScroll = 0;
       this.pushComms({
         id: `shift-${Date.now()}`,
         sender: 'siren_soc (Elena)',
@@ -329,7 +362,11 @@ export class GameEngine {
     };
 
     this.network.onEvent = (eventName, payload) => {
-      const p = (payload ?? {}) as { host?: string };
+      if (session !== this.network) return;
+      const p = (payload ?? {}) as { host?: string; path?: string; status?: number };
+      if (p.host) this.night.observe(p.host);
+      if (eventName === 'http' && p.host === 'kms-core-01' && p.path === '/metrics' && p.status === 200)
+        this.network.flags.sawMetrics = true;
       const srcHost = this.network.currentFrame?.host ?? 'localhost';
       if (eventName === 'ssh' && p.host) {
         this.onPacketPulse?.('localhost', p.host, 'ssh');
@@ -357,6 +394,7 @@ export class GameEngine {
         this.shellScrollOffset = 0;
       },
       onCommandExecuted: (cmdName, rawLine, exitCode) => {
+        if (session !== this.network) return;
         const curHost = this.network.currentFrame.host;
         const target = this.extractTargetHostFromCmd(rawLine) ?? this.firstDiscoveredRemoteHost();
         if ((cmdName === 'nmap' || cmdName === 'scan' || cmdName === 'probe' || cmdName === 'knock') && exitCode === 0) {
@@ -416,6 +454,27 @@ export class GameEngine {
     ];
     this.shellScrollOffset = 0;
 
+    if (!restore) {
+      flat.pending = 0;
+      if (def.number === 15 && ['wave', 'dark', 'armed', 'recover'].includes(flat.phase))
+        flat.phase = 'compare';
+    }
+    this.night.begin(room);
+    if (restore) {
+      // Reconstruct the presentation, without evaluating an archived program or recording a second run.
+      this.missionCompleted = true;
+      if (def.number === 18) this.activeEnding = ENDINGS[flat.morning as EndingId];
+      this.debrief = {
+        mission: def,
+        rank: record.bestRank,
+        elapsedSec: record.bestTimeSec,
+        maxTrace: this.night.prior?.peak ?? 0,
+        hintsUsed: record.hintsUsed,
+        nextMissionId: getNextCampaignMission(def.id)?.id,
+      };
+      this.modal = this.activeEnding ? 'ending' : 'debrief';
+      this.night.open('desk');
+    }
     if (def.psychGlitch) {
       this.onGlitchSurge?.(0.65);
     }
@@ -439,7 +498,7 @@ export class GameEngine {
       this.save.savedBuffers[this.mission.id][k] = v;
     }
     this.modal = 'none';
-    this.loadMission(this.mission.id, false);
+    this.loadMission(this.mission.id, false, false);
     this.onTransition?.('raster');
   }
 
@@ -470,6 +529,10 @@ export class GameEngine {
     const read = host.vfs.readFile(absPath, '/');
     if (!read.ok) return;
 
+    if (focusTab && !this.mission.starterFiles[absPath]) {
+      this.network.flags[`read:${hostName}:${absPath}`] = true;
+      this.checkObjectivesProgress();
+    }
     const buf = new CodeBuffer(absPath, read.content, hostName, Boolean(read.node.readOnly));
     buf.vimMode = this.save.vimMode ? 'normal' : 'insert';
     this.validateBuffer(buf);
@@ -575,7 +638,18 @@ export class GameEngine {
     const buf = this.activeBuffer;
     if (!buf) return;
     this.saveBufferToVfs(buf);
-
+    if (buf.host !== this.network.currentFrame.host) {
+      this.appendShellLine({ text: `Switch back to ${buf.host} to run this buffer.`, tone: 'yellow' });
+      this.markDirty();
+      return;
+    }
+    if (buf.path.endsWith('.watch')) {
+      this.night.open('kit');
+      const name = buf.path.split('/').pop()!;
+      if (!this.night.program(name)) this.night.archive(name, buf.getContent());
+      else this.night.notice = 'Use Copy active buffer to review and replace the saved rule.';
+      return;
+    }
     if (buf.path.endsWith('.sieve')) {
       await this.submitShellCommand(`sieve load ${buf.path}`);
       return;
@@ -585,7 +659,8 @@ export class GameEngine {
       return;
     }
     if (buf.path.endsWith('.ts')) {
-      await this.submitShellCommand(`ts-run ${buf.path} --verify`);
+      const verify = buf.path.startsWith('/home/kvale/studio/') ? '' : ' --verify';
+      await this.submitShellCommand(`ts-run ${buf.path}${verify}`);
       return;
     }
   }
@@ -649,12 +724,14 @@ export class GameEngine {
       lines.push({ text: `  [log] ${line}`, tone: 'muted' });
     });
 
+    const runNetwork = this.network;
     const result = await runTypeScriptInSandbox(absPath, read.content, api, {
       strictCheck: true,
       timeoutMs: 5000,
     });
 
     try {
+      if (this.network !== runNetwork) return { ok: false, lines: [] };
       return await this.applyTypeScriptResult(
         result,
         absPath,
@@ -706,6 +783,7 @@ export class GameEngine {
     this.onPacketPulse?.(this.network.currentFrame.host, this.firstDiscoveredRemoteHost(), 'verify');
 
     if (verify && this.mission.verifyScript) {
+      const runNetwork = this.network;
       let report;
       try {
         report = await this.mission.verifyScript({
@@ -724,6 +802,7 @@ export class GameEngine {
         return { ok: false, lines };
       }
 
+      if (this.network !== runNetwork) return { ok: false, lines: [] };
       for (const ch of report.checks) {
         lines.push({
           text: `  ${ch.pass ? '✓ PASS' : '✗ FAIL'}  ${ch.label}${ch.detail ? ` — ${ch.detail}` : ''}`,
@@ -752,6 +831,12 @@ export class GameEngine {
           this.triggerEnding(report.endingTriggered);
         } else {
           this.checkObjectivesProgress();
+          if (!this.missionCompleted && this.mission.act === 1 && this.night.story) {
+            this.night.open('case');
+            this.night.notice = report.summary;
+          }
+          if (!this.missionCompleted && this.night.hasSignal && !this.night.signalSolved)
+            this.night.open('signal');
         }
       } else {
         terminalSounds.play('error');
@@ -769,6 +854,7 @@ export class GameEngine {
   }
 
   async submitShellCommand(rawLine: string): Promise<void> {
+    const shell = this.bash;
     const trimmed = rawLine.trim();
     try {
       const prompt = this.bash.getPrompt();
@@ -776,7 +862,8 @@ export class GameEngine {
 
       if (!trimmed) return;
 
-      const res = await this.bash.executeLine(trimmed, true);
+      const res = await shell.executeLine(trimmed, true);
+      if (shell !== this.bash) return;
       for (const l of res.lines) {
         this.appendShellLine(l);
       }
@@ -851,7 +938,9 @@ export class GameEngine {
   }
 
   checkObjectivesProgress(): boolean {
-    if (this.missionCompleted || this.mission.isSandbox) return false;
+    if (this.missionCompleted || this.mission.isSandbox || this.defense.burned) return false;
+    this.night.collect();
+    if (this.night.hasClock && !this.night.live) return false;
     const state = this.getRuntimeState();
     const required = this.mission.objectives.filter((o) => !o.optional);
     if (required.length === 0) return false;
@@ -874,7 +963,11 @@ export class GameEngine {
   private completeCurrentMission(): void {
     if (this.missionCompleted) return;
     this.missionCompleted = true;
-    const elapsedSec = Math.max(1, Math.round((Date.now() - this.missionStartMs) / 1000));
+    lofiMusic.setSilence(false);
+    const elapsedSec = Math.max(
+      1,
+      Math.round(this.night.story ? this.elapsedMissionSec : (Date.now() - this.missionStartMs) / 1000),
+    );
     const rank = this.computeRank();
 
     const prev = this.save.completedMissions[this.mission.id];
@@ -888,6 +981,8 @@ export class GameEngine {
     for (const id of Object.keys(this.save.savedBuffers)) {
       if (this.save.completedMissions[id]?.completed) delete this.save.savedBuffers[id];
     }
+    this.night.record(false);
+    verified(this.night);
     this.persistSave();
 
     const next = !this.mission.isContract ? getNextCampaignMission(this.mission.id) : undefined;
@@ -901,7 +996,9 @@ export class GameEngine {
     };
 
     if (!this.activeEnding) {
+      this.night.open('desk');
       this.modal = 'debrief';
+      this.night.update();
       this.onTransition?.('dissolve');
       terminalSounds.play('compile_ok');
     }
@@ -920,10 +1017,26 @@ export class GameEngine {
     this.markDirty();
   }
 
+  applyTrace(delta: number, reason?: string, protectedLine = true): void {
+    this.handleDefenseEvent(this.defense.addTrace(protectedLine ? this.coverTrace(delta) : delta, reason));
+  }
+
+  private coverTrace(delta: number): number {
+    if (delta > 0 && this.night.shield > 0) {
+      const cover = Math.min(delta, this.night.shield);
+      this.night.shield -= cover;
+      delta -= cover;
+      this.night.alert = `Covered ${cover} trace · ${this.night.shield} left`;
+    }
+    return delta;
+  }
   private handleDefenseEvent(ev: ReturnType<ActiveDefenseSystem['addTrace']>): void {
     if (!ev) return;
     if (ev.kind === 'burned') {
+      this.night.open('desk');
       this.modal = 'burned';
+      lofiMusic.setSilence(false);
+      this.night.record(true);
       this.onGlitchSurge?.(1.0);
       terminalSounds.play('error');
       this.markDirty();
@@ -1028,7 +1141,11 @@ export class GameEngine {
 
     if (this.modal !== 'none') return;
 
-    this.elapsedMissionSec += dtMs / 1000;
+    if (this.missionCompleted) return;
+    this.night.tick(dtMs / 1000);
+    if (this.night.view !== 'room' || this.night.activeClock) this.elapsedMissionSec += dtMs / 1000;
+    if (!this.night.activeClock) return;
+    dtMs *= this.night.speed;
 
     // Step live packet bus
     const emitted = this.packetBus.tick(dtMs);
@@ -1037,13 +1154,16 @@ export class GameEngine {
       this.markDirty();
     }
 
+    if (this.missionCompleted || this.defense.burned) return;
     // Step active defense sweeps / passive decay
     const jumpHost = this.network.findHost('jump-nyc-04');
     const hasDirtyLogs = Boolean(
       jumpHost?.vfs.readFile('/var/log/auth.log').ok &&
         (jumpHost.vfs.readFile('/var/log/auth.log') as { ok: true; content: string }).content.includes('nullvec'),
     );
-    const defEv = this.defense.tick(dtMs / 1000, this.packetBus.sieve.isActive(), hasDirtyLogs);
+    const defEv = this.defense.tick(dtMs / 1000, this.packetBus.sieve.isActive(), hasDirtyLogs, (delta) =>
+      this.coverTrace(delta),
+    );
     lofiMusic.setTraceTension(this.defense.trace / 100);
     if (defEv) {
       this.handleDefenseEvent(defEv);
@@ -1134,6 +1254,16 @@ export class GameEngine {
     const arg = rest.join(' ');
 
     switch (cmd) {
+      case 'desk':
+      case 'room':
+      case 'case':
+      case 'network':
+      case 'kit':
+        this.night.open(cmd);
+        return '';
+      case 'live':
+        this.night.launch();
+        return this.night.clockLabel;
       case 'theme': {
         if (!arg) {
           this.modal = 'palette';

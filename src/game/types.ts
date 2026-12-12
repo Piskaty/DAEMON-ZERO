@@ -106,6 +106,8 @@ export interface EndingSummary {
 }
 
 export interface SaveState {
+  apartment?: import('../world/state').Flat;
+  journal?: import('./journal').Journal;
   readonly version: number;
   currentMissionId: string;
   completedMissions: Record<string, MissionRecord>;

@@ -28,6 +28,15 @@ export const DEFAULT_LOFI_SETTINGS: LofiMusicSettings = {
  */
 class LofiMusicEngine {
   private ctx: AudioContext | null = null;
+  private position?: StereoPannerNode;
+  private roomGain = 1;
+  place(pan: number, level: number) {
+    if (this.position && this.ctx) this.position.pan.setTargetAtTime(pan, this.ctx.currentTime, 0.11);
+    if (Math.abs(this.roomGain - level) > 0.01) {
+      this.roomGain = level;
+      this.applyGainAndFilter();
+    }
+  }
   private masterGain: GainNode | null = null;
   private masterFilter: BiquadFilterNode | null = null;
   private delayNode: DelayNode | null = null;
@@ -79,6 +88,9 @@ class LofiMusicEngine {
       this.stopScheduler();
     }
   }
+
+  private silence=false;
+  setSilence(value:boolean):void {this.silence=value; this.applyGainAndFilter()}
 
   setTraceTension(trace01: number): void {
     const clamped = Math.max(0, Math.min(1, trace01));
@@ -242,7 +254,8 @@ class LofiMusicEngine {
       masterFilter.connect(shaper);
       shaper.connect(masterGain);
       masterGain.connect(analyser);
-      analyser.connect(ctx.destination);
+      this.position = ctx.createStereoPanner();
+      analyser.connect(this.position).connect(ctx.destination);
 
       this.masterFilter = masterFilter;
       this.masterGain = masterGain;
@@ -404,8 +417,8 @@ class LofiMusicEngine {
     const meta = getLofiStyleById(this.settings.style);
 
     if (this.masterGain) {
-      const targetGain = this.shouldPlay()
-        ? Math.pow(this.settings.volume / 100, 1.35) * 0.42
+      const targetGain = !this.silence && this.shouldPlay()
+        ? Math.pow(this.settings.volume / 100, 1.35) * 0.42 * this.roomGain
         : 0.0001;
       this.masterGain.gain.setTargetAtTime(targetGain, now, 0.09);
     }

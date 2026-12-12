@@ -134,8 +134,7 @@ export const ACT2_MISSIONS: readonly MissionDef[] = [
       {
         id: 'm04-obj-git',
         label: 'Inspect git log/show in /srv/admin-portal on jump-nyc-04',
-        check: (s) =>
-          s.commandHistory.some((c) => c.includes('git')) || Boolean(s.flags.m04Verified),
+        check: (s) => Boolean(s.flags['git:jump-nyc-04']),
       },
       {
         id: 'm04-obj-jwt',

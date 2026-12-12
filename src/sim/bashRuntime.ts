@@ -298,6 +298,11 @@ export class BashRuntime {
     const host = this.network.currentHost;
     const frame = this.network.currentFrame;
     const vfs = host.vfs;
+    const readEvidence = (path: string, dir: string) => {
+      const file = vfs.readFile(path, dir);
+      if (file.ok) this.network.flags[`read:${host.hostname}:${vfs.normalizePath(path, dir)}`] = true;
+      return file;
+    };
     const cwd = frame.cwd;
 
     // Direct script execution: ./script.sh or /path/script.sh
@@ -450,9 +455,8 @@ export class BashRuntime {
         }
         const parts: string[] = [];
         for (const p of args) {
-          const r = vfs.readFile(p, cwd);
+          const r = readEvidence(p, cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `cat: ${r.error}` };
-          this.network.flags[`read:${host.hostname}:${vfs.normalizePath(p, cwd)}`] = true;
           parts.push(r.content);
         }
         return { exitCode: 0, stdout: parts.join('\n'), stderr: '' };
@@ -473,7 +477,7 @@ export class BashRuntime {
         }
         let text = stdin ?? '';
         if (files.length > 0) {
-          const r = vfs.readFile(files[0], cwd);
+          const r = readEvidence(files[0], cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `${cmd}: ${r.error}` };
           text = r.content;
         }
@@ -660,10 +664,11 @@ export class BashRuntime {
             if (node.type === 'dir') {
               if (!recursive) return { exitCode: 2, stdout: '', stderr: `grep: ${t}: Is a directory (use -r)` };
               for (const fp of vfs.listAllFilePaths(abs, true)) {
-                const rf = vfs.readFile(fp, '/');
+                const rf = readEvidence(fp, '/');
                 if (rf.ok) sources.push({ label: fp, text: rf.content });
               }
             } else {
+              this.network.flags[`read:${host.hostname}:${abs}`] = true;
               sources.push({ label: targets.length > 1 || recursive ? abs : null, text: node.content ?? '' });
             }
           }
@@ -707,7 +712,7 @@ export class BashRuntime {
         const prog = pos[0] ?? '{print $0}';
         let input = stdin ?? '';
         if (pos[1]) {
-          const r = vfs.readFile(pos[1], cwd);
+          const r = readEvidence(pos[1], cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `awk: ${r.error}` };
           input = r.content;
         }
@@ -760,7 +765,7 @@ export class BashRuntime {
         };
 
         if (pos[1]) {
-          const r = vfs.readFile(pos[1], cwd);
+          const r = readEvidence(pos[1], cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `sed: ${r.error}` };
           const res = runSed(r.content);
           if (!res.ok) return { exitCode: 1, stdout: '', stderr: res.err };
@@ -791,7 +796,7 @@ export class BashRuntime {
         }
         let text = stdin ?? '';
         if (files[0]) {
-          const r = vfs.readFile(files[0], cwd);
+          const r = readEvidence(files[0], cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `cut: ${r.error}` };
           text = r.content;
         }
@@ -831,7 +836,7 @@ export class BashRuntime {
         }
         let text = stdin ?? '';
         if (files[0]) {
-          const r = vfs.readFile(files[0], cwd);
+          const r = readEvidence(files[0], cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `sort: ${r.error}` };
           text = r.content;
         }
@@ -854,7 +859,7 @@ export class BashRuntime {
         const file = args.find((a) => !a.startsWith('-'));
         let text = stdin ?? '';
         if (file) {
-          const r = vfs.readFile(file, cwd);
+          const r = readEvidence(file, cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `uniq: ${r.error}` };
           text = r.content;
         }
@@ -878,7 +883,7 @@ export class BashRuntime {
         const file = args.find((a) => !a.startsWith('-'));
         let text = stdin ?? '';
         if (file) {
-          const r = vfs.readFile(file, cwd);
+          const r = readEvidence(file, cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `wc: ${r.error}` };
           text = r.content;
         }
@@ -925,7 +930,7 @@ export class BashRuntime {
         const filter = pos[0] ?? '.';
         let text = stdin ?? '';
         if (pos[1]) {
-          const r = vfs.readFile(pos[1], cwd);
+          const r = readEvidence(pos[1], cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `jq: ${r.error}` };
           text = r.content;
         }
@@ -950,7 +955,7 @@ export class BashRuntime {
         const file = args.find((a) => !a.startsWith('-'));
         let text = stdin ?? '';
         if (file) {
-          const r = vfs.readFile(file, cwd);
+          const r = readEvidence(file, cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `base64: ${r.error}` };
           text = r.content;
         }
@@ -969,7 +974,7 @@ export class BashRuntime {
         const file = args.find((a) => !a.startsWith('-'));
         let text = stdin ?? '';
         if (file) {
-          const r = vfs.readFile(file, cwd);
+          const r = readEvidence(file, cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `xxd: ${r.error}` };
           text = r.content;
         }
@@ -993,7 +998,7 @@ export class BashRuntime {
         const file = args.find((a) => !a.startsWith('-'));
         let text = stdin ?? '';
         if (file) {
-          const r = vfs.readFile(file, cwd);
+          const r = readEvidence(file, cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `strings: ${r.error}` };
           text = r.content;
         }
@@ -1004,7 +1009,7 @@ export class BashRuntime {
       case 'sha256sum': {
         const file = args.find((a) => !a.startsWith('-'));
         if (file) {
-          const r = vfs.readFile(file, cwd);
+          const r = readEvidence(file, cwd);
           if (!r.ok) return { exitCode: 1, stdout: '', stderr: `sha256sum: ${r.error}` };
           return { exitCode: 0, stdout: `${sha256(r.content)}  ${file}`, stderr: '' };
         }
@@ -1012,7 +1017,12 @@ export class BashRuntime {
       }
 
       case 'git':
-        return runGitCommand(args, cwd, host.gitRepos);
+        {
+          const r = runGitCommand(args, cwd, host.gitRepos);
+          if (r.exitCode === 0 && ['show', 'log', 'diff'].includes(args[0] ?? ''))
+            this.network.flags[`git:${host.hostname}`] = true;
+          return r;
+        }
 
       case 'scan':
       case 'nmap': {
@@ -1177,6 +1187,7 @@ export class BashRuntime {
       }
 
       case 'ps': {
+        this.network.flags[`ps:${host.hostname}`] = true;
         const rows = [
           'USER       PID %CPU %MEM COMMAND',
           ...host.processes.map(
@@ -1214,6 +1225,7 @@ export class BashRuntime {
         if (host.crontab.length === 0) {
           return { exitCode: 0, stdout: `no crontab for ${frame.user}`, stderr: '' };
         }
+        this.network.flags[`schedule:${host.hostname}`] = true;
         return { exitCode: 0, stdout: host.crontab.join('\n'), stderr: '' };
       }
 

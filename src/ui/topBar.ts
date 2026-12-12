@@ -41,6 +41,57 @@ export function renderTopBar(
   fb.fillRect(col, row, w, 1, BG.STATUS_BG, FG.BODY);
   fb.drawRule(col, row + 1, w, FG.BORDER, 0x2500, BG.VOID);
 
+  const night = game.night;
+  let left = col + 1;
+  for (const [key, view, label] of [
+    ['F3', 'room', 'Room'],
+    ['F4', 'network', 'Network'],
+    ['F6', 'case', 'Case'],
+    ['F7', 'kit', 'Kit'],
+    ['F8', 'live', 'Go live'],
+  ] as const) {
+    if (view === 'live' && (!night.story || night.live || game.missionCompleted)) continue;
+    const id = 'night:' + view;
+    const caption = w < 95 ? ` ${label} ` : ` ${key} ${label} `;
+    const hover = hits.hoveredId === id;
+    const n = fb.drawText(
+      left,
+      row + 1,
+      caption,
+      hover ? FG.INVERT_FG : view === 'live' ? FG.YELLOW : FG.CYAN,
+      hover ? BG.ACCENT : BG.SURFACE,
+    );
+    hits.register({
+      id,
+      col: left,
+      row: row + 1,
+      wCols: n,
+      hRows: 1,
+      zIndex: 6,
+      cursor: 'pointer',
+      onClick: () => (view === 'live' ? night.launch() : night.open(view)),
+    });
+    left += n + 1;
+  }
+  const status = ` ${night.clockLabel} · ${Math.round(game.defense.trace)}% TRACE ${night.shield ? '+' + night.shield + ' ' : ''}`;
+  left += fb.drawText(
+    left,
+    row + 1,
+    status,
+    game.defense.trace >= 40 ? FG.RED : FG.GREEN,
+    BG.STATUS_BG,
+    ATTR_BOLD,
+    Math.max(0, w - left),
+  );
+  const cue =
+    night.pulseCue ||
+    night.alert ||
+    (night.incoming
+      ? 'Incoming call · F3'
+      : night.hasClock && !night.live
+        ? 'F8 starts the clock'
+        : night.monitorReadout);
+  if (w > left + 4) fb.drawText(left + 1, row + 1, cue, FG.BRIGHT, BG.STATUS_BG, ATTR_NONE, w - left - 2);
   let x = col + 1;
 
   // Brand plate

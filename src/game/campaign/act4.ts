@@ -288,9 +288,7 @@ export const ACT4_MISSIONS: readonly MissionDef[] = [
       {
         id: 'm11-obj-inspect',
         label: 'Inspect kms-core-01 shards via curl or ssh',
-        check: (s) =>
-          s.commandHistory.some((c) => c.includes('kms-core-01') || c.includes('shards.json')) ||
-          Boolean(s.flags.m11Verified),
+        check: (s) => Boolean(s.flags.sawMetrics || s.flags['read:kms-core-01:/etc/kms/shards.json']),
       },
       {
         id: 'm11-obj-key',
@@ -406,9 +404,8 @@ export const ACT4_MISSIONS: readonly MissionDef[] = [
     objectives: [
       {
         id: 'm12-obj-find',
-        label: 'Inspect hidden ~/.daemon0/ directory (ls -la ~/.daemon0)',
-        check: (s) =>
-          s.commandHistory.some((c) => c.includes('.daemon0')) || Boolean(s.flags.m12Verified),
+        label: 'Read ~/.daemon0/daemon0.conf on localhost',
+        check: (s) => Boolean(s.flags['read:localhost:/home/kvale/.daemon0/daemon0.conf']),
       },
       {
         id: 'm12-obj-decrypt',

@@ -5,6 +5,9 @@ export interface CellRect {
   readonly h: number;
 }
 
+export const MIN_SCENE_COLS = 96;
+export const MIN_SCENE_ROWS = 36;
+
 export interface GridMetrics {
   readonly cols: number;
   readonly rows: number;
@@ -41,6 +44,14 @@ export function computeGridMetrics(
   } else {
     cellW = Math.max(7, Math.floor(safeW / 60));
     cellH = Math.round(cellW * 1.92);
+  }
+
+  // Fit a full scene in compact windows while keeping glyphs legible.
+  // Choose integral line heights so repeated rows stay on pixel boundaries.
+  if (safeW >= 640) {
+    const fit = Math.floor(Math.min(safeW * 2 / MIN_SCENE_COLS, safeH / MIN_SCENE_ROWS));
+    cellH = Math.max(14, Math.min(cellH, fit));
+    cellW = cellH / 2;
   }
 
   const cols = Math.max(40, Math.floor(safeW / cellW));

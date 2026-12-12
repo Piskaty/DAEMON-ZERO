@@ -1,6 +1,10 @@
 import { BG, FG, type BgIndex, type FgIndex } from './palette';
 import { truncateText, wrapText } from './grid';
 
+// The first ten background keys index the theme. This key samples the scene texture
+// underneath a cell, so normal glyphs and hit regions work over pixel art.
+export const SCENE_BG = 10;
+
 export const ATTR_NONE = 0;
 export const ATTR_BOLD = 1;
 export const ATTR_DIM = 2;
@@ -76,6 +80,7 @@ export class AsciiFramebuffer {
   attrBuf: Uint8Array;
   contentMask: Uint8Array;
   customSwatches: CustomColorSwatch[] = [];
+  scene: HTMLCanvasElement | null = null;
 
   constructor(cols: number, rows: number) {
     this.cols = Math.max(1, cols);
@@ -118,6 +123,7 @@ export class AsciiFramebuffer {
     this.attrBuf.fill(ATTR_NONE);
     this.contentMask.fill(0);
     this.customSwatches.length = 0;
+    this.scene = null;
   }
 
   cloneSnapshot(): FramebufferSnapshot {
@@ -126,7 +132,8 @@ export class AsciiFramebuffer {
       rows: this.rows,
       charBuf: new Uint16Array(this.charBuf),
       fgBuf: new Uint8Array(this.fgBuf),
-      bgBuf: new Uint8Array(this.bgBuf),
+      // Transitions store cells only. Never sample a previous scene after a screen change.
+      bgBuf: this.scene ? this.bgBuf.map(bg => bg === SCENE_BG ? BG.VOID : bg) : new Uint8Array(this.bgBuf),
       attrBuf: new Uint8Array(this.attrBuf),
       contentMask: new Uint8Array(this.contentMask),
       customSwatches: this.customSwatches.map((s) => ({ ...s })),
@@ -137,6 +144,7 @@ export class AsciiFramebuffer {
     if (snap.cols !== this.cols || snap.rows !== this.rows) {
       this.resize(snap.cols, snap.rows);
     }
+    this.scene = null;
     this.charBuf.set(snap.charBuf);
     this.fgBuf.set(snap.fgBuf);
     this.bgBuf.set(snap.bgBuf);

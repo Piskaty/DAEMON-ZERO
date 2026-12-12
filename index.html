@@ -19,7 +19,11 @@
     <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body data-state="boot">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="root" class="tui-stage" data-testid="tui-stage" role="application" aria-label="DAEMON ZERO">
+      <canvas class="tui-crt-overlay" aria-hidden="true"></canvas>
+      <textarea class="tui-ime-bridge" aria-label="Game keyboard input" autocapitalize="off"
+        autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

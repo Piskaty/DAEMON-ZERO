@@ -1,0 +1,36 @@
+// Use entire sampling windows to avoid chasing individual dropped frames.
+// A manual economy cap stays in effect across changes in scene complexity.
+export class FramePacing {
+  private samples: number[] = [];
+  private slow = 0;
+  private stable = 0;
+  private ceiling = 1;
+  scale = 1;
+  toggle() {
+    this.scale = this.ceiling = this.scale < 0.8 ? 1 : 0.7;
+    this.samples.length = this.stable = this.slow = 0;
+  }
+  observe(ms: number, fixed = false) {
+    if (ms <= 0 || ms > 250) return;
+    const a = this.samples;
+    a.push(ms);
+    if (a.length < 60) return;
+    a.sort((x, y) => x - y);
+    const mean = a.reduce((sum, t) => sum + t, 0) / a.length;
+    const p95 = a[56]!,
+      peak = a[59]!;
+    a.length = 0;
+    if (!fixed) {
+      this.slow = mean > 17.55 && p95 > 24 ? this.slow + 1 : 0;
+      this.stable = mean < 17.7 && p95 < 19 ? this.stable + 1 : 0;
+      if (this.slow >= 2) {
+        this.scale = Math.max(0.56, this.scale - 0.11);
+        this.slow = 0;
+      } else if (this.stable >= 6) {
+        this.scale = Math.min(this.ceiling, this.scale + 0.055);
+        this.stable = 0;
+      }
+    }
+    return `${Math.round(1000 / mean)} fps  ${mean.toFixed(1)} ms  p95 ${p95.toFixed(1)}  max ${Math.round(peak)}`;
+  }
+}

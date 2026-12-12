@@ -1,3 +1,5 @@
+import { apartment, normalizeFlat } from '../world/state';
+import { blankJournal, normalizeJournal } from './journal';
 import { LOFI_STYLES, type LofiStyleId } from '../audio/lofiComposer';
 import { DEFAULT_LOFI_SETTINGS } from '../audio/lofiEngine';
 import { DEFAULT_CRT_SETTINGS } from '../render/types';
@@ -30,7 +32,9 @@ function asClampedNumber(value: unknown, fallback: number, min: number, max: num
 export function createDefaultSaveState(): SaveState {
   return {
     version: SAVE_VERSION,
-    currentMissionId: CAMPAIGN_MISSIONS[0].id,
+    apartment: apartment(),
+    journal: blankJournal(),
+    currentMissionId: CAMPAIGN_MISSIONS[0]!.id,
     completedMissions: {},
     unlockedEndings: [],
     savedBuffers: {},
@@ -89,6 +93,49 @@ export function normalizeSaveState(raw: unknown, base: SaveState = createDefault
       )
     : [];
 
+  const journal = normalizeJournal(raw.journal);
+  // Before the journal, saves kept completion records but discarded finished source files.
+  if (!raw.journal) {
+    for (const mission of CAMPAIGN_MISSIONS) {
+      if (!completedMissions[mission.id]?.completed) continue;
+      for (const host of mission.hosts) {
+        if (host.discovered && !journal.known.includes(host.hostname)) journal.known.push(host.hostname);
+      }
+      journal.pins.unshift({
+        id: `op:${mission.number}`,
+        op: mission.number,
+        label: mission.codeName,
+        body: mission.debriefLines.join(' '),
+      });
+    }
+  }
+
+  // A location or a light switch is harmless on its own. Consequences and
+  // resumable decisions must also have a corresponding campaign record.
+  const flat = normalizeFlat(raw.apartment);
+  const completed = (op: number) => {
+    const mission = CAMPAIGN_MISSIONS.find((m) => m.number === op);
+    return mission && completedMissions[mission.id]?.completed === true;
+  };
+  if (!completed(flat.pending)) flat.pending = 0;
+  flat.platform = !!completed(1);
+  flat.amber = !!completed(14);
+  if (!completed(15)) {
+    flat.phase = 'idle';
+    flat.elapsed = 0;
+    flat.witness = false;
+  } else if (flat.pending === 15 && flat.phase === 'idle') {
+    flat.phase = 'compare';
+  } else if (flat.pending !== 15 && !['held', 'retained', 'restored'].includes(flat.phase)) {
+    // Older versions had containment but no restoration schedule.
+    flat.phase = 'idle';
+    flat.elapsed = 0;
+  }
+  if (completed(17) && flat.pending !== 15) flat.phase = 'restored';
+  if (!unlockedEndings.some((id) => id === flat.morning)) flat.morning = '';
+  if (!flat.morning && flat.pending === 18) flat.pending = 0;
+  if (!journal.monitors.includes(flat.rule)) flat.rule = '';
+
   const music = isPlainObject(raw.music) ? raw.music : {};
   const crt = isPlainObject(raw.crt) ? raw.crt : {};
   const tintMode = crt.tintMode;
@@ -99,6 +146,8 @@ export function normalizeSaveState(raw: unknown, base: SaveState = createDefault
       typeof raw.currentMissionId === 'string' && raw.currentMissionId.length > 0
         ? raw.currentMissionId
         : base.currentMissionId,
+    apartment: flat,
+    journal,
     completedMissions,
     unlockedEndings: [...new Set(unlockedEndings)],
     savedBuffers,

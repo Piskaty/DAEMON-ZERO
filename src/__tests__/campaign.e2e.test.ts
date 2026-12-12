@@ -1,7 +1,24 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { advance } from '../world/state';
+import { codaKey } from '../world/story';
 import { describe, expect, it } from 'vitest';
 import { CAMPAIGN_MISSIONS } from '../game/campaign';
 import { CONTRACT_MISSIONS } from '../game/contracts';
 import { GameEngine } from '../game/store';
+
+// Opt in to disposable, real save exports for browser lighting and coda reviews.
+function capture(game: GameEngine, name: string) {
+  const copy = new GameEngine({ persist: false, skipBoot: true });
+  expect(copy.importSaveBase64(game.exportSaveBase64()), name).toBe(true);
+  expect(copy.mission.id, name).toBe(game.mission.id);
+  expect(copy.activeEnding?.id, name).toBe(game.activeEnding?.id);
+  expect(copy.missionCompleted, name).toBe(game.missionCompleted);
+  expect(copy.save.apartment?.pending, name).toBe(game.save.apartment?.pending);
+  expect(copy.night.data.runs, name).toEqual(game.night.data.runs);
+  if (process.env.DZ_REVIEW_4B !== '1') return;
+  mkdirSync('coverage/review4b', { recursive: true });
+  writeFileSync('coverage/review4b/' + name + '.txt', game.exportSaveBase64());
+}
 
 function writeLocal(game: GameEngine, path: string, content: string): void {
   const lh = game.network.findHost('localhost')!;
@@ -15,6 +32,7 @@ describe('DAEMON://ZERO Full Campaign Solver (All 18 Missions + 3 Endings + 6 Co
     for (const mission of [...CAMPAIGN_MISSIONS, ...CONTRACT_MISSIONS]) {
       const game = new GameEngine({ skipBoot: true, persist: false });
       game.loadMission(mission.id, true);
+      game.night.launch();
       const files = Object.keys(mission.starterFiles);
       for (const path of files.filter((p) => p.endsWith('.sieve'))) await game.submitShellCommand(`sieve load ${path}`);
       for (const path of files.filter((p) => p.endsWith('.sh'))) await game.submitShellCommand(`bash ${path}`);
@@ -64,6 +82,10 @@ export function extractRealThreats(events: readonly AlertEvent[]): CriticalAlert
 }`,
     );
     await game.submitShellCommand('ts-run ~/ops/filterAlerts.ts --verify');
+    expect(game.missionCompleted).toBe(false);
+    expect(game.night.infer('sync', 'shadow', 1)).toBe(true);
+    expect(game.night.resolution).toBe(true);
+    expect(game.night.program('op1-filterAlerts.ts')?.source).toContain('e.severity >= 4');
     expect(game.missionCompleted).toBe(true);
 
     // M02: GHOST_IN_THE_CRON
@@ -82,11 +104,17 @@ export function decodeBeacon(b64Payload: string, xorKey: string): string {
 }`,
     );
     await game.submitShellCommand('ts-run ~/ops/decodeDrop.ts --verify');
+    expect(game.missionCompleted).toBe(false);
+    expect(game.night.infer('cron', 'invite', 2)).toBe(true);
     expect(game.missionCompleted).toBe(true);
 
     // M03: FRAMED_ACCOUNT
     game.loadMission('m03-framed-account', true);
+    game.night.reply(false);
     await game.submitShellCommand('cat /etc/vanguard/audit.key');
+    await game.submitShellCommand('ssh kvale@edge-gw-01');
+    await game.submitShellCommand('cat /var/log/audit-events.jsonl');
+    await game.submitShellCommand('exit');
     writeLocal(
       game,
       '/home/kvale/ops/verifyAuditChain.ts',
@@ -97,6 +125,8 @@ export function findForgedEntries(records: readonly AuditRecord[], liveSecret: s
 }`,
     );
     await game.submitShellCommand('ts-run ~/ops/verifyAuditChain.ts --verify');
+    expect(game.missionCompleted).toBe(false);
+    expect(game.night.infer('still', 'signatures', 0)).toBe(true);
     expect(game.missionCompleted).toBe(true);
 
     // M04: SHADOW_COMMIT
@@ -119,6 +149,7 @@ export async function fetchInternalRoster(): Promise<{ internalToken: string; no
 
     // M05: THE_WIRE (SIEVE live streaming)
     game.loadMission('m05-the-wire', true);
+    game.night.launch();
     writeLocal(
       game,
       '/home/kvale/ops/wire-cloak.sieve',
@@ -143,6 +174,7 @@ rule deflect_siren on UDP:9090 {
 
     // M06: CLEAN_HANDS
     game.loadMission('m06-clean-hands', true);
+    game.night.launch();
     await game.submitShellCommand('scp jump-nyc-04:/srv/meridian/schema.json ~/loot/meridian-schema.json');
     writeLocal(game, '/home/kvale/ops/scrub.sh', `ssh ops@jump-nyc-04
 sed -i '/10.42.9.88/d' /var/log/auth.log
@@ -153,6 +185,7 @@ shred /tmp/stage.tmp`);
 
     // M07: UNSAFE_CAST
     game.loadMission('m07-unsafe-cast', true);
+    game.openFileInEditor('ledger-api-02','/srv/ledger-api/src/reclassify.ts');
     writeLocal(
       game,
       '/home/kvale/ops/typeExploit.ts',
@@ -171,6 +204,8 @@ export async function extractMeridianWeights() {
 
     // M08: RACE_WINDOW
     game.loadMission('m08-race-window', true);
+    capture(game, 'smog');
+    game.night.launch();
     writeLocal(game, '/home/kvale/ops/tag-nonce.sieve', `rule cap_nonce on HTTP:8081 {
   when payload.contains("APPROVAL_NONCE")
   do tag("nonce")
@@ -197,6 +232,7 @@ export async function triggerRace(): Promise<boolean> {
 
     // M09: MISSING_HOURS
     game.loadMission('m09-missing-hours', true);
+    capture(game, 'missing');
     await game.submitShellCommand('ps aux');
     writeLocal(
       game,
@@ -209,10 +245,16 @@ export function findZeroDeltaMatches(): number[] {
 }`,
     );
     await game.submitShellCommand('ts-run ~/ops/reconstruct.ts --verify');
+    expect(game.missionCompleted).toBe(false);
+    game.night.sound(0);
+    game.night.cable();
+    game.night.sound(1);
+    game.night.decide('maya');
     expect(game.missionCompleted).toBe(true);
 
     // M10: HONEYTRAP
     game.loadMission('m10-honeytrap', true);
+    game.night.launch();
     writeLocal(game, '/home/kvale/ops/decoy.sieve', `rule feed_mirror on UDP:9090 {
   when flags.has("SYN_AUDIT")
   do spoof_ack(0x4F2A)
@@ -268,7 +310,9 @@ export function decryptJournal(): string {
     expect(game.missionCompleted).toBe(true);
 
     // M13: FIREWALL_CASCADE
+    capture(game, 'delivery');
     game.loadMission('m13-firewall-cascade', true);
+    game.night.launch();
     writeLocal(game, '/home/kvale/ops/cascade-cloak.sieve', `rule cloak_cascade on TCP:* -> 10.88.0.0/16 {
   when entropy > 0.4
   do rewrite(header.ttl, 64)
@@ -315,7 +359,11 @@ export function evaluatePolicy(req: PolicyRequest): PolicyDecision {
 
     // M15: CONTAINMENT_BREACH
     game.loadMission('m15-containment-breach', true);
+    game.night.launch();
     await game.submitShellCommand('sieve load ~/ops/live-defense.sieve');
+    game.tick(120000);
+    expect(game.packetBus.totalTicks).toBe(0);
+    expect(game.night.clockLabel).toBe('STAGED');
     writeLocal(
       game,
       '/home/kvale/ops/adaptiveSync.ts',
@@ -332,14 +380,20 @@ export async function syncLedgerChunks(): Promise<number> {
 }`,
     );
     await game.submitShellCommand('ts-run ~/ops/adaptiveSync.ts --verify');
+    expect(game.night.clockLabel).toBe('LIVE');
+    const pulse = () => {
+      game.tick(game.mission.packetScenario!.intervalMs / game.night.speed);
+      return game.packetBus.history.at(-1)!;
+    };
     for (let tick = 1; tick <= 4; tick++) {
-      const probe = game.packetBus.emitOne();
+      const probe = pulse();
       expect(probe.frame.flags).toEqual(['KILL_SESSION']);
       expect(probe.statusTag).toBe('DROP');
     }
     const beforeShift = game.defense.trace;
     expect(game.packetBus.isShifted).toBe(false);
-    const shifted = game.packetBus.emitOne();
+    const shifted = pulse();
+    expect(game.contextTab).toBe('PACKETS');
     expect(game.packetBus.isShifted).toBe(true);
     expect(shifted.frame.flags).toEqual(['DEEP_PURGE']);
     expect(shifted.statusTag).toBe('LEAK!');
@@ -348,18 +402,34 @@ export async function syncLedgerChunks(): Promise<number> {
     writeLocal(game, path, game.mission.starterFiles[path].replace(
       'flags.has("KILL_SESSION")', 'flags.has("KILL_SESSION") or flags.has("DEEP_PURGE")',
     ));
-    expect(game.packetBus.emitOne().statusTag).toBe('LEAK!');
+    expect(pulse().statusTag).toBe('LEAK!');
     expect(game.checkObjectivesProgress()).toBe(false);
     expect(game.missionCompleted).toBe(false);
     await game.submitShellCommand('sieve load ~/ops/live-defense.sieve');
     const afterReload = game.defense.trace;
-    expect(game.packetBus.emitOne().statusTag).toBe('DROP');
+    expect(pulse().statusTag).toBe('DROP');
     expect(game.defense.trace).toBe(afterReload);
     game.checkObjectivesProgress();
     expect(game.missionCompleted).toBe(true);
 
+    // Borrowed Light continues after a reload without rerunning the mission.
+    expect(game.save.apartment?.phase).toBe('compare');
+    capture(game, 'lease');
+    const interrupted = new GameEngine({ persist: false, skipBoot: true });
+    expect(interrupted.importSaveBase64(game.exportSaveBase64())).toBe(true);
+    expect(codaKey(interrupted.night, '2')).toBe(true);
+    expect(codaKey(interrupted.night, 'enter')).toBe(true);
+    advance(interrupted.save.apartment!, 4.53);
+    capture(interrupted, 'transfer');
+    const resumed = new GameEngine({ persist: false, skipBoot: true });
+    expect(resumed.importSaveBase64(interrupted.exportSaveBase64())).toBe(true);
+    expect(resumed.save.apartment).toMatchObject({ phase: 'wave', order: 'rail', elapsed: 4.53 });
+    expect(resumed.debrief?.nextMissionId).toBe('m16-meridian-prime');
+    expect(resumed.night.data.runs).toEqual(game.night.data.runs);
+    expect(resumed.missionCompleted).toBe(true);
     // M16: MERIDIAN_PRIME
     game.loadMission('m16-meridian-prime', true);
+    game.night.launch();
     writeLocal(game, '/home/kvale/ops/delay-ap.sieve', `rule stall_ap on UDP:9001 -> 10.99.0.3/32 {
   when payload.contains("HEARTBEAT_AP")
   do jitter(250ms)
@@ -394,6 +464,7 @@ export function interceptDaemonStream(ops: readonly DaemonTableOp[]): DaemonTabl
     await game.submitShellCommand('ts-run ~/ops/reconcile.ts --verify');
     expect(game.missionCompleted).toBe(true);
 
+    capture(game, 'restored');
     // M18: EXIT_CODE — Test ALL 3 ENDINGS!
     // Ending A: PHASE_ZERO
     game.loadMission('m18-exit-code', true);
@@ -408,6 +479,8 @@ export async function executePhaseZero(): Promise<boolean> {
     );
     await game.submitShellCommand('ts-run ~/ops/phaseZero.ts --verify');
     expect(game.activeEnding?.id).toBe('phase-zero');
+    expect(game.save.apartment?.morning).toBe('phase-zero');
+    capture(game, 'phase-zero');
 
     // Ending B: GLASS_HOUSE
     game.loadMission('m18-exit-code', true);
@@ -425,6 +498,8 @@ export async function executeGlassHouse(raw: readonly CitizenLeakRecord[]): Prom
     );
     await game.submitShellCommand('ts-run ~/ops/glassHouse.ts --verify');
     expect(game.activeEnding?.id).toBe('glass-house');
+    expect(game.save.apartment?.morning).toBe('glass-house');
+    capture(game, 'glass-house');
 
     // Ending C: SUDO_SU_0X00
     game.loadMission('m18-exit-code', true);
@@ -439,6 +514,8 @@ export async function executeSeizeRoot(): Promise<boolean> {
     );
     await game.submitShellCommand('ts-run ~/ops/seizeRoot.ts --verify');
     expect(game.activeEnding?.id).toBe('sudo-su-0x00');
+    expect(game.save.apartment?.morning).toBe('sudo-su-0x00');
+    capture(game, 'architect');
     expect(game.save.unlockedEndings).toHaveLength(3);
 
     // All 6 Contract Board Challenges

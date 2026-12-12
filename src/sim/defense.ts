@@ -78,7 +78,12 @@ export class ActiveDefenseSystem {
     return null;
   }
 
-  tick(dtSec: number, sieveActive: boolean, hasDirtyLogs: boolean): DefenseEvent | null {
+  tick(
+    dtSec: number,
+    sieveActive: boolean,
+    hasDirtyLogs: boolean,
+    cover?: (delta: number) => number,
+  ): DefenseEvent | null {
     if (this.burned) return null;
 
     // Passive trace decay when SIEVE is active and holding clean
@@ -99,14 +104,16 @@ export class ActiveDefenseSystem {
       if (this.sweepAccumSec >= interval) {
         this.sweepAccumSec -= interval;
         if (hasDirtyLogs || !sieveActive) {
-          const penalty = this.config.sweepTracePenalty ?? 10;
+          const original = this.config.sweepTracePenalty ?? 10;
+          const penalty = cover?.(original) ?? original;
+          if (!penalty) return null;
           const ev = this.addTrace(penalty, 'Automated SIREN_SOC sweep');
           return (
             ev ?? {
               kind: 'sweep',
               level: this.level,
               message:
-                this.config.sweepMessage ??
+                (penalty === original ? this.config.sweepMessage : null) ??
                 `[SIREN_SOC SWEEP] Uncloaked activity detected (+${penalty}% TRACE).`,
             }
           );

@@ -1,4 +1,4 @@
-import type { AsciiFramebuffer } from '../tui/framebuffer';
+import { SCENE_BG, type AsciiFramebuffer } from '../tui/framebuffer';
 import { GlyphAtlas, packCells } from '../tui/atlas';
 import type { FrameDamage } from '../tui/damage';
 import type { GridMetrics } from '../tui/grid';
@@ -26,6 +26,8 @@ uniform vec2 uPixelSize;
 
 flat out uint vCell;
 out vec2 vLocalUv;
+out vec2 vSceneUv;
+uniform float uRows;
 
 void main() {
   int idx = gl_InstanceID;
@@ -51,6 +53,7 @@ void main() {
   gl_Position = vec4(ndc, 0.0, 1.0);
   vCell = aCell;
   vLocalUv = vec2(vx, vy);
+  vSceneUv = (vec2(col, row) + vLocalUv) / vec2(float(uCols), uRows);
 }
 `;
 
@@ -60,6 +63,8 @@ precision highp int;
 
 flat in uint vCell;
 in vec2 vLocalUv;
+in vec2 vSceneUv;
+uniform sampler2D uScene;
 
 uniform sampler2D uRegTex;
 uniform sampler2D uBoldTex;
@@ -76,7 +81,7 @@ void main() {
   uint bgIdx = (vCell >> 20u) & 0xFu;
   uint attr = (vCell >> 24u) & 0xFFu;
 
-  vec3 bg = uBg[min(bgIdx, 9u)].rgb;
+  vec3 bg = bgIdx == ${SCENE_BG}u ? texture(uScene, vSceneUv).rgb : uBg[min(bgIdx, 9u)].rgb;
   vec3 fg = uFg[min(fgIdx, 15u)].rgb;
 
   if ((attr & 2u) != 0u) {
@@ -180,6 +185,11 @@ export class WebGL2Renderer implements Renderer {
   private cellBuf: WebGLBuffer | null = null;
   private swatchBuf: WebGLBuffer | null = null;
   private regTex: WebGLTexture | null = null;
+  private sceneTex: WebGLTexture | null = null;
+  private sceneWidth = 0;
+  private sceneHeight = 0;
+  private uSceneLoc: WebGLUniformLocation | null = null;
+  private uRowsLoc: WebGLUniformLocation | null = null;
   private boldTex: WebGLTexture | null = null;
 
   private packedCells = new Uint32Array(0);
@@ -232,6 +242,8 @@ export class WebGL2Renderer implements Renderer {
 
     canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
 
+    this.uRowsLoc = gl.getUniformLocation(gridProg, 'uRows');
+    this.uSceneLoc = gl.getUniformLocation(gridProg, 'uScene');
     this.uColsLoc = gl.getUniformLocation(gridProg, 'uCols');
     this.uCellWLoc = gl.getUniformLocation(gridProg, 'uCellW');
     this.uCellHLoc = gl.getUniformLocation(gridProg, 'uCellH');
@@ -264,6 +276,10 @@ export class WebGL2Renderer implements Renderer {
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
     gl.bindVertexArray(null);
 
+    gl.activeTexture(gl.TEXTURE2);
+    this.sceneTex = this.createAtlasTexture(gl);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.activeTexture(gl.TEXTURE0);
     this.regTex = this.createAtlasTexture(gl);
     this.boldTex = this.createAtlasTexture(gl);
 
@@ -326,7 +342,9 @@ export class WebGL2Renderer implements Renderer {
     this.uploadAtlasTextures();
   }
 
-  render(fb: AsciiFramebuffer, damage: FrameDamage): RenderStats {
+  get context() { return this.gl; }
+
+  render(fb: AsciiFramebuffer, damage: FrameDamage, target: WebGLFramebuffer | null = null): RenderStats {
     const t0 = performance.now();
     const gl = this.gl;
     const metrics = this.metrics;
@@ -336,6 +354,10 @@ export class WebGL2Renderer implements Renderer {
       return { backend: 'webgl2', drawCalls: 0, uploadedCells: 0, lastFrameMs: 0 };
     }
 
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+    gl.viewport(0, 0, metrics.pixelW, metrics.pixelH);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
     const total = fb.cols * fb.rows;
     if (this.packedCells.length !== total) {
       this.packedCells = new Uint32Array(total);
@@ -361,6 +383,19 @@ export class WebGL2Renderer implements Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     gl.useProgram(this.gridProg);
+    gl.uniform1f(this.uRowsLoc, fb.rows);
+    gl.uniform1i(this.uSceneLoc, 2);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+    if (fb.scene) {
+      if (this.sceneWidth !== fb.scene.width || this.sceneHeight !== fb.scene.height) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fb.scene);
+        this.sceneWidth = fb.scene.width;
+        this.sceneHeight = fb.scene.height;
+      } else {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, fb.scene);
+      }
+    }
     gl.uniform1i(this.uColsLoc, fb.cols);
     gl.uniform1f(this.uCellWLoc, metrics.cellW);
     gl.uniform1f(this.uCellHLoc, metrics.cellH);
@@ -456,7 +491,9 @@ export class WebGL2Renderer implements Renderer {
       if (this.swatchBuf) gl.deleteBuffer(this.swatchBuf);
       if (this.regTex) gl.deleteTexture(this.regTex);
       if (this.boldTex) gl.deleteTexture(this.boldTex);
+      if (this.sceneTex) gl.deleteTexture(this.sceneTex);
     }
+    this.sceneWidth = this.sceneHeight = 0;
     this.gl = null;
     this.canvas = null;
     this.atlas = null;

@@ -33,6 +33,10 @@ export class RendererManager {
     return this.createBackend(mode);
   }
 
+  get gridGL() {
+    return this.renderer instanceof WebGL2Renderer ? this.renderer : null;
+  }
+
   get activeBackend(): BackendName {
     return this.renderer?.name ?? 'canvas2d';
   }

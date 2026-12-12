@@ -1061,6 +1061,8 @@ function renderHelpModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Game
     ['Ctrl+S / Ctrl+/', 'Save / Toggle comment'],
     ['Shift+Wheel', 'Horizontal editor scroll'],
     ['F1 / F2 / F5', 'Hint / Layout / Reset'],
+    ['F3 / F4 / F6', 'Apartment / Network / Evidence'],
+    ['F7 / F8', 'Toolkit / Go live'],
     [':', 'Inline Ex command bar'],
   ];
   const lines = ['WORKFLOW', ...workflow.flatMap((item) => wrapText(item, innerW)), '', 'ESSENTIAL KEYS'];

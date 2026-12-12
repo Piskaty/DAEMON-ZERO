@@ -1,0 +1,598 @@
+import { pixels, windowRects } from './visibility';
+import { Pinboard } from './pinboard';
+import { vertex, depth, fragment, fullscreen, highlights, post } from './shaders';
+import { Atlas, voxels, tileSize, layers } from './mesh';
+import type { SceneData } from './build';
+import { type Pose, type Vec, desk, forward, cross, rotate, lamp, tv, range, tubeRect } from './space';
+import { clock } from './story';
+import { climate, lights, locations, trains, type Flat } from './state';
+import type { NightShift } from '../game/night';
+
+type GL = WebGL2RenderingContext;
+function link(g: GL, v: string, f: string) {
+  const program = g.createProgram()!;
+  for (const [type, src] of [
+    [g.VERTEX_SHADER, v],
+    [g.FRAGMENT_SHADER, f],
+  ] as const) {
+    const shader = g.createShader(type)!;
+    g.shaderSource(shader, src);
+    g.compileShader(shader);
+    g.attachShader(program, shader);
+    g.deleteShader(shader);
+  }
+  g.linkProgram(program);
+  return program;
+}
+
+// Queue all shader stages while the worker is preparing the buffers. With
+// parallel linking, querying LINK_STATUS early would stall the UI thread.
+export class ScenePrograms {
+  private extension = this.g.getExtension('KHR_parallel_shader_compile');
+  readonly model = link(this.g, vertex, fragment);
+  readonly shade = link(this.g, vertex, depth);
+  readonly extract = link(this.g, fullscreen, highlights);
+  readonly finish = link(this.g, fullscreen, post);
+  private programs = [this.model, this.shade, this.extract, this.finish];
+  constructor(readonly g: GL) {}
+  ready() {
+    const { g, extension } = this;
+    if (extension && this.programs.some((p) => !g.getProgramParameter(p, extension.COMPLETION_STATUS_KHR)))
+      return false;
+    for (const p of this.programs) {
+      if (g.getProgramParameter(p, g.LINK_STATUS)) continue;
+      const stages = (g.getAttachedShaders(p) ?? []).map((shader) => g.getShaderInfoLog(shader));
+      throw new Error(
+        [...stages, g.getProgramInfoLog(p)].filter(Boolean).join('\n') || 'World shader failed',
+      );
+    }
+    return true;
+  }
+  dispose() {
+    for (const p of this.programs) this.g.deleteProgram(p);
+  }
+}
+// Shader specialisation strips unused uniforms from the depth program.
+const uniforms = new WeakMap<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
+function location(g: GL, p: WebGLProgram, name: string) {
+  let cache = uniforms.get(p);
+  if (!cache) uniforms.set(p, (cache = new Map()));
+  let loc = cache.get(name);
+  if (loc === undefined) cache.set(name, (loc = g.getUniformLocation(p, name)));
+  return loc;
+}
+function texture(g: GL, levels = false) {
+  const t = g.createTexture()!;
+  g.bindTexture(g.TEXTURE_2D, t);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, levels ? g.LINEAR_MIPMAP_LINEAR : g.LINEAR);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+  return t;
+}
+function upload(g: GL, t: WebGLTexture, c: HTMLCanvasElement, mip = false) {
+  g.bindTexture(g.TEXTURE_2D, t);
+  g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, c);
+  if (mip) g.generateMipmap(g.TEXTURE_2D);
+}
+class Target {
+  fb = this.g.createFramebuffer()!;
+  tex = texture(this.g, this.mip);
+  depth = this.withDepth ? texture(this.g) : null;
+  w = 0;
+  h = 0;
+  constructor(
+    private g: GL,
+    private withDepth = false,
+    private mip = false,
+    private shadow = false,
+  ) {}
+  bind(w: number, h: number) {
+    const g = this.g;
+    g.bindFramebuffer(g.FRAMEBUFFER, this.fb);
+    g.viewport(0, 0, w, h);
+    if (this.w === w && this.h === h) return;
+    this.w = w;
+    this.h = h;
+    g.bindTexture(g.TEXTURE_2D, this.tex);
+    if (this.shadow) {
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_COMPARE_MODE, g.COMPARE_REF_TO_TEXTURE);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_COMPARE_FUNC, g.LEQUAL);
+      g.texImage2D(g.TEXTURE_2D, 0, g.DEPTH_COMPONENT24, w, h, 0, g.DEPTH_COMPONENT, g.UNSIGNED_INT, null);
+      g.framebufferTexture2D(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, g.TEXTURE_2D, this.tex, 0);
+      g.drawBuffers([g.NONE]);
+      g.readBuffer(g.NONE);
+    } else {
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, w, h, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+      g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, this.tex, 0);
+    }
+    if (this.depth) {
+      g.bindTexture(g.TEXTURE_2D, this.depth);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
+      g.texImage2D(g.TEXTURE_2D, 0, g.DEPTH_COMPONENT24, w, h, 0, g.DEPTH_COMPONENT, g.UNSIGNED_INT, null);
+      g.framebufferTexture2D(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, g.TEXTURE_2D, this.depth, 0);
+    }
+    if (g.checkFramebufferStatus(g.FRAMEBUFFER) !== g.FRAMEBUFFER_COMPLETE)
+      throw Error('World render target incomplete');
+  }
+  finish() {
+    if (this.mip) {
+      this.g.bindTexture(this.g.TEXTURE_2D, this.tex);
+      this.g.generateMipmap(this.g.TEXTURE_2D);
+    }
+  }
+  dispose() {
+    this.g.deleteFramebuffer(this.fb);
+    this.g.deleteTexture(this.tex);
+    this.g.deleteTexture(this.depth);
+  }
+}
+export interface Frame {
+  mug: Vec;
+  grip: number;
+  tip: number;
+  cord: number;
+  since: number;
+  pose: Pose;
+  focus: number;
+  slide: number;
+  drawer: number;
+  plug: number;
+  slats: number;
+  lamp: number;
+  alert: number;
+  patch: Vec;
+  wipe: number;
+  office: number;
+  off: boolean;
+  bed: number;
+  fixed: number;
+  dawn: number;
+  scale: number;
+}
+export class Renderer4B {
+  private model = this.programs.model;
+  private shade = this.programs.shade;
+  private extract = this.programs.extract;
+  private glow = new Target(this.g, false, true);
+  private finish = this.programs.finish;
+  private vao = this.g.createVertexArray()!;
+  private buffer = this.g.createBuffer()!;
+  private index = this.g.createBuffer()!;
+  private volume = this.g.createTexture()!;
+  private surfaces = this.g.createTexture()!;
+  private backdrop = texture(this.g);
+  private copiedWidth = 0;
+  private copiedHeight = 0;
+  private skylight = new Target(this.g, false, false, true);
+  private reflected = '';
+  private refreshed = -1;
+  private scene = new Target(this.g, true);
+  private mirror = new Target(this.g, true);
+  private floor = new Target(this.g, true, true);
+  private floorKey = '';
+  private floorUpdate = -1;
+  private shadow = new Target(this.g, false, false, true);
+  private paper = texture(this.g, true);
+  private hud = texture(this.g);
+  private files = new Pinboard();
+  private cards = texture(this.g, true);
+  private scope = texture(this.g, true);
+  private telemetry = document.createElement('canvas');
+  private horizon = 0;
+  private sky = 0;
+  private interior = 0;
+  private exterior = 0;
+  private end = 0;
+  private reflectedEnd = 0;
+  private shadowKey = '';
+  private lastScope = -5;
+  readonly terminal = new Target(this.g, false, true);
+  constructor(
+    readonly g: GL,
+    private programs: ScenePrograms,
+    mesh: SceneData,
+    readonly prepared: string,
+  ) {
+    const atlas = new Atlas();
+    for (const id of mesh.labels) atlas.tile(id);
+    this.interior = mesh.interior;
+    this.horizon = mesh.horizon;
+    this.sky = mesh.sky;
+    this.exterior = mesh.exterior;
+    this.end = mesh.end;
+    this.reflectedEnd = mesh.indices.length;
+    upload(g, this.paper, atlas.canvas, true);
+    this.telemetry.width = 320;
+    this.telemetry.height = 400;
+    g.bindVertexArray(this.vao);
+    g.bindBuffer(g.ARRAY_BUFFER, this.buffer);
+    g.bufferData(g.ARRAY_BUFFER, mesh.vertices, g.STATIC_DRAW);
+    g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, this.index);
+    g.bufferData(g.ELEMENT_ARRAY_BUFFER, mesh.indices, g.STATIC_DRAW);
+    const attribute = (i: number, size: number, type: number, offset: number, normalized = false) => {
+      g.enableVertexAttribArray(i);
+      g.vertexAttribPointer(i, size, type, normalized, 28, offset);
+    };
+    attribute(0, 3, g.FLOAT, 0);
+    attribute(1, 3, g.BYTE, 12, true);
+    attribute(2, 2, g.FLOAT, 16);
+    attribute(3, 3, g.UNSIGNED_BYTE, 24, true);
+    attribute(4, 1, g.UNSIGNED_BYTE, 15);
+    attribute(5, 1, g.UNSIGNED_BYTE, 27);
+    g.bindVertexArray(null);
+
+    g.bindTexture(g.TEXTURE_3D, this.volume);
+    g.texImage3D(g.TEXTURE_3D, 0, g.RG8, voxels.x, voxels.y, voxels.z, 0, g.RG, g.UNSIGNED_BYTE, mesh.volume);
+    g.texParameteri(g.TEXTURE_3D, g.TEXTURE_MIN_FILTER, g.LINEAR);
+    for (const wrap of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T, g.TEXTURE_WRAP_R])
+      g.texParameteri(g.TEXTURE_3D, wrap, g.CLAMP_TO_EDGE);
+    g.bindTexture(g.TEXTURE_2D_ARRAY, this.surfaces);
+    g.texImage3D(
+      g.TEXTURE_2D_ARRAY,
+      0,
+      g.RGBA8,
+      tileSize,
+      tileSize,
+      layers,
+      0,
+      g.RGBA,
+      g.UNSIGNED_BYTE,
+      mesh.materials,
+    );
+    g.generateMipmap(g.TEXTURE_2D_ARRAY);
+    g.texParameteri(g.TEXTURE_2D_ARRAY, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR);
+    g.bindTexture(g.TEXTURE_2D, this.backdrop);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+  }
+  private drawRange(from: number, to: number) {
+    this.g.drawElements(this.g.TRIANGLES, to - from, this.g.UNSIGNED_INT, from * 4);
+  }
+  private feed(n: NightShift, s: Flat, f: Frame) {
+    if (Math.abs(s.time - this.lastScope) < 0.17) return;
+    this.lastScope = s.time;
+    if (this.files.update(n)) upload(this.g, this.cards, this.files.sheet, true);
+    const c = this.telemetry.getContext('2d')!;
+    c.fillStyle = '#061617';
+    c.fillRect(0, 0, 320, 400);
+    const name = s.rule || n.data.monitors[0] || '';
+    const sample = n.samples.get(name);
+    c.fillStyle = sample?.alert ? '#ff9b48' : '#95ffda';
+    c.font = 'bold 22px monospace';
+    c.fillText(n.route.toUpperCase() + '   /   ' + n.clockLabel, 21, 42);
+    c.font = '16px monospace';
+    c.fillText(n.target, 21, 75, 270);
+    c.strokeStyle = '#1a3731';
+    for (let i = 0; i < 9; i++) c.strokeRect(20, 108 + i * 16, 280, 16);
+    c.strokeStyle = c.fillStyle;
+    c.lineWidth = 3;
+    c.beginPath();
+    const points = sample?.history ?? [n.game.defense.trace, n.game.defense.maxTraceSeen];
+    for (let i = 0; i < points.length; i++)
+      c.lineTo(22 + (i * 274) / Math.max(1, points.length - 1), 247 - Math.min(133, points[i]! * 1.3));
+    c.stroke();
+    c.fillText(
+      sample ? name + '   ' + sample.value : 'TRACE    ' + Math.round(n.game.defense.trace) + '%',
+      21,
+      283,
+      276,
+    );
+    c.fillText(n.game.packetBus.totalTicks + '  PACKETS', 21, 315);
+    c.fillStyle = '#ffae60';
+    c.font = 'bold 18px monospace';
+    const ghost = (n.op === 16 && n.game.missionCompleted) || (n.op === 17 && !n.game.missionCompleted);
+    c.fillText(
+      ghost
+        ? 'I CAN FINISH THIS WITHOUT YOU_'.slice(0, 1 + Math.floor((n.op === 16 ? f.since : n.seconds) * 3))
+        : 'UPS   /   ' + (lights(s)[3] ? 'AC' : 'BATTERY'),
+      21,
+      364,
+      278,
+    );
+    upload(this.g, this.scope, this.telemetry, true);
+  }
+  draw(n: NightShift, s: Flat, f: Frame, ui: HTMLCanvasElement, changed: boolean) {
+    const g = this.g,
+      w = g.drawingBufferWidth,
+      h = g.drawingBufferHeight;
+    g.activeTexture(g.TEXTURE0);
+    this.feed(n, s, f);
+    if (changed) upload(g, this.hud, ui);
+    const power = lights(s),
+      weather = climate(s.seed, s.time);
+    if (n.op === 14 && s.pending === 14) power[2] = 1 - range(f.since, 0.6, 1.3) + range(f.since, 2.4, 3.8);
+    if (n.op === 17 && s.pending === 17) {
+      power[2] = range(f.since, 0, 4);
+      if (s.order === 'rail') power[1] = range(f.since, 1, 5);
+      else power[0] = range(f.since, 1, 5);
+    }
+    if (n.op === 1 || n.op === 15 || n.op === 18) weather[1] = Math.min(0.52, weather[1]!);
+    if (n.op === 8) weather[1] = Math.max(0.92, weather[1]!);
+    const yard = power.reduce((a, b) => a + b, 0) / 4;
+    const res = f.focus > 0 ? 1 : f.scale,
+      W = Math.round(w * res),
+      H = Math.round(h * res);
+    const look = forward(f.pose),
+      right = rotate([1, 0, 0], f.pose.yaw),
+      up = cross(right, look);
+    const tan = 1 / Math.tan(((s.fov - 6 * f.focus) * Math.PI) / 360);
+    const train = trains(s.rail);
+    const busTime = s.time % 49;
+    const pour = s.time - s.poured;
+    const params = {
+      time: s.time,
+      turn: f.grip * f.pose.yaw,
+      grip: f.grip,
+      tip: f.tip,
+      cord: f.cord,
+      fillCup: s.sips * range(pour, 0.47, 1.17),
+      carafe: s.cup === 'counter' ? range(pour, 0, 0.49) - range(pour, 1.19, 1.61) : 0,
+      detail: f.scale,
+      stream: Number(pour > 0.46 && pour < 1.17 && s.cup === 'counter'),
+      brewing: s.brew >= 0 && s.time - s.brew < 6 ? 1 : 0,
+      calm: Number(n.game.crtSettings.reducedMotion),
+      wetRing: 1 - range(s.time - s.ringAt, 20, 115),
+      missingRing: Number(n.op === 9 && s.gap.includes('damp ring')),
+      doors: power[0]! * (range(s.rail, 7.2, 8.2) - range(s.rail, 12.4, 13.3)),
+      late: s.phase === 'wave' ? 1 - range(s.elapsed, 7.91, 8.22) : power[3]!,
+      amber: Number(s.amber),
+      beat: n.op === 16 && n.game.missionCompleted ? range(f.since, 0.5, 2.8) : 0,
+      news: f.since * 0.67,
+      recorded: Number(n.game.packetBus.totalTicks % 2),
+      dark: 1 - power[2]!,
+      focus: f.focus,
+      slide: f.slide,
+      drawer: f.drawer,
+      cable: f.plug,
+      slats: f.slats,
+      blanket: f.bed,
+      switched: f.lamp,
+      alert: s.output === 'lamp' && s.lamp ? f.alert * power[3]! : 0,
+      off: Number(f.off),
+      train,
+      bus: Math.max(-45, Math.min(45, (busTime < 15 ? busTime - 15 : busTime < 23 ? 0 : busTime - 23) * 3.2)),
+      lease: s.phase === 'retained' ? 1 : power[2]!,
+      dawn: f.dawn,
+      office: f.office,
+      fixedSign: f.fixed,
+      ringing: (n.incoming && n.seconds < 18) || n.knock || s.pending === 11 ? 1 : 0,
+      op: n.op,
+      wipe: f.wipe,
+      night: s.phase === 'wave' ? 0 : s.phase === 'dark' ? range(s.elapsed, 1.5, 2.1) : 1,
+      watch: f.alert,
+      bulletin: Number(s.morning === 'glass-house' && f.dawn > 0.3),
+      heat: s.sips && !s.cold ? 1 - range(s.time - s.poured, 14, 54) : 0,
+    };
+    const set = (p: WebGLProgram) => {
+      g.useProgram(p);
+      for (const [k, v] of Object.entries(params)) g.uniform1f(location(g, p, k), v);
+      g.uniform3fv(location(g, p, 'lamp'), lamp);
+      g.uniform3fv(location(g, p, 'mug'), f.mug);
+      g.uniform3f(location(g, p, 'elbow'), f.pose.eye[0] + 0.1, f.pose.eye[1] - 0.44, f.pose.eye[2] - 0.27);
+      g.uniform3fv(location(g, p, 'ringPos'), locations[s.ring]);
+      g.uniform3fv(location(g, p, 'otherRing'), desk(-0.35, 0.8, 0.237));
+      g.uniform4fv(
+        location(g, p, 'displayTime'),
+        clock(n)
+          .replace(':', '')
+          .split('')
+          .map((v) => Number(v) || 0)
+          .slice(0, 4),
+      );
+    };
+    const bind = (p: WebGLProgram, k: string, t: WebGLTexture, i: number) => {
+      g.activeTexture(g.TEXTURE0 + i);
+      g.bindTexture(g.TEXTURE_2D, t);
+      g.uniform1i(location(g, p, k), i);
+    };
+    g.enable(g.DEPTH_TEST);
+    g.depthFunc(g.LEQUAL);
+    g.depthMask(true);
+    g.disable(g.BLEND);
+    g.disable(g.CULL_FACE);
+    g.bindVertexArray(this.vao);
+    const tier = f.scale < 0.8 ? 512 : 1024;
+    const key = [
+      tier,
+      s.cup,
+      ...(f.grip > 0 ? f.mug.map((v) => Math.round(v * 36)) : []),
+      Math.round(f.grip * 4),
+      Math.round(params.carafe * 20),
+      Math.round(f.slide * 10),
+      Math.round(f.drawer * 4),
+      Math.round(f.slats * 32),
+      Math.round(f.bed * 12),
+      Math.round(f.plug * 8),
+      Math.round(f.tip * 6),
+    ].join();
+    if (this.shadowKey !== key) {
+      this.shadowKey = key;
+      this.shadow.bind(tier, tier);
+      set(this.shade);
+      g.uniform1i(location(g, this.shade, 'pass'), 2);
+      g.clear(g.DEPTH_BUFFER_BIT);
+      this.drawRange(0, this.interior);
+      this.skylight.bind(tier * 2, tier);
+      g.uniform1i(location(g, this.shade, 'pass'), 3);
+      g.clear(g.DEPTH_BUFFER_BIT);
+      this.drawRange(0, this.interior);
+    }
+    const p = this.model;
+    set(p);
+    g.uniform2f(location(g, p, 'lens'), (tan * h) / w, tan);
+    g.uniform3fv(location(g, p, 'tube'), tv);
+    g.uniform3fv(location(g, p, 'clearSpot'), f.patch);
+    g.uniform2fv(location(g, p, 'tubeRect'), tubeRect(w / h));
+    g.uniform4fv(location(g, p, 'power'), power);
+    g.uniform4fv(location(g, p, 'weather'), weather);
+    bind(p, 'paper', this.paper, 0);
+    bind(p, 'screen', this.terminal.tex, 1);
+    bind(p, 'depthMap', this.shadow.tex, 2);
+    bind(p, 'scope', this.scope, 3);
+    bind(p, 'cards', this.cards, 6);
+    bind(p, 'mirror', this.paper, 4);
+    bind(p, 'varnish', this.paper, 11);
+    bind(p, 'sunMap', this.skylight.tex, 7);
+    g.activeTexture(g.TEXTURE8);
+    g.bindTexture(g.TEXTURE_3D, this.volume);
+    g.uniform1i(location(g, p, 'lightField'), 8);
+    g.activeTexture(g.TEXTURE9);
+    g.bindTexture(g.TEXTURE_2D_ARRAY, this.surfaces);
+    g.uniform1i(location(g, p, 'materials'), 9);
+    bind(p, 'backdrop', this.backdrop, 10);
+    const camera = (mode: 0 | 1 | 4) => {
+      const m = mode === 1 ? -1 : 1;
+      for (const [k, v] of [
+        ['eye', f.pose.eye],
+        ['front', look],
+        ['rightV', right],
+        ['upV', up],
+      ] as const)
+        g.uniform3f(
+          location(g, p, k),
+          v[0],
+          mode === 4 ? -v[1] : v[1],
+          v[2] * m - (mode === 1 && k === 'eye' ? 6.024 : 0),
+        );
+      g.uniform1i(location(g, p, 'pass'), mode);
+    };
+    g.activeTexture(g.TEXTURE5);
+    const { main, either } = windowRects(f.pose, tan, w / h);
+    const outside = either && f.focus <= 0.82;
+    const rect = outside ? pixels(either, W, H) : null;
+    const mirrorKey = [
+      W,
+      H,
+      ...f.pose.eye,
+      ...look,
+      tan,
+      Math.round(f.lamp * 50),
+      Math.round(f.slats * 60),
+      Math.round(f.grip * 30),
+      s.cup,
+      f.slide,
+      params.off,
+    ].join();
+    if (
+      main &&
+      f.focus === 0 &&
+      (this.reflected !== mirrorKey || Math.abs(s.time - this.refreshed) > 0.137)
+    ) {
+      this.reflected = mirrorKey;
+      this.refreshed = s.time;
+      this.mirror.bind(
+        Math.max(4, Math.round(W / (tier === 512 ? 4 : 3))),
+        Math.max(4, Math.round(H / (tier === 512 ? 4 : 3))),
+      );
+      camera(1);
+      g.enable(g.SCISSOR_TEST);
+      g.scissor(...pixels(main, this.mirror.w, this.mirror.h));
+      g.clearColor(0.014, 0.019, 0.02, 1);
+      g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+      this.drawRange(this.end, this.reflectedEnd);
+      g.disable(g.SCISSOR_TEST);
+    }
+    if (this.mirror.w) bind(p, 'mirror', this.mirror.tex, 4);
+    g.activeTexture(g.TEXTURE5);
+    // No floor can be seen above this elevation. Render the reflected
+    // frustum at quarter size and blur it with roughness-dependent mips.
+    const floor = tier > 512 && f.focus === 0 && f.pose.pitch < Math.atan(1 / tan) - 0.142;
+    if (floor && (this.floorKey !== mirrorKey || Math.abs(s.time - this.floorUpdate) > 0.147)) {
+      this.floorKey = mirrorKey;
+      this.floorUpdate = s.time;
+      this.floor.bind(Math.max(4, W >> 2), Math.max(4, H >> 2));
+      camera(4);
+      g.enable(g.SCISSOR_TEST);
+      const above = Math.tan(-f.pose.pitch - 0.123) * tan;
+      g.scissor(0, 0, this.floor.w, Math.ceil(this.floor.h * Math.min(1, Math.max(0, 0.51 + above * 0.5))));
+      g.clearColor(0.027, 0.053, 0.077, 1);
+      g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+      this.drawRange(this.end, this.reflectedEnd);
+      if (outside) this.drawRange(this.horizon, this.sky);
+      g.bindFramebuffer(g.FRAMEBUFFER, null);
+      this.floor.finish();
+      g.disable(g.SCISSOR_TEST);
+    }
+    if (floor) bind(p, 'varnish', this.floor.tex, 11);
+    g.uniform1i(location(g, p, 'floorReflection'), Number(floor));
+    g.activeTexture(g.TEXTURE5);
+    this.scene.bind(W, H);
+    camera(0);
+    g.uniform2f(location(g, p, 'view'), W, H);
+    g.clearColor(
+      0.047 + yard * 0.087 + f.dawn * 0.48,
+      0.081 + yard * 0.24 + f.dawn * 0.25,
+      0.098 + yard * 0.283 + f.dawn * 0.14,
+      1,
+    );
+    g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+    this.drawRange(0, this.interior);
+    if (rect) {
+      g.enable(g.SCISSOR_TEST);
+      g.scissor(...rect);
+      this.drawRange(this.horizon, this.sky);
+      if (tier > 512) this.drawRange(this.interior, this.horizon);
+      this.drawRange(this.sky, this.exterior);
+      g.disable(g.SCISSOR_TEST);
+    }
+    // Keep the opaque scene entirely on the GPU. Sample it again through
+    // individual droplets only while the glazing is in view.
+    const refract = !!rect && tier > 512 && f.focus === 0;
+    g.uniform1i(location(g, p, 'refractGlass'), Number(refract));
+    if (refract) {
+      g.bindTexture(g.TEXTURE_2D, this.backdrop);
+      if (this.copiedWidth !== W || this.copiedHeight !== H) {
+        this.copiedWidth = W;
+        this.copiedHeight = H;
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, W, H, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+      }
+      g.copyTexSubImage2D(g.TEXTURE_2D, 0, rect[0], rect[1], ...rect);
+    }
+    g.enable(g.BLEND);
+    g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
+    g.depthMask(false);
+    this.drawRange(this.exterior, this.end);
+    g.disable(g.BLEND);
+    g.disable(g.DEPTH_TEST);
+    g.depthMask(true);
+    g.bindVertexArray(null);
+    g.bindFramebuffer(g.FRAMEBUFFER, null);
+    this.glow.bind(Math.max(1, W >> 1), Math.max(1, H >> 1));
+    g.useProgram(this.extract);
+    bind(this.extract, 'scene', this.scene.tex, 0);
+    bind(this.extract, 'depth', this.scene.depth!, 3);
+    g.uniform1f(location(g, this.extract, 'lensHeight'), tier > 512 ? 0.5 * tan * H : 0);
+    g.drawArrays(g.TRIANGLES, 0, 3);
+    g.bindFramebuffer(g.FRAMEBUFFER, null);
+    this.glow.finish();
+    g.viewport(0, 0, w, h);
+    g.useProgram(this.finish);
+    bind(this.finish, 'glow', this.glow.tex, 2);
+    bind(this.finish, 'scene', this.scene.tex, 0);
+    bind(this.finish, 'hud', this.hud, 1);
+    g.uniform1f(location(g, this.finish, 'focus'), f.focus);
+    g.uniform1f(location(g, this.finish, 'grain'), n.game.crtSettings.grain * 0.006);
+    g.drawArrays(g.TRIANGLES, 0, 3);
+    g.activeTexture(g.TEXTURE0);
+  }
+  dispose() {
+    const g = this.g;
+    for (const t of [
+      this.scene,
+      this.glow,
+      this.floor,
+      this.mirror,
+      this.shadow,
+      this.skylight,
+      this.terminal,
+    ])
+      t.dispose();
+    this.programs.dispose();
+    for (const t of [this.paper, this.hud, this.scope, this.cards, this.volume, this.surfaces, this.backdrop])
+      g.deleteTexture(t);
+    g.deleteBuffer(this.buffer);
+    g.deleteBuffer(this.index);
+    g.deleteVertexArray(this.vao);
+  }
+}

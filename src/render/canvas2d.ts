@@ -1,4 +1,5 @@
 import {
+  SCENE_BG,
   ATTR_BOLD,
   ATTR_DIM,
   ATTR_UNDERLINE,
@@ -63,7 +64,7 @@ export class Canvas2DRenderer implements Renderer {
     const rowPx = metrics.rowPx;
 
     let spans: readonly DamageSpan[];
-    if (damage.full) {
+    if (damage.full || fb.scene) {
       // Paint outer border margin in void bg
       ctx.fillStyle = theme.bg[0];
       ctx.fillRect(0, 0, metrics.pixelW, metrics.pixelH);
@@ -83,6 +84,10 @@ export class Canvas2DRenderer implements Renderer {
     const regLut = atlas.tables.regLut;
 
     ctx.imageSmoothingEnabled = false;
+    if (fb.scene) {
+      ctx.drawImage(fb.scene, colPx[0]!, rowPx[0]!, colPx[cols]! - colPx[0]!, rowPx[rows]! - rowPx[0]!);
+      drawOps++;
+    }
 
     for (let s = 0; s < spans.length; s++) {
       const sp = spans[s];
@@ -99,6 +104,10 @@ export class Canvas2DRenderer implements Renderer {
         let runEnd = c + 1;
         while (runEnd < sp.endCol && fb.bgBuf[rowBase + runEnd] === bgIdx) {
           runEnd++;
+        }
+        if (bgIdx === SCENE_BG && fb.scene) {
+          c = runEnd;
+          continue;
         }
         ctx.fillStyle = theme.bg[bgIdx] ?? theme.bg[0];
         ctx.fillRect(colPx[c], y0, colPx[runEnd] - colPx[c], cellH);

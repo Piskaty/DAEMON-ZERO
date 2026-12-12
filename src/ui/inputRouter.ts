@@ -1,3 +1,5 @@
+import type { NightCanvas } from './nightCanvas';
+import { shortcuts } from '../game/night';
 import { CAMPAIGN_MISSIONS } from '../game/campaign';
 import { CONTRACT_MISSIONS, SANDBOX_MISSION } from '../game/contracts';
 import type { ActivePane, GameEngine } from '../game/store';
@@ -14,7 +16,7 @@ export class InputRouter {
   private readonly imeInput: HTMLTextAreaElement;
   private isComposing = false;
 
-  constructor(game: GameEngine, imeInput: HTMLTextAreaElement) {
+  constructor(game: GameEngine, imeInput: HTMLTextAreaElement, private readonly scenes: NightCanvas) {
     this.game = game;
     this.imeInput = imeInput;
   }
@@ -77,6 +79,11 @@ export class InputRouter {
 
   private insertTypedText(text: string): void {
     const g = this.game;
+    if (g.night.show) {
+      if (this.scenes.spatial && (g.night.view === 'room' || g.night.view === 'signal')) return;
+      this.scenes.ui.insert(text);
+      return;
+    }
     if (g.modal === 'boot') {
       g.bootProgress = 1;
       g.modal = 'none';
@@ -123,6 +130,7 @@ export class InputRouter {
   private handleKeyDown(e: KeyboardEvent): void {
     if (this.isComposing) return;
     lofiMusic.unlockFromGesture();
+    this.scenes.gesture();
     const g = this.game;
     const mod = e.ctrlKey || e.metaKey;
 
@@ -137,6 +145,23 @@ export class InputRouter {
       return;
     }
 
+    if (g.modal === 'none' && !mod && !e.altKey) {
+      const view = shortcuts[e.key];
+      if (view || e.key === 'F8') {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (view) g.night.open(g.night.view === view ? 'desk' : view);
+        else g.night.launch();
+        return;
+      }
+    }
+    if (g.night.show) {
+      if (this.scenes.ui.key(e)) {
+        e.preventDefault();
+        g.markDirty();
+      }
+      return;
+    }
     // 2. Global shortcuts (work anywhere except while typing into modals)
     if (mod && (e.key === 'k' || e.key === 'K')) {
       e.preventDefault();
