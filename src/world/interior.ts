@@ -1,6 +1,8 @@
+import { sink, stoveDetails } from './galley';
+import { hand } from './hands';
 import { Mesh, M, Fx } from './mesh';
 import { plant } from './room';
-import { type Vec, random, desk } from './space';
+import { type Vec, random, desk, unit, sub, cross } from './space';
 
 const wood = 0x77482e,
   linen = 0xd4c19b,
@@ -11,8 +13,8 @@ const wood = 0x77482e,
 
 function kitchen(b: Mesh) {
   b.at([-4, 0, 0], -Math.PI / 2);
-  b.box(-0.188, 0.459, 0.37, 1.98, 0.91, 0.72, teal, M.Enamel, 0.017);
-  b.box(-0.188, 0.91, 0.385, 2.01, 0.058, 0.77, 0xceba95, M.Enamel, 0.017);
+  b.box(-0.188, 0.39, 0.37, 1.98, 0.775, 0.72, teal, M.Enamel, 0.017);
+  sink(b);
   b.box(-0.184, 1.401, 0.011, 2.01, 0.923, 0.024, 0x829788, M.Enamel);
   for (let i = 0; i < 6; i++) b.box(-0.184, 0.996 + i * 0.15, 0.027, 2.01, 0.004, 0.004, 0x414844);
   for (let i = 0; i < 13; i++) b.box(-1.117 + i * 0.149, 1.4, 0.026, 0.004, 0.917, 0.004, 0x414844);
@@ -20,7 +22,7 @@ function kitchen(b: Mesh) {
     const x = -0.93 + i * 0.49;
     for (const y of [0.498, 2.17]) {
       const z = y < 1 ? 0.75 : 0.395;
-      b.box(x, y, z / 2, 0.472, 0.727, z, 0x3b4e45, M.Wood, 0.008);
+      b.box(x, y, y < 1 ? 0.73 : z / 2, 0.472, 0.727, y < 1 ? 0.035 : z, 0x3b4e45, M.Wood, 0.008);
       b.box(x, y, z, 0.454, 0.705, 0.041, y < 1 ? teal : 0x9c835e, M.Enamel, 0.015);
       b.box(x, y, z + 0.024, 0.377, 0.589, 0.016, y < 1 ? 0x365450 : wood, M.Wood);
       b.rod([x - 0.092, y + 0.21, z + 0.057], [x + 0.092, y + 0.21, z + 0.057], 0.011, tin);
@@ -33,8 +35,6 @@ function kitchen(b: Mesh) {
     b.rod([x - 0.29, 1.76, 0.281], [x + 0.29, 1.76, 0.281], 0.018, 0xffd68c, M.Light, 12, Fx.Kitchen);
   }
   // Porcelain basin, taps, draining rack and utensils
-  b.box(0.357, 0.943, 0.408, 0.684, 0.021, 0.494, tin, M.Steel, 0.009);
-  b.box(0.366, 0.955, 0.416, 0.609, 0.013, 0.434, 0x253435, M.Steel, 0.006);
   b.wire(
     [
       [0.337, 0.946, 0.119],
@@ -89,7 +89,11 @@ function kitchen(b: Mesh) {
     [
       [0, 0.106],
       [0.06, 0.124],
-      [0.55, 0.111],
+      [0.16, 0.127],
+      [0.32, 0.126],
+      [0.48, 0.119],
+      [0.63, 0.107],
+      [0.77, 0.091],
       [0.86, 0.073],
       [0.87, 0.085],
       [0.96, 0.053],
@@ -175,52 +179,9 @@ function kitchen(b: Mesh) {
     M.Steel,
     12,
   );
-  b.fx = Fx.PourHand;
-  b.lathe(
-    [-0.689, 1.085, 0.464],
-    [-0.632, 1.062, 0.528],
-    [
-      [0, 0.025],
-      [0.32, 0.048],
-      [0.73, 0.049],
-      [1, 0.032],
-    ],
-    0xb77b5b,
-    M.Skin,
-    16,
-  );
-  for (let i = 0; i < 4; i++) {
-    const y = 1.049 + i * 0.019;
-    b.curve([-0.663, y, 0.467], [-0.673, y, 0.397], [-0.707, y, 0.44], 0.0105, 0xc38963, M.Skin, 8);
-  }
-  b.curve(
-    [-0.651, 1.092, 0.492],
-    [-0.659, 1.134, 0.476],
-    [-0.721, 1.124, 0.467],
-    0.0145,
-    0xc99470,
-    M.Skin,
-    14,
-  );
-  b.rod([-0.706, 1.124, 0.482], [-0.718, 1.123, 0.481], 0.007, 0xdab092, M.Skin, 12);
-  b.lathe(
-    [-0.636, 1.063, 0.514],
-    [-0.636, 1.063, 0.979],
-    [
-      [0, 0.042],
-      [0.032, 0.053],
-      [0.103, 0.053],
-      [0.114, 0.062],
-      [0.39, 0.07],
-      [0.77, 0.079],
-      [1, 0.087],
-    ],
-    teal,
-    M.Cloth,
-    18,
-  );
-  b.rod([-0.636, 1.063, 0.519], [-0.636, 1.063, 0.535], 0.054, ink, M.Cloth, 18);
-  b.fx = Fx.None;
+  b.at([-3.55, 1.011, 0.777], -Math.PI / 2);
+  hand(b, true);
+  b.at([-4, 0, 0], -Math.PI / 2);
   b.rod([-0.43, 0.956, 0.586], [-0.43, 1.216, 0.586], 0.0045, 0x71391c, M.Water, 7, Fx.Pour);
   b.label([-0.916, 1.34, 0.586], 0.206, 0.063, 'Nº  8|MORNING STAR');
   b.box(-0.76, 1.345, 0.591, 0.027, 0.039, 0.018, 0xe36124, M.Light, 0.004, Fx.Brew);
@@ -235,19 +196,7 @@ function kitchen(b: Mesh) {
   b.rod([-0.494, 0.945, 0.323], [-0.494, 0.959, 0.323], 0.019, tin, M.Steel, 14);
   for (let i = 0; i < 9; i++)
     b.rod([0.068 + i * 0.075, 0.984, 0.413], [0.068 + i * 0.075, 0.984, 0.634], 0.004, tin);
-  for (let i = 0; i < 14; i++) {
-    const x = 0.429 + i * 0.015;
-    b.box(
-      x,
-      0.541,
-      0.829 + Math.sin(i * 1.6) * 0.008,
-      0.016,
-      0.369 + 0.014 * Math.cos(i),
-      0.019,
-      i % 5 === 1 ? teal : linen,
-      M.Cloth,
-    );
-  }
+  stoveDetails(b);
   // Refrigerator, rent and matchbook
   b.box(1.195, 1.045, 0.395, 0.736, 2.09, 0.751, 0xa7a68c, M.Enamel, 0.055);
   for (const y of [0.739, 1.758]) {
@@ -278,12 +227,17 @@ function alcove(b: Mesh) {
       0.674 +
         0.043 * Math.sin(16 * x + 4 * z) * Math.sin(7 * z + 5 * x) +
         0.018 * Math.sin(28 * x + 3 * z) +
-        0.011 * Math.cos(x * 61 - z * 13) -
+        0.009 * Math.cos(x * 49 - z * 13) +
+        0.017 * Math.sin(x * 33 + z * 13) * Math.cos(6 * x - z * 9) -
         sag * 1.18 +
         0.035 * Math.cos(x * 61) * sag,
-      1.491 + Math.max(0, t) - 0.057 * Math.sin(x * 13) * sag,
+      1.491 + Math.max(0, t) - (0.057 * Math.sin(x * 13) + 0.031 * Math.sin(x * 41)) * sag,
     ];
   };
+  const normal = (i: number, j: number) =>
+    unit(
+      cross(sub(blanket(i, j + 0.71), blanket(i, j - 0.71)), sub(blanket(i + 0.71, j), blanket(i - 0.71, j))),
+    );
   for (let i = 0; i < 36; i++)
     for (let j = 0; j < 28; j++)
       b.quad(
@@ -294,6 +248,8 @@ function alcove(b: Mesh) {
         i === 2 || i === 4 || i === 33 ? 0xb7a787 : i < 2 ? 0x673c32 : 0x456064,
         M.Cloth,
         Fx.Blanket,
+        [j / 28, i / 36, (j + 1) / 28, (i + 1) / 36],
+        [normal(i, j), normal(i, j + 1), normal(i + 1, j + 1), normal(i + 1, j)],
       );
   for (let j = 0; j < 4; j++)
     b.box(-1.257, 0.149 + j * 0.32, 2.386, 0.349, 0.052, 1.165, wood, M.Wood, 0.008);
@@ -366,11 +322,65 @@ function entry(b: Mesh) {
   b.box(0, 1.196, 0.083, 1.237, 2.392, 0.057, 0x375355, M.Enamel, 0.017);
   for (const y of [0.469, 1.736]) b.box(0, y, 0.118, 0.968, 0.69, 0.031, 0x345050, M.Steel, 0.014);
   b.label([0, 1.892, 0.142], 0.298, 0.177, '4B', linen);
-  b.rod([0, 1.527, 0.135], [0, 1.527, 0.176], 0.032, copper);
-  b.rod([0, 1.527, 0.173], [0, 1.527, 0.179], 0.021, ink);
+  // Threaded brass viewer, dark recessed glass and a pivoting dust cover.
+  b.lathe(
+    [0, 1.527, 0.133],
+    [0, 1.527, 0.185],
+    [
+      [0, 0.047],
+      [0.11, 0.047],
+      [0.18, 0.042],
+      [0.26, 0.037],
+      [0.78, 0.036],
+      [0.83, 0.039],
+      [0.94, 0.039],
+      [1, 0.035],
+      [1, 0.027],
+      [0.93, 0.025],
+      [0.65, 0.022],
+    ],
+    copper,
+    M.Steel,
+    36,
+  );
+  b.rod([0, 1.527, 0.154], [0, 1.527, 0.176], 0.024, 0x08131b, M.Enamel, 36);
+  b.lathe(
+    [0, 1.527, 0.174],
+    [0, 1.527, 0.182],
+    [
+      [0, 0.023],
+      [0.46, 0.019],
+      [0.91, 0.009],
+      [1, 0],
+    ],
+    0x132129,
+    M.Enamel,
+    36,
+  );
+  for (const s of [-1, 1]) b.box(s * 0.031, 1.527, 0.185, 0.008, 0.0018, 0.001, ink);
+  b.rod([0.032, 1.567, 0.134], [0.032, 1.567, 0.155], 0.007, tin);
+  b.rod([0.07, 1.568, 0.146], [0.07, 1.568, 0.15], 0.036, copper, M.Steel, 25);
+  for (let i = 0; i < 17; i++) {
+    const t = i / 16,
+      x = 0.414 + 0.305 * t,
+      y = 1.367 - 0.4 * t * (1 - t) * 1.24,
+      z = 0.184 + 0.139 * t - 0.232 * t * t;
+    const axis: Vec = [0.014, (t - 0.5) * 0.034, 0];
+    const side: Vec = i % 2 ? [0.004, -0.008, 0] : [0, 0, 0.009];
+    const link: Vec[] = [];
+    for (let j = 0; j <= 8; j++) {
+      const a = (j * Math.PI) / 4;
+      link.push([
+        x + axis[0] * Math.cos(a) + side[0] * Math.sin(a),
+        y + axis[1] * Math.cos(a) + side[1] * Math.sin(a),
+        z + side[2] * Math.sin(a),
+      ]);
+    }
+    b.wire(link, 0.0026, 0xc0a072, M.Steel, 5);
+  }
   b.box(0.473, 1.056, 0.164, 0.132, 0.24, 0.093, ink, M.Steel, 0.015);
   b.rod([0.465, 1.058, 0.253], [0.259, 1.058, 0.253], 0.024, tin);
-  b.curve([0.414, 1.367, 0.184], [0.593, 1.101, 0.252], [0.719, 1.366, 0.091], 0.008, tin);
+
   b.box(0, 0.02, 0.12, 1.157, 0.014, 0.14, 0xffca77, M.Light, 0, Fx.Door);
   b.box(-0.964, 1.61, 0.062, 0.371, 0.54, 0.156, 0x58584c, M.Enamel, 0.016);
   for (let i = 0; i < 5; i++)
@@ -552,7 +562,7 @@ export function furnishings(b: Mesh) {
     M.Enamel,
     56,
   );
-  b.curve([0.05, 0.104, 0], [0.128, 0.074, 0], [0.044, 0.023, 0], 0.009, 0xe4cfad, M.Enamel, 24);
+  b.curve([0.05, 0.104, 0], [0.149, 0.074, 0], [0.044, 0.023, 0], 0.009, 0xe4cfad, M.Enamel, 24);
   // The coffee rises slightly up the glaze at its edge.
   b.lathe(
     [0, 0.016, 0],
@@ -567,71 +577,7 @@ export function furnishings(b: Mesh) {
     M.Water,
     56,
   );
-  b.rod([-0.015, 0.121, 0.052], [-0.011, 0.125, 0.052], 0.0035, 0x9f7753, M.Enamel);
-  b.rod([-0.012, 0.124, 0.052], [-0.01, 0.126, 0.05], 0.0028, 0x613b28, M.Enamel);
-  // Right hand, rolled ribbed cuff and sleeve are local to the handle grip.
-  b.fx = Fx.Hand;
-  b.lathe(
-    [0.106, 0.037, 0.041],
-    [0.329, -0.148, 0.399],
-    [
-      [0, 0.039],
-      [0.114, 0.049],
-      [0.74, 0.083],
-      [1, 0.092],
-    ],
-    teal,
-    M.Cloth,
-    16,
-  );
-  b.rod([0.118, 0.019, 0.074], [0.138, 0.004, 0.102], 0.058, ink, M.Cloth, 16);
-  b.lathe(
-    [0.081, 0.059, -0.012],
-    [0.128, 0.014, 0.078],
-    [
-      [0, 0.021],
-      [0.2, 0.044],
-      [0.59, 0.046],
-      [1, 0.031],
-    ],
-    0xbb8866,
-    M.Skin,
-    24,
-  );
-  for (let i = 0; i < 4; i++) {
-    const y = 0.028 + i * 0.017;
-    b.curve([0.107, y, 0.014], [0.063, y, -0.066], [0.055, y + 0.009, -0.016], 0.009, 0xc38963, M.Skin, 9);
-  }
-  b.lathe(
-    [0.122, 0.048, 0.043],
-    [0.054, 0.102, 0.008],
-    [
-      [0, 0.015],
-      [0.24, 0.023],
-      [0.55, 0.018],
-      [0.69, 0.019],
-      [0.88, 0.015],
-      [0.97, 0.012],
-      [1, 0.005],
-    ],
-    0xc99470,
-    M.Skin,
-    19,
-  );
-  b.lathe(
-    [0.073, 0.092, 0.017],
-    [0.055, 0.104, 0.008],
-    [
-      [0, 0.005],
-      [0.21, 0.009],
-      [0.81, 0.008],
-      [1, 0],
-    ],
-    0xdab092,
-    M.Skin,
-    13,
-  );
-  b.fx = Fx.None;
+  hand(b, false);
 }
 export function translucent(b: Mesh) {
   const dust = random(0xd057);

@@ -120,6 +120,14 @@ describe('Night shift', () => {
     expect(g.activeBuffer?.path).toBe('/home/kvale/studio/1-old.sh');
   });
 
+  it('keeps the envelope outcome visible when the case board pins the signed shift log', () => {
+    const n = start('m06-clean-hands').night;
+    n.answerDoor(false);
+    expect(n.notice).toContain('envelope');
+    expect(n.data.pins.some((pin) => pin.label === 'Signed shift log')).toBe(true);
+    expect(n.knock).toBe(false);
+  });
+
   it('runs monitors across operations and shares resources with routes and the door reward', () => {
     const g = start('m06-clean-hands'),
       n = g.night;

@@ -39,7 +39,7 @@ export default defineConfig(() => {
               // The browser only needs the second copy of the builder if workers fail.
               {
                 name: 'scene-fallback',
-                test: /src\/world\/(?:build|city|desk|interior|irradiance|materials|practicals|room|transit)\.ts$/,
+                test: /src\/world\/(?:bounce|build|city|desk|galley|interior|irradiance|materials|practicals|room|transit)\.ts$/,
                 priority: 1,
               },
               { name: 'apartment', test: /src\/world\// },

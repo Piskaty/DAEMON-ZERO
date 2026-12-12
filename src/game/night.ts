@@ -358,12 +358,13 @@ export class NightShift {
     if (!this.knock) return;
     if (this.alert.includes('knocks')) this.alert = '';
     this.data.choices.door = open ? 'open' : 'shut';
-    this.notice = open
+    const outcome = open
       ? 'Nadia slips you a spare memory module. +2 RAM.'
       : 'Footsteps fade. An envelope slides underneath. A signed shift log.';
-    this.message('v3ctor (Nadia)', this.notice);
+    this.message('v3ctor (Nadia)', outcome);
     if (!open)
       this.clip('Signed shift log', 'Elena’s dispatches dated tomorrow are fabricated. She’s testing you.');
+    this.notice = outcome;
     this.save();
   }
   drawer() {

@@ -107,8 +107,8 @@ export function climate(seed: number, t: number) {
     const rng = random(seed + Math.imul(k, 2874931)),
       v = rng();
     return [
-      v < 0.09 ? 0.035 : v > 0.93 ? 1 : 0.33 + rng() * 0.49,
-      0.26 + rng() * 0.68,
+      v < 0.09 ? 0.035 : v > 0.93 ? 1 : 0.53 + rng() * 0.426,
+      0.47 + rng() * 0.513,
       (rng() - 0.5) * 0.49,
     ] as Vec;
   };

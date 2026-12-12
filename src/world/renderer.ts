@@ -1,9 +1,25 @@
+import { housewares } from './housewares';
+import { Runoff, runoffVertex, runoffFragment, floatsPerDrop } from './runoff';
+import { behindLens } from './peephole';
 import { pixels, windowRects } from './visibility';
 import { Pinboard } from './pinboard';
-import { vertex, depth, fragment, fullscreen, highlights, post } from './shaders';
-import { Atlas, voxels, tileSize, layers } from './mesh';
+import { vertex, depth, fragment, fullscreen, scatter, highlights, post } from './shaders';
+import { Atlas, voxels, probes, tileSize, layers } from './mesh';
 import type { SceneData } from './build';
-import { type Pose, type Vec, desk, forward, cross, rotate, lamp, tv, range, tubeRect } from './space';
+import {
+  type Pose,
+  type Vec,
+  desk,
+  forward,
+  dot,
+  sub,
+  cross,
+  rotate,
+  lamp,
+  tv,
+  range,
+  tubeRect,
+} from './space';
 import { clock } from './story';
 import { climate, lights, locations, trains, type Flat } from './state';
 import { HudTexture } from '../render/hudTexture';
@@ -33,9 +49,11 @@ export class ScenePrograms {
   private extension = this.g.getExtension('KHR_parallel_shader_compile');
   readonly model = link(this.g, vertex, fragment);
   readonly shade = link(this.g, vertex, depth);
+  readonly scatter = link(this.g, fullscreen, scatter);
   readonly extract = link(this.g, fullscreen, highlights);
+  readonly runoff = link(this.g, runoffVertex, runoffFragment);
   readonly finish = link(this.g, fullscreen, post);
-  private programs = [this.model, this.shade, this.extract, this.finish];
+  private programs = [this.model, this.shade, this.extract, this.finish, this.runoff, this.scatter];
   constructor(readonly g: GL) {}
   ready() {
     const { g, extension } = this;
@@ -133,6 +151,13 @@ class Target {
 export interface Frame {
   mug: Vec;
   grip: number;
+  lag: Vec;
+  turn: number;
+  elbow: Vec;
+  reach: number;
+  peek: number;
+  visitor: 0 | 1 | 2;
+  pullIn: number;
   tip: number;
   cord: number;
   since: number;
@@ -157,13 +182,19 @@ export class Renderer4B {
   private model = this.programs.model;
   private shade = this.programs.shade;
   private extract = this.programs.extract;
+  private shafts = new Target(this.g, false, true);
   private glow = new Target(this.g, false, true);
   private finish = this.programs.finish;
   private vao = this.g.createVertexArray()!;
   private buffer = this.g.createBuffer()!;
   private index = this.g.createBuffer()!;
+  private bounce = this.g.createTexture()!;
   private volume = this.g.createTexture()!;
   private surfaces = this.g.createTexture()!;
+  private runoff = new Runoff();
+  private rainSurface = new Target(this.g);
+  private rainVAO = this.g.createVertexArray()!;
+  private drops = this.g.createBuffer()!;
   private backdrop = texture(this.g);
   private copiedWidth = 0;
   private copiedHeight = 0;
@@ -183,11 +214,18 @@ export class Renderer4B {
   private scope = texture(this.g, true);
   private telemetry = document.createElement('canvas');
   private horizon = 0;
+  private hall = 0;
   private sky = 0;
   private interior = 0;
   private exterior = 0;
   private end = 0;
   private reflectedEnd = 0;
+  private practicalAtlas = new Target(this.g, false, false, true);
+  private fixturesKey = '';
+  private lastBed = -1;
+  private table = new Target(this.g, true, true);
+  private tableKey = '';
+  private tableUpdate = -1;
   private shadowKey = '';
   private lastScope = -5;
   readonly terminal = new Target(this.g, false, true);
@@ -201,13 +239,28 @@ export class Renderer4B {
     for (const id of mesh.labels) atlas.tile(id);
     this.interior = mesh.interior;
     this.horizon = mesh.horizon;
+    this.hall = mesh.hall;
     this.sky = mesh.sky;
     this.exterior = mesh.exterior;
     this.end = mesh.end;
     this.reflectedEnd = mesh.indices.length;
+    housewares(atlas.canvas.getContext('2d')!);
     upload(g, this.paper, atlas.canvas, true);
+    const filter = g.getExtension('EXT_texture_filter_anisotropic');
+    if (filter) {
+      const samples = Math.min(4, g.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+      g.texParameterf(g.TEXTURE_2D, filter.TEXTURE_MAX_ANISOTROPY_EXT, samples);
+    }
     this.telemetry.width = 320;
     this.telemetry.height = 400;
+    g.bindVertexArray(this.rainVAO);
+    g.bindBuffer(g.ARRAY_BUFFER, this.drops);
+    g.bufferData(g.ARRAY_BUFFER, this.runoff.instances.byteLength, g.DYNAMIC_DRAW);
+    for (let i = 0; i < 2; i++) {
+      g.enableVertexAttribArray(i);
+      g.vertexAttribPointer(i, i === 0 ? 4 : 2, g.FLOAT, false, floatsPerDrop * 4, i * 16);
+      g.vertexAttribDivisor(i, 1);
+    }
     g.bindVertexArray(this.vao);
     g.bindBuffer(g.ARRAY_BUFFER, this.buffer);
     g.bufferData(g.ARRAY_BUFFER, mesh.vertices, g.STATIC_DRAW);
@@ -225,6 +278,22 @@ export class Renderer4B {
     attribute(5, 1, g.UNSIGNED_BYTE, 27);
     g.bindVertexArray(null);
 
+    g.bindTexture(g.TEXTURE_3D, this.bounce);
+    g.texImage3D(
+      g.TEXTURE_3D,
+      0,
+      g.RGBA8,
+      probes.x,
+      probes.y,
+      probes.z,
+      0,
+      g.RGBA,
+      g.UNSIGNED_BYTE,
+      mesh.bounce,
+    );
+    g.texParameteri(g.TEXTURE_3D, g.TEXTURE_MIN_FILTER, g.LINEAR);
+    for (const wrap of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T, g.TEXTURE_WRAP_R])
+      g.texParameteri(g.TEXTURE_3D, wrap, g.CLAMP_TO_EDGE);
     g.bindTexture(g.TEXTURE_3D, this.volume);
     g.texImage3D(g.TEXTURE_3D, 0, g.RG8, voxels.x, voxels.y, voxels.z, 0, g.RG, g.UNSIGNED_BYTE, mesh.volume);
     g.texParameteri(g.TEXTURE_3D, g.TEXTURE_MIN_FILTER, g.LINEAR);
@@ -247,6 +316,28 @@ export class Renderer4B {
     g.texParameteri(g.TEXTURE_2D_ARRAY, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR);
     g.bindTexture(g.TEXTURE_2D, this.backdrop);
     g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+  }
+  private drawRain() {
+    const g = this.g;
+    // Keep the entire height field on the card. Only the small array of
+    // changing splats crosses the bus each frame.
+    const width = this.rainSurface.w || Math.min(3072, g.getParameter(g.MAX_TEXTURE_SIZE));
+    this.rainSurface.bind(width, width / 4);
+    g.useProgram(this.programs.runoff);
+    g.clearColor(0, 0, 0, 0);
+    g.clear(g.COLOR_BUFFER_BIT);
+    g.bindVertexArray(this.rainVAO);
+    g.bindBuffer(g.ARRAY_BUFFER, this.drops);
+    if (this.runoff.visible)
+      g.bufferSubData(g.ARRAY_BUFFER, 0, this.runoff.instances, 0, this.runoff.visible * floatsPerDrop);
+    g.disable(g.DEPTH_TEST);
+    g.enable(g.BLEND);
+    g.blendEquation(g.MAX);
+    g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, this.runoff.visible);
+    g.blendEquation(g.FUNC_ADD);
+    g.disable(g.BLEND);
+    g.bindFramebuffer(g.FRAMEBUFFER, null);
+    g.bindVertexArray(null);
   }
   private drawRange(from: number, to: number) {
     this.g.drawElements(this.g.TRIANGLES, to - from, this.g.UNSIGNED_INT, from * 4);
@@ -308,22 +399,25 @@ export class Renderer4B {
       if (s.order === 'rail') power[1] = range(f.since, 1, 5);
       else power[0] = range(f.since, 1, 5);
     }
-    if (n.op === 1 || n.op === 15 || n.op === 18) weather[1] = Math.min(0.52, weather[1]!);
+    if (n.op === 1 || n.op === 15 || n.op === 18) weather[1] = Math.min(0.74, weather[1]!);
     if (n.op === 8) weather[1] = Math.max(0.92, weather[1]!);
     const yard = power.reduce((a, b) => a + b, 0) / 4;
-    const res = f.focus > 0 ? 1 : f.scale,
-      W = Math.round(w * res),
-      H = Math.round(h * res);
+    const hall = f.peek >= behindLens;
+    const res = f.focus > 0 ? 1 : f.scale;
+    const lensSize = Math.round(Math.min(w, h) * res);
+    const W = hall ? lensSize : Math.round(w * res),
+      H = hall ? lensSize : Math.round(h * res);
     const look = forward(f.pose),
       right = rotate([1, 0, 0], f.pose.yaw),
       up = cross(right, look);
-    const tan = 1 / Math.tan(((s.fov - 6 * f.focus) * Math.PI) / 360);
+    const tan = hall ? 0.52 : 1 / Math.tan(((s.fov - 6 * f.focus - 5 * f.pullIn) * Math.PI) / 360);
     const train = trains(s.rail);
     const busTime = s.time % 49;
     const pour = s.time - s.poured;
     const params = {
       time: s.time,
-      turn: f.grip * f.pose.yaw,
+      turn: f.turn,
+      reach: f.reach,
       grip: f.grip,
       tip: f.tip,
       cord: f.cord,
@@ -343,6 +437,9 @@ export class Renderer4B {
       recorded: Number(n.game.packetBus.totalTicks % 2),
       dark: 1 - power[2]!,
       focus: f.focus,
+      peek: f.peek,
+      pullIn: f.pullIn,
+      visitor: f.visitor,
       slide: f.slide,
       drawer: f.drawer,
       cable: f.plug,
@@ -370,7 +467,8 @@ export class Renderer4B {
       for (const [k, v] of Object.entries(params)) g.uniform1f(location(g, p, k), v);
       g.uniform3fv(location(g, p, 'lamp'), lamp);
       g.uniform3fv(location(g, p, 'mug'), f.mug);
-      g.uniform3f(location(g, p, 'elbow'), f.pose.eye[0] + 0.1, f.pose.eye[1] - 0.44, f.pose.eye[2] - 0.27);
+      g.uniform3fv(location(g, p, 'elbow'), f.elbow);
+      g.uniform3fv(location(g, p, 'lag'), f.lag);
       g.uniform3fv(location(g, p, 'ringPos'), locations[s.ring]);
       g.uniform3fv(location(g, p, 'otherRing'), desk(-0.35, 0.8, 0.237));
       g.uniform4fv(
@@ -387,18 +485,28 @@ export class Renderer4B {
       g.bindTexture(g.TEXTURE_2D, t);
       g.uniform1i(location(g, p, k), i);
     };
+    const tier = f.scale < 0.8 ? 512 : 1024;
+    const { main, either, top } = windowRects(f.pose, tan, w / h);
+    const outside = !hall && either && f.focus <= 0.82;
+    const rect = outside ? pixels(either, W, H) : null;
+    // Retain the moving water and cached fixture shadows on the first
+    // two adaptive steps. Drop the additional cameras before those cues.
+    const retainDetail = f.scale >= 0.72;
+    const wet = !!rect && retainDetail;
+    if (wet && this.runoff.update(s.seed, s.time, weather[0]!, weather[2]!)) this.drawRain();
     g.enable(g.DEPTH_TEST);
     g.depthFunc(g.LEQUAL);
     g.depthMask(true);
     g.disable(g.BLEND);
     g.disable(g.CULL_FACE);
     g.bindVertexArray(this.vao);
-    const tier = f.scale < 0.8 ? 512 : 1024;
+
     const key = [
       tier,
       s.cup,
       ...(f.grip > 0 ? f.mug.map((v) => Math.round(v * 36)) : []),
-      Math.round(f.grip * 4),
+      Math.round(f.grip * 22),
+      Math.round(f.turn * 20),
       Math.round(params.carafe * 20),
       Math.round(f.slide * 10),
       Math.round(f.drawer * 4),
@@ -407,7 +515,7 @@ export class Renderer4B {
       Math.round(f.plug * 8),
       Math.round(f.tip * 6),
     ].join();
-    if (this.shadowKey !== key) {
+    if (!hall && this.shadowKey !== key) {
       this.shadowKey = key;
       this.shadow.bind(tier, tier);
       set(this.shade);
@@ -419,14 +527,51 @@ export class Renderer4B {
       g.clear(g.DEPTH_BUFFER_BIT);
       this.drawRange(0, this.interior);
     }
+    // The lantern is stationary and the movable bedding is in its reach.
+    // The two kitchen tiles also follow the pot and wrist. Changes at the
+    // desk never force a rebuild of the other six projections.
+    const fixtures = !hall && retainDetail && power[3]! > 0.01;
+    const bed = Math.round(f.bed * 15);
+    const fixtureKey = [
+      bed,
+      Math.round(params.carafe * 31),
+      s.cup,
+      ...(f.mug[0] < -2.42 && f.grip > 0
+        ? [...f.mug, f.reach, f.tip, f.turn].map((v) => Math.round(v * 45))
+        : []),
+    ].join();
+    if (fixtures && this.fixturesKey !== fixtureKey) {
+      const size = 512;
+      const all = bed !== this.lastBed;
+      this.lastBed = bed;
+      this.fixturesKey = fixtureKey;
+      this.practicalAtlas.bind(size * 4, size * 2);
+      set(this.shade);
+      g.enable(g.SCISSOR_TEST);
+      for (let face = all ? 0 : 6; face < 8; face++) {
+        const x = (face % 4) * size,
+          y = Math.floor(face / 4) * size;
+        g.viewport(x, y, size, size);
+        g.scissor(x, y, size, size);
+        g.clear(g.DEPTH_BUFFER_BIT);
+        g.uniform1i(location(g, this.shade, 'pass'), 6 + face);
+        this.drawRange(this.end, this.reflectedEnd);
+      }
+      g.disable(g.SCISSOR_TEST);
+    }
     const p = this.model;
     set(p);
-    g.uniform2f(location(g, p, 'lens'), (tan * h) / w, tan);
+    g.uniform2f(location(g, p, 'lens'), (tan * H) / W, tan);
     g.uniform3fv(location(g, p, 'tube'), tv);
     g.uniform3fv(location(g, p, 'clearSpot'), f.patch);
     g.uniform2fv(location(g, p, 'tubeRect'), tubeRect(w / h));
     g.uniform4fv(location(g, p, 'power'), power);
     g.uniform4fv(location(g, p, 'weather'), weather);
+    bind(p, 'practicalDepth', fixtures ? this.practicalAtlas.tex : this.shadow.tex, 12);
+    g.uniform1i(location(g, p, 'practicalsOn'), Number(fixtures));
+    bind(p, 'lacquer', this.paper, 13);
+    g.uniform1i(location(g, p, 'deskReflection'), 0);
+    bind(p, 'runoff', wet ? this.rainSurface.tex : this.paper, 15);
     bind(p, 'paper', this.paper, 0);
     bind(p, 'screen', this.terminal.tex, 1);
     bind(p, 'depthMap', this.shadow.tex, 2);
@@ -435,6 +580,9 @@ export class Renderer4B {
     bind(p, 'mirror', this.paper, 4);
     bind(p, 'varnish', this.paper, 11);
     bind(p, 'sunMap', this.skylight.tex, 7);
+    g.activeTexture(g.TEXTURE14);
+    g.bindTexture(g.TEXTURE_3D, this.bounce);
+    g.uniform1i(location(g, p, 'bounceField'), 14);
     g.activeTexture(g.TEXTURE8);
     g.bindTexture(g.TEXTURE_3D, this.volume);
     g.uniform1i(location(g, p, 'lightField'), 8);
@@ -442,7 +590,7 @@ export class Renderer4B {
     g.bindTexture(g.TEXTURE_2D_ARRAY, this.surfaces);
     g.uniform1i(location(g, p, 'materials'), 9);
     bind(p, 'backdrop', this.backdrop, 10);
-    const camera = (mode: 0 | 1 | 4) => {
+    const camera = (mode: 0 | 1 | 4 | 5) => {
       const m = mode === 1 ? -1 : 1;
       for (const [k, v] of [
         ['eye', f.pose.eye],
@@ -453,20 +601,18 @@ export class Renderer4B {
         g.uniform3f(
           location(g, p, k),
           v[0],
-          mode === 4 ? -v[1] : v[1],
+          mode === 5 ? (k === 'eye' ? 1.6 : 0) - v[1] : mode === 4 ? -v[1] : v[1],
           v[2] * m - (mode === 1 && k === 'eye' ? 6.024 : 0),
         );
       g.uniform1i(location(g, p, 'pass'), mode);
     };
     g.activeTexture(g.TEXTURE5);
-    const { main, either } = windowRects(f.pose, tan, w / h);
-    const outside = either && f.focus <= 0.82;
-    const rect = outside ? pixels(either, W, H) : null;
+
     const mirrorKey = [
       W,
       H,
-      ...f.pose.eye,
-      ...look,
+      ...f.pose.eye.map((v) => Math.round(v * 512)),
+      ...look.map((v) => Math.round(v * 1024)),
       tan,
       Math.round(f.lamp * 50),
       Math.round(f.slats * 60),
@@ -476,6 +622,7 @@ export class Renderer4B {
       params.off,
     ].join();
     if (
+      !hall &&
       main &&
       f.focus === 0 &&
       (this.reflected !== mirrorKey || Math.abs(s.time - this.refreshed) > 0.137)
@@ -498,7 +645,7 @@ export class Renderer4B {
     g.activeTexture(g.TEXTURE5);
     // No floor can be seen above this elevation. Render the reflected
     // frustum at quarter size and blur it with roughness-dependent mips.
-    const floor = tier > 512 && f.focus === 0 && f.pose.pitch < Math.atan(1 / tan) - 0.142;
+    const floor = !hall && tier > 512 && f.focus === 0 && f.pose.pitch < Math.atan(1 / tan) - 0.142;
     if (floor && (this.floorKey !== mirrorKey || Math.abs(s.time - this.floorUpdate) > 0.147)) {
       this.floorKey = mirrorKey;
       this.floorUpdate = s.time;
@@ -515,6 +662,26 @@ export class Renderer4B {
       this.floor.finish();
       g.disable(g.SCISSOR_TEST);
     }
+    // Reflect the actual monitor, chair and lamps across the polished
+    // writing surface. Blur from the mip pyramid follows local roughness.
+    const table = !hall && tier > 512 && f.focus === 0 && top;
+    if (table && (this.tableKey !== mirrorKey || Math.abs(s.time - this.tableUpdate) > 0.088)) {
+      this.tableUpdate = s.time;
+      this.tableKey = mirrorKey;
+      this.table.bind(Math.max(4, Math.round(W / 3)), Math.max(4, Math.round(H / 3)));
+      camera(5);
+      g.clearColor(0.021, 0.036, 0.059, 1);
+      g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+      g.enable(g.SCISSOR_TEST);
+      g.scissor(...pixels(table, this.table.w, this.table.h));
+      this.drawRange(this.end, this.reflectedEnd);
+      if (outside) this.drawRange(this.horizon, this.sky);
+      g.disable(g.SCISSOR_TEST);
+      g.bindFramebuffer(g.FRAMEBUFFER, null);
+      this.table.finish();
+    }
+    if (table) bind(p, 'lacquer', this.table.tex, 13);
+    g.uniform1i(location(g, p, 'deskReflection'), Number(!!table));
     if (floor) bind(p, 'varnish', this.floor.tex, 11);
     g.uniform1i(location(g, p, 'floorReflection'), Number(floor));
     g.activeTexture(g.TEXTURE5);
@@ -528,7 +695,8 @@ export class Renderer4B {
       1,
     );
     g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
-    this.drawRange(0, this.interior);
+    if (hall) this.drawRange(this.hall, this.end);
+    else this.drawRange(0, this.interior);
     if (rect) {
       g.enable(g.SCISSOR_TEST);
       g.scissor(...rect);
@@ -539,7 +707,7 @@ export class Renderer4B {
     }
     // Keep the opaque scene entirely on the GPU. Sample it again through
     // individual droplets only while the glazing is in view.
-    const refract = !!rect && tier > 512 && f.focus === 0;
+    const refract = wet && f.focus === 0;
     g.uniform1i(location(g, p, 'refractGlass'), Number(refract));
     if (refract) {
       g.bindTexture(g.TEXTURE_2D, this.backdrop);
@@ -553,12 +721,37 @@ export class Renderer4B {
     g.enable(g.BLEND);
     g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
     g.depthMask(false);
-    this.drawRange(this.exterior, this.end);
+    if (!hall) this.drawRange(this.exterior, this.hall);
     g.disable(g.BLEND);
     g.disable(g.DEPTH_TEST);
     g.depthMask(true);
     g.bindVertexArray(null);
     g.bindFramebuffer(g.FRAMEBUFFER, null);
+    const shafts = !hall && tier > 512 && f.focus < 0.92;
+    if (shafts) {
+      g.activeTexture(g.TEXTURE5);
+      this.shafts.bind(Math.max(1, W >> 2), Math.max(1, H >> 2));
+      const fog = this.programs.scatter;
+      g.useProgram(fog);
+      bind(fog, 'depth', this.scene.depth!, 0);
+      bind(fog, 'depthMap', this.shadow.tex, 2);
+      bind(fog, 'sunMap', this.skylight.tex, 7);
+      g.uniform3fv(location(g, fog, 'eye'), f.pose.eye);
+      g.uniform3fv(location(g, fog, 'front'), look);
+      g.uniform3fv(location(g, fog, 'upV'), up);
+      g.uniform3fv(location(g, fog, 'rightV'), right);
+      g.uniform2f(location(g, fog, 'lens'), (tan * H) / W, tan);
+      g.uniform3fv(location(g, fog, 'lamp'), lamp);
+      g.uniform4fv(location(g, fog, 'power'), power);
+      g.uniform4fv(location(g, fog, 'weather'), weather);
+      g.uniform1f(location(g, fog, 'switched'), f.lamp);
+      g.uniform1f(location(g, fog, 'dawn'), f.dawn);
+      g.uniform1f(location(g, fog, 'train'), train);
+      g.uniform1f(location(g, fog, 'alert'), params.alert);
+      g.drawArrays(g.TRIANGLES, 0, 3);
+      g.bindFramebuffer(g.FRAMEBUFFER, null);
+      this.shafts.finish();
+    }
     this.glow.bind(Math.max(1, W >> 1), Math.max(1, H >> 1));
     g.useProgram(this.extract);
     bind(this.extract, 'scene', this.scene.tex, 0);
@@ -569,12 +762,27 @@ export class Renderer4B {
     this.glow.finish();
     g.viewport(0, 0, w, h);
     g.useProgram(this.finish);
+    // Keep the skyline at infinity when looking outside. Rack towards
+    // the tube, carafe or raised cup. The terminal and HUD stay native.
+    const delta = sub(tv, f.pose.eye);
+    const distance = Math.hypot(...delta);
+    const tubeFocus =
+      (1 - range(distance, 0.58, 1.56)) * range(dot(delta, look) / Math.max(0.001, distance), 0.84, 0.988);
+    const closeUp = Math.max(tubeFocus * 1.08, params.carafe * 1.32, f.grip * f.tip * 1.61);
+    const aperture = tier > 512 && !hall && !params.calm ? closeUp * (1 - range(f.focus, 0.0, 0.38)) : 0;
+    g.uniform1f(location(g, this.finish, 'diopters'), aperture);
+    bind(this.finish, 'depth', this.scene.depth!, 3);
+    bind(this.finish, 'shafts', shafts ? this.shafts.tex : this.paper, 4);
+    g.uniform1i(location(g, this.finish, 'shaftsOn'), Number(shafts));
     bind(this.finish, 'glow', this.glow.tex, 2);
     bind(this.finish, 'scene', this.scene.tex, 0);
     g.activeTexture(g.TEXTURE1);
     this.hud.bind(hud);
     g.uniform1i(location(g, this.finish, 'hud'), 1);
     g.uniform1f(location(g, this.finish, 'focus'), f.focus);
+    g.uniform1f(location(g, this.finish, 'peek'), f.peek);
+    g.uniform1f(location(g, this.finish, 'pullIn'), f.pullIn);
+    g.uniform2f(location(g, this.finish, 'size'), w, h);
     g.uniform1f(location(g, this.finish, 'grain'), n.game.crtSettings.grain * 0.006);
     g.drawArrays(g.TRIANGLES, 0, 3);
     g.activeTexture(g.TEXTURE0);
@@ -583,8 +791,12 @@ export class Renderer4B {
     const g = this.g;
     for (const t of [
       this.scene,
+      this.rainSurface,
       this.glow,
+      this.shafts,
       this.floor,
+      this.practicalAtlas,
+      this.table,
       this.mirror,
       this.shadow,
       this.skylight,
@@ -598,10 +810,13 @@ export class Renderer4B {
       this.scope,
       this.cards,
       this.volume,
+      this.bounce,
       this.surfaces,
       this.backdrop,
     ])
       g.deleteTexture(t);
+    g.deleteBuffer(this.drops);
+    g.deleteVertexArray(this.rainVAO);
     g.deleteBuffer(this.buffer);
     g.deleteBuffer(this.index);
     g.deleteVertexArray(this.vao);

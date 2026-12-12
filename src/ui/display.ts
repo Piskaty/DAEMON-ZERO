@@ -1,6 +1,7 @@
 // Both permissions require a user gesture. Never try to recapture on a timer
 // or merely because the tab regained focus. Browsers can consume Esc before
 // the game sees a keydown, so watch the actual lock and fullscreen state.
+type EscapeKeyboard = { lock(keys: string[]): Promise<void>; unlock(): void };
 type ScreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
   webkitFullscreenEnabled?: boolean;
@@ -15,13 +16,17 @@ export class GameDisplay {
   private held = false;
   private releasing = false;
   private wasFull = false;
+  private keyboard?: EscapeKeyboard;
+  private pendingEscape?: ReturnType<typeof setTimeout>;
+  private escapeLocked = false;
   private exiting = false;
+  private nativeExitAt = -Infinity;
   denied = false;
   message = '';
 
   constructor(
     private stage: ScreenElement,
-    private escape: () => void,
+    private escape: (reason: 'pointer' | 'fullscreen') => void,
   ) {
     this.doc = stage.ownerDocument;
     this.wasFull = this.full;
@@ -56,7 +61,7 @@ export class GameDisplay {
     this.held = this.locked;
     this.releasing = false;
     if (this.held) this.denied = false;
-    if (escaped) this.escape();
+    if (escaped) this.gameEscape(true);
   };
 
   private lockError = () => {
@@ -89,12 +94,68 @@ export class GameDisplay {
     if (this.locked) this.doc.exitPointerLock();
   }
 
+  // Some engines deliver a trailing keydown after both native exits.
+  get justExited() {
+    return performance.now() - this.nativeExitAt < 140;
+  }
+
+  // The keyboard, pointer lock and fullscreen listeners can all report one
+  // physical Escape. If the browser owns the key, let its exit settle first.
+  gameEscape(pointerLost = false) {
+    if ((!this.wasFull && !this.full) || (this.escapeLocked && !pointerLost)) {
+      clearTimeout(this.pendingEscape);
+      this.pendingEscape = undefined;
+      this.escape('pointer');
+    } else if (this.pendingEscape === undefined) {
+      this.pendingEscape = setTimeout(() => {
+        this.pendingEscape = undefined;
+        if (this.full) this.escape('pointer');
+      }, 120);
+    }
+  }
+
+  private releaseKeyboard() {
+    clearTimeout(this.pendingEscape);
+    this.pendingEscape = undefined;
+    this.keyboard?.unlock?.();
+    this.keyboard = undefined;
+    this.escapeLocked = false;
+  }
+
+  private async lockEscape(keyboard: EscapeKeyboard) {
+    try {
+      await keyboard.lock(['Escape']);
+      if (this.full && this.keyboard === keyboard) this.escapeLocked = true;
+    } catch {
+      // The browser may reserve Escape or the player may decline capture.
+    }
+  }
+
   private fullChange = () => {
+    if (this.full === this.wasFull) return;
     const escaped = this.wasFull && !this.full && !this.exiting;
     this.wasFull = this.full;
     this.exiting = false;
     this.message = '';
-    if (escaped) this.escape();
+    if (this.full) {
+      // Only request Esc, only in user-requested fullscreen. A long press
+      // still belongs to the browser. F10 works without this permission.
+      const keyboard = (
+        this.doc.defaultView?.navigator as (Navigator & { keyboard?: EscapeKeyboard }) | undefined
+      )?.keyboard;
+      if (keyboard?.lock) {
+        this.keyboard = keyboard;
+        void this.lockEscape(keyboard);
+      }
+    } else {
+      this.releaseKeyboard();
+      if (escaped) {
+        // Some browsers deliver pointerlockchange *after* fullscreenchange.
+        this.nativeExitAt = performance.now();
+        this.release();
+        this.escape('fullscreen');
+      }
+    }
   };
   private fullError = () => {
     this.exiting = false;
@@ -118,6 +179,7 @@ export class GameDisplay {
   }
 
   dispose() {
+    this.releaseKeyboard();
     this.release();
     this.doc.removeEventListener('pointerlockchange', this.lockChange);
     this.doc.removeEventListener('pointerlockerror', this.lockError);

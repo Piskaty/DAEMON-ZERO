@@ -1,3 +1,4 @@
+import { district } from './district';
 import { carriage, eastLine } from './transit';
 import { Mesh, M, Fx } from './mesh';
 import { bearings, random } from './space';
@@ -318,5 +319,6 @@ export function city(b: Mesh) {
   b.box(2.42, 14.58, -42, 0.2, 0.27, 0.374, red, M.Light);
   b.fx = Fx.None;
 
+  district(b);
   return horizon;
 }

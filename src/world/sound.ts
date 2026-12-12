@@ -45,7 +45,7 @@ export class Soundscape {
     const noise = ctx.createBuffer(1, ctx.sampleRate * 8, ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = this.rnd() * 2 - 1;
-    for (const frequency of [0, 0, 0, 58, 78, 0, 0, 0, 0, 0]) {
+    for (const frequency of [0, 0, 0, 58, 78, 0, 0, 0, 0, 0, 101]) {
       const source = frequency ? ctx.createOscillator() : ctx.createBufferSource();
       if ('frequency' in source) source.frequency.value = frequency;
       else {
@@ -109,6 +109,8 @@ export class Soundscape {
     typing: boolean,
     quiet = false,
     load = 0,
+    pull = 0,
+    peek = 0,
   ) {
     this.pose = pose;
     this.muted = muted;
@@ -129,7 +131,7 @@ export class Soundscape {
       l.filter.frequency.setTargetAtTime(cutoff * (back ? 0.63 : 1), now, 0.1);
       l.level.gain.setTargetAtTime(amp / (1 + distance * 0.19), now, i === 3 ? 0.6 : 0.16);
     };
-    const out = focused ? 0.49 : 1,
+    const out = (focused ? 0.49 : 1) * (1 - 0.69 * peek) * (1 - 0.6 * pull),
       train = trains(s.rail);
     layer(0, [-1, 1.42, -3], rain * 0.074 * out, 3650);
     layer(1, [2.64, 0.3, -3], rain * 0.087 * out * (0.87 + 0.13 * Math.sin(t * 0.94)), 1120);
@@ -143,7 +145,7 @@ export class Soundscape {
         (s.pending === 6 || (s.morning === 'phase-zero' && s.pending === 18) ? 0 : 1),
       95,
     );
-    layer(5, tv, off ? 0 : 0.033 + 0.006 * load, 788 + load * 101);
+    layer(5, tv, off ? 0 : 0.033 + 0.006 * load + 0.097 * pull, 788 + load * 101 + 2360 * pull);
     layer(
       6,
       [train * 0.34, -0.6, -4.23],
@@ -159,8 +161,10 @@ export class Soundscape {
       brewing ? 0.19 * (0.57 + 0.42 * Math.sin(t * 15)) : pouring ? 0.105 + 0.025 * Math.sin(t * 46) : 0,
       pouring ? 1240 + 860 * pour : 971,
     );
-    layer(8, [-1, -3, -3], rain * 0.133 * out, 206);
+    layer(8, pull ? tv : [-1, -3, -3], rain * 0.133 * out + 0.24 * pull, 206 + 391 * pull);
     layer(9, [3.56, 1, 0.1], block * (s.radio === 1 || s.radio === 2 ? 0.042 : 0), 1784);
+    // The ballast in the stairwell becomes audible through the door.
+    layer(10, [2.82, 2.38, 4.23], peek * block * (0.014 + 0.003 * Math.sin(t * 7)), 342);
     const pos = this.relative(tv);
     lofiMusic.place(
       s.phones ? 0 : pos.pan * 0.86,

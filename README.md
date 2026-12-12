@@ -16,7 +16,7 @@ The WebGL2 apartment and the workstation share a canvas and one game session. Th
 
 ## Your first night
 
-Choose **Start game** or **Continue** to enter 4B. **Esc** pauses play and opens settings. Choose **Fullscreen** on either menu or press **Alt+Enter**.
+Choose **Start game** or **Continue** to enter 4B. Choose **Fullscreen** on either menu or press **Alt+Enter**. **Esc** backs out of the current interaction or opens settings when you’re free. **F10** does the same thing in the game and keeps fullscreen active on browsers that reserve Esc.
 
 Walk with **WASD** and move the mouse to look around. The apartment captures the mouse on desktop and releases it at the terminal. If your browser blocks capture, drag to look or use the arrow keys. Press **E** to use an object, **J** to answer Maya or **F3** to go straight to the computer. Watch the train and the platform sign. **?** shows room controls. **F9** displays frame times and **G** switches to economy graphics while keeping terminal text sharp.
 
@@ -128,7 +128,7 @@ bun run dev
 | `M` | Open the campaign from a scene |
 | `1` / `2` / `3` | Choose a reply, route or finding |
 | `A` / `S` / `D` and `C` | Play notes and pull the cable during the sound check |
-| `Esc` | Open settings in the room or terminal. Close active dialogs and fields first. |
+| `Esc` / `F10` | Back out of an interaction or open settings. Use F10 if the browser reserves Esc. |
 | `Tab` / `Shift+Tab` | Cycle active pane (`Explorer` / `Editor` / `Shell` / `Context`) |
 | `Ctrl+Enter` | Compile, run, and verify current TypeScript / `SIEVE` buffer |
 | `Ctrl+Space` | TypeScript autocomplete popup |

@@ -10,6 +10,10 @@ Run `bun run dev` and open the local address it prints. Choose **Start game** or
 
 A fresh game starts by the kitchenette. The apartment captures the mouse for free look. The desk and menus release it. After resuming with **Esc**, click or walk to recapture if prompted. If capture is blocked, drag to look or press **P** to retry. The brewer is on the wall behind your left shoulder. Start a pot, watch the train and come back when the orange switch goes dark. Pour with **E**, pick up the mug and take it to the glass.
 
+In the 3D apartment, face the small brass viewer on the front door and use **E**. Drag, swipe or use the arrow keys to scan the landing. **E** or **F10** steps back. When Nadia visits, **1** opens the door and **2** keeps quiet. You can step back without answering.
+
+**Esc** and **F10** act on the current interaction first. During the chair move, either stops you at the desk. In fullscreen, the game requests keyboard capture for Esc alone where supported. Some browsers reserve Esc for leaving fullscreen. Use **F10** in those browsers and **Alt+Enter** to toggle fullscreen deliberately.
+
 **J** answers the phone. You can also go straight to work. A missed call leaves a record. In the first case, **F6** lets you read the log, connect two exhibits and test your interpretation. Repair the filter in the real editor and run it with **Ctrl+Enter**. When Maya says to look, use **F3** and give the sign a moment. **Enter** opens the debrief.
 
 Add `?autostart=1` to open directly at the keyboard. An unfinished verified story scene can resume on reload. On Canvas2D, the room is illustrated. Use **O** for the objects menu and the labelled controls for calls and story decisions.
@@ -35,7 +39,7 @@ Touch controls appear automatically on touchscreens. Add `?touch=1` to try them 
 | J, U | Pick up the phone, open the handset |
 | C | Sip coffee. E puts the mug back on the counter, sill or desk. |
 | Q, L, R, B | Adjust blinds, change the desk light, tune the radio, lie down |
-| Esc | Pause and open settings in the apartment or at the desk. A detail, direction, bed or dialog takes priority. |
+| Esc / F10 | Leave an interaction or open settings. F10 also works when the browser reserves Esc. |
 | ?, F1, M | Room controls, settings, campaign |
 | H, period, V | Hide the HUD, toggle the centre dot, mute sound |
 | [ and ], − and + | Adjust look sensitivity and field of view |
@@ -99,9 +103,15 @@ See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one 
 
 The page mounts one visible game canvas and an invisible text input for the native keyboard. The room and workstation composite the controls in their final rendering passes, keeping them off the physical monitor. The workstation uploads only the bottom key strip during normal typing. Canvas2D keeps the grid in an offscreen buffer so closing a menu restores the cells beneath it.
 
-A module worker builds the room, the city and the indexed meshes while WebGL2 compiles the shaders. When available, `KHR_parallel_shader_compile` lets the game check for completion without blocking a frame. The worker also generates five material maps and a 164 × 72 × 124 volume of sky visibility and ambient occlusion. Moving props stay out of this volume. Four buffers transfer to the renderer, about 13.2 MiB for this scene. The worker then exits. If workers are blocked, fail, or take more than eight seconds, a lazy import runs the same builder locally.
+A module worker builds the room, city and indexed meshes while WebGL2 compiles the shaders. When available, `KHR_parallel_shader_compile` lets the game check for completion without blocking a frame. The worker generates five material maps and a 164 × 72 × 124 volume of sky visibility and ambient occlusion. It traces 36 rays from each of 41 × 18 × 31 probes to estimate light reflected by permanent surfaces. The desk lamp has its own channel so switching it off removes its bounce. Movable props stay out of both volumes. Five buffers transfer to the renderer, 16,713,344 bytes in total. The worker then exits. If workers are blocked, fail, or take more than eight seconds, a lazy import runs the same builder locally.
 
-A filtered depth map follows the desk lamp. A second map projects the slats and furniture against light from the street. The screen, passing train, signs and practical lights contribute to the colour of the room. Wood, plaster, cloth, leather and metal use different surface relief and roughness. The main pane and varnished floor each get a mirrored camera. Each reflection uses 45,690 interior triangles from the full set of 92,702. Raindrops bend the scene through a GPU copy of the visible window region. Turning away skips the city and the glass reflection. A half-resolution pass computes contact shading and highlights before the final bloom and edge smoothing.
+Filtered shadow maps project the desk lamp and light from the street. Eight cached depth tiles cover the paper lantern and both counter lights. The kitchen tiles refresh during a pour. A quarter-resolution pass samples the lamp and street shadows along the viewing ray, stopping at solid objects or the glass. A half-resolution pass computes contact shading and highlights before bloom and edge smoothing. The lens shifts focus during a sip, a pour or the approach to the computer. Reduced Motion disables this effect.
+
+The main pane, floor and writing surface use reflected cameras. Each uses 47,254 interior triangles from the full set of 105,796. The worktop acts as the near clipping plane for its own reflection. Surface roughness controls the blur. Glazed tiles, metal, folded cloth, leaves, worn lacquer and plaster each have their own surface treatment. The mug emblem and rug pattern share the existing decal atlas.
+
+Both panes share a strip of simulated water. A fixed 60 Hz simulation moves drops, joins them on contact and deposits thin wet tracks. One instanced draw builds the water height field on the GPU. Its slopes bend a copy of the scene behind the glass. The visible rain follows the weather and the player's wipe clears the surface locally. Turning away skips the city and the water pass. The simpler graphics tier uses procedural droplets.
+
+The door viewer renders a separate 11,268-triangle landing only while the eye is at the lens. The apartment keeps the player's position and audio listener at the door. The square view passes through a circular fisheye lens with a brass rim. The grip, fingers, sleeve and cup share their transforms across the camera and shadow passes. Reduced motion skips the camera moves, arm sway and CRT pull.
 
 The renderer adjusts the scene scale after sustained slow frames and recovers more gradually. **G** sets a 70% economy cap or returns to full quality. The lower tier also simplifies the rain, reflections, shadows and skyline. The terminal stays at native resolution. Web Audio pans and filters room, street, appliance and train layers relative to the listener.
 
@@ -112,10 +122,16 @@ No new packages or downloaded assets were used. The existing font is `@fontsourc
 ### Automated
 
 - `bun run typecheck` passed. `bun run typecheck:index` passed the ratchet with 496 diagnostics against a baseline of 522. The repository still has unchecked-index debt.
-- `bun run test` passed 106 tests across ten suites, including the original campaign solver, 18 operations, three endings, six contracts, unchanged-starter rejection and anti-spoiler checks. Eight graphics tests cover continuity of curved surfaces, mesh packing and transfer, the live tube, light occlusion, material repeatability, worker failure, window clipping and adaptive resolution.
-- `bun run build` passed the chunk size guard. The apartment and shared world chunks were 120.59 kB and 10.62 kB. The worker was 54.52 kB. The 46.28 kB fallback and existing 3,489.78 kB compiler load on demand. The gallery and review saves stay outside the build. `git diff --check` passed.
+- `bun run test` passed 169 tests across 14 suites. The graphics checks cover mesh packing and transfer, the live tube, light occlusion, bounce from static surfaces, curved normals, worker failure, reflection visibility, rain replay, adaptive resolution and the camera moves.
+- `bun run build` passed the chunk size guard. The worker, apartment and world core stay separate from the fallback builder and TypeScript compiler. `git diff --check` passed.
 
-### Graphics playtest
+### Lighting and rain playtest
+
+In development, inspected the station with the train present and absent, the service display before and after repair, the blackout, closed blinds and the lamp switch. Checked the mug during a pour and a sip, the landing through the viewer and the live CRT during the approach. In the production preview, walked and strafed near the window, switched quality settings and ran `mission` through the terminal before standing up.
+
+With one game tab open, the production preview reported 60 fps at a 2560 × 1440 drawing buffer and 100% scene scale while walking toward the bay. One 60-frame sample showed a 16.7 ms mean, 17.6 ms 95th percentile and 18 ms peak. Scene preparation in the worker took 382 ms, excluding GPU uploads. An earlier run with a second game tab open dropped frames and lowered its scene scale automatically. These are brief samples on one computer.
+
+### Earlier graphics playtest
 
 Walked from the door to the glass, looked down to the street, poured and carried coffee, changed the desk light, and checked smog, the blackout, residential recovery and winter daylight. Tested both graphics settings and the illustrated fallback. Started a command, stood up, switched quality and returned to finish it. In the production preview, walked to the glass, sat down, checked the live editor through the tube and ran `pwd` at the keyboard. It returned `/home/kvale`.
 
@@ -125,7 +141,7 @@ Played 01–03 through the desk, shell, editor and evidence board. Tried an inco
 
 Later scenes used exports from verified solver runs. Tested the sound experiment, cancellation, both release orders, an interrupted wave restored from a save, the witness, recovery and all three mornings. This is separate from manually solving every later mission. To reproduce, run `DZ_REVIEW_4B=1 bun run test src/__tests__/campaign.e2e.test.ts` before starting Vite. In development only, append `?review4b=` and one of `opening`, `illustrated`, `smog`, `missing`, `delivery`, `lease`, `transfer`, `restored`, `phase-zero`, `glass-house` or `architect`. Review sessions disable normal save storage. These files contain spoilers.
 
-### Performance observations
+### Earlier performance observations
 
 Apple M3, local in-app browser, WebGL2. **F9** shows mean frame interval, 95th percentile and maximum over each group of 60 frames. These are short foreground samples. The table uses drawing buffer dimensions. The 1440p runs used a 1280 × 720 CSS viewport at double pixel density.
 
@@ -142,7 +158,7 @@ Apple M3, local in-app browser, WebGL2. **F9** shows mean frame interval, 95th p
 | 2560 × 1440 at 100% | Development, daylight | 17.5 ms | 18.3 ms | 34 ms |
 | 2560 × 1440 at 70% | Development, seated in economy mode | 16.7 ms | 17.5 ms | 19 ms |
 
-Worker startup, scene generation and transfer took 201 ms in the final production preview. This excludes GPU uploads and time to the first playable frame. The original opening also reached 60 fps on this machine. There were occasional dropped frames, including a 67 ms interval near startup in the production preview before the final curve changes. These samples cover one machine and do not establish a sustained frame rate.
+Worker startup, scene generation and transfer took 201 ms in the earlier production preview. This excludes GPU uploads and time to the first playable frame. The original opening also reached 60 fps on this machine. There were occasional dropped frames, including a 67 ms interval near startup in the production preview before the final curve changes. These samples cover one machine and do not establish a sustained frame rate.
 
 ### Limits
 

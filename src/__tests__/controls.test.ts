@@ -142,6 +142,80 @@ describe('browser display controls', () => {
     expect(display.denied).toBe(true);
     expect(escape).not.toHaveBeenCalled();
   });
+  it.each([true, false])('does not also pause on a native exit, pointer first = %s', async (pointerFirst) => {
+    vi.useFakeTimers();
+    const { display, escape, canvas, lock, full } = browser();
+    try {
+      await display.toggleFull();
+      display.capture(canvas);
+      lock(canvas);
+      display.gameEscape();
+      if (pointerFirst) lock(null);
+      full(null);
+      if (!pointerFirst) lock(null);
+      expect(display.justExited).toBe(true);
+      vi.advanceTimersByTime(180);
+      expect(display.justExited).toBe(false);
+      expect(escape.mock.calls).toEqual([['fullscreen']]);
+    } finally {
+      display.dispose();
+      vi.useRealTimers();
+    }
+  });
+  it('only captures Escape during fullscreen and releases it on exit', async () => {
+    const { display, doc, escape } = browser();
+    const keyboard = { lock: vi.fn(async () => {}), unlock: vi.fn() };
+    Object.assign(doc, { defaultView: { navigator: { keyboard } } });
+    expect(keyboard.lock).not.toHaveBeenCalled();
+    await display.toggleFull();
+    expect(keyboard.lock).toHaveBeenCalledWith(['Escape']);
+    display.gameEscape();
+    expect(escape.mock.calls).toEqual([['pointer']]);
+    expect(display.full).toBe(true);
+    await display.toggleFull();
+    display.dispose();
+    expect(keyboard.unlock).toHaveBeenCalledOnce();
+  });
+  it('waits for fullscreenchange if the browser overrides a granted keyboard lock', async () => {
+    const { display, doc, lock, canvas, full, escape } = browser();
+    Object.assign(doc, {
+      defaultView: { navigator: { keyboard: { lock: async () => {}, unlock: vi.fn() } } },
+    });
+    await display.toggleFull();
+    display.capture(canvas);
+    lock(canvas);
+    lock(null);
+    full(null);
+    expect(escape.mock.calls).toEqual([['fullscreen']]);
+    display.dispose();
+  });
+  it('coalesces reports of Escape when keyboard capture is refused and cleans up pending input', async () => {
+    vi.useFakeTimers();
+    const { display, doc, escape, lock, canvas } = browser();
+    const keyboard = {
+      lock: vi.fn(async () => {
+        throw new Error('reserved');
+      }),
+      unlock: vi.fn(),
+    };
+    Object.assign(doc, { defaultView: { navigator: { keyboard } } });
+    try {
+      await display.toggleFull();
+      display.capture(canvas);
+      lock(canvas);
+      lock(null);
+      display.gameEscape();
+      expect(escape).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(escape.mock.calls).toEqual([['pointer']]);
+      display.gameEscape();
+      display.dispose();
+      vi.runAllTimers();
+      expect(escape).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('tracks native fullscreen exits without pausing on an intentional toggle', async () => {
     const { display, escape, full, doc } = browser();
     await display.toggleFull();

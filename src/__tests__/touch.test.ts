@@ -146,6 +146,8 @@ describe('thumb controls', () => {
     for (const deck of [
       apartmentDeck(w, h, g, free),
       apartmentDeck(w, h, g, { ...free, panel: 'reply' }),
+      apartmentDeck(w, h, g, { ...free, panel: 'door' }),
+      apartmentDeck(w, h, g, { ...free, panel: 'peek' }),
       menuDeck(w, h, g, true, false),
       menuDeck(w, h, g, false, false),
       terminalDeck(w, h, g, false, false, false),
@@ -170,6 +172,13 @@ describe('thumb controls', () => {
     const g = play();
     const state = (changes: Partial<Walk['touchState']>) =>
       apartmentDeck(390, 844, g, { ...free, ...changes });
+    for (const panel of ['door', 'peek'] as const) {
+      const deck = state({ panel });
+      expect(deck.look).toBe(true);
+      expect(deck.stick).toBeUndefined();
+      expect(keys(deck)).toEqual(panel === 'door' ? ['1', '2', 'Escape'] : ['Escape']);
+    }
+    expect(state({ panel: 'close' }).look).toBeFalsy();
     expect(keys(state({ panel: 'reply' }))).toEqual(['1', '2', 'Escape']);
     expect(keys(state({ panel: 'inbox' }))).toEqual(['n', 'k', 'Escape']);
     expect(keys(state({ direction: 1 }))).toEqual([' ']);

@@ -1,3 +1,6 @@
+import { probeBytes } from './bounce';
+import { details } from './details';
+import { landing } from './landing';
 import { practicals } from './practicals';
 import { Atlas, Mesh, stride, M } from './mesh';
 import { room, glass } from './room';
@@ -62,22 +65,28 @@ export function buildScene() {
   practicals(b);
   workstation(b);
   furnishings(b);
+  details(b);
   const interior = b.data.length;
-  const volume = bakeVolume(b.data, interior);
+  const bounce = new Uint8Array(probeBytes);
+  const volume = bakeVolume(b.data, interior, bounce);
   const horizon = city(b),
     sky = b.data.length;
   b.box(0, 36, -29, 221, 121, 178, 0xffffff, M.Sky);
   const exterior = b.data.length;
   glass(b);
   translucent(b);
+  const hall = b.data.length;
+  landing(b);
   const index = (floats: number) => (floats / stride) * 1.5;
   return {
     ...pack(b.data, interior),
     labels: [...atlas.ids.keys()],
     volume,
+    bounce,
     materials: makeMaterials(),
     interior: index(interior),
     sky: index(sky),
+    hall: index(hall),
     horizon: index(horizon),
     exterior: index(exterior),
   };
@@ -85,5 +94,5 @@ export function buildScene() {
 
 export type SceneData = ReturnType<typeof buildScene>;
 export function buffers(s: SceneData) {
-  return [s.vertices, s.indices.buffer, s.volume.buffer, s.materials.buffer];
+  return [s.vertices, s.indices.buffer, s.volume.buffer, s.bounce.buffer, s.materials.buffer];
 }

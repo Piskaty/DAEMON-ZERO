@@ -77,6 +77,7 @@ describe('4B graphics preparation', () => {
       scene.horizon,
       scene.sky,
       scene.exterior,
+      scene.hall,
       scene.end,
       scene.indices.length,
     ];
@@ -88,14 +89,24 @@ describe('4B graphics preparation', () => {
     const max = scene.indices.reduce((m, n) => Math.max(m, n), 0);
     expect((max + 1) * 28).toBe(scene.vertices.byteLength);
     const packed = new Uint8Array(scene.vertices);
+    let firstVisitor = Infinity,
+      lastVisitor = -1;
     let tube = 0,
       live = 0;
     for (let i = 0; i < packed.length; i += 28) {
       if (packed[i + 15] === M.Tube && packed[i + 27] === Fx.Computer) tube++;
       if (packed[i + 15] === M.Graph) live++;
+      if (packed[i + 27] === Fx.Visitor) {
+        firstVisitor = Math.min(firstVisitor, i / 28);
+        lastVisitor = i / 28;
+      }
     }
     expect(tube).toBe(32 * 20 * 4);
     expect(live).toBe(4);
+    expect(lastVisitor).toBeGreaterThan(firstVisitor);
+    expect(firstVisitor).toBeGreaterThanOrEqual((scene.hall * 4) / 6);
+    expect(lastVisitor).toBeLessThan((scene.end * 4) / 6);
+    expect(scene.labels).toContain('@NIGHTMAP');
     const atlas = new Atlas(false);
     for (const name of scene.labels) atlas.tile(name);
     const sign = atlas.tile('SERVICE SUSPENDED|EAST     /     04');
@@ -103,6 +114,8 @@ describe('4B graphics preparation', () => {
     expect(repaired[0]! - sign[0]!).toBe(0.125);
     expect(sign[1]).toBe(repaired[1]);
     const transfer = buffers(scene);
+    expect(transfer).toContain(scene.bounce.buffer);
+    expect(scene.bounce.some((value, i) => i % 4 === 2 && value > 15)).toBe(true);
     expect(transfer.reduce((a, b) => a + b.byteLength, 0)).toBeLessThan(16 * 1024 * 1024);
     const copy = structuredClone(scene, { transfer });
     expect(transfer.every((b) => b.byteLength === 0)).toBe(true);

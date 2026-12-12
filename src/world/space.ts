@@ -96,9 +96,23 @@ export function approach(from: Pose, t: number) {
       rotate([0, 0.034 * lift, lift * (right ? 0.52 : local[2] < 0.6 ? 0.19 : 0)], deskAngle),
     ),
   };
-  const s = tween(last, seat(), range(t, 0.32, 1.02));
-  s.eye[1] -= 0.028 * Math.sin(Math.PI * range(t, 0.76, 1.15));
-  return tween(s, focus(), range(t, 1.35, 2.05));
+  // Shift weight to the left armrest, compress the cushion and let the
+  // gaze catch up. The last part of the track pulls along the tube normal.
+  if (t === 0) return from;
+  const s = tween(last, seat(), range(t, 0.34, 1.04));
+  const shift = Math.sin(Math.PI * range(t, 0.28, 1.08));
+  const compression = Math.sin(Math.PI * range(t, 0.73, 1.18));
+  s.eye = add(s.eye, rotate([-0.085 * shift, -0.054 * compression, 0.059 * shift], deskAngle));
+  s.pitch += 0.041 * compression - 0.092 * shift;
+  s.yaw += 0.056 * shift;
+  if (t >= 1.2 && t <= 1.26) return seat();
+  if (t >= 2.05) return focus();
+  const lean = range(t, 1.26, 2.05);
+  const close = tween(s, focus(), lean * (0.66 + 0.34 * lean));
+  const reach = 4 * lean * (1 - lean);
+  close.eye = add(close.eye, rotate([0.018 * reach, 0.024 * reach, 0], deskAngle));
+  close.pitch -= 0.025 * reach;
+  return close;
 }
 export type Bounds = { center: Vec; size: Vec; angle: number };
 export const bounds = (center: Vec, size: Vec, angle = 0): Bounds => ({ center, size, angle });
@@ -158,4 +172,10 @@ export function pick(p: Pose, targets: Target[]) {
 }
 export function random(seed: number) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+}
+
+// Start the acceleration just before the glass fills the field of view.
+// Both sides of the editor handoff must be free of lens effects.
+export function tubePull(t: number) {
+  return range(t, 1.31, 1.84) * (1 - range(t, 1.84, 2.05));
 }

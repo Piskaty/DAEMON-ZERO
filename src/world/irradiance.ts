@@ -1,13 +1,14 @@
+import { bounceLight } from './bounce';
 import { Fx, M, stride, voxels } from './mesh';
 
 // A two-channel 3D texture for the 8 × 6 metre room. The extra voxels on
 // each side include the shell. Movable objects receive this light but never
 // leave an imprint behind. Their shadows come from the live depth passes.
-export function bakeVolume(data: number[], end: number) {
+export function bakeVolume(data: number[], end: number, bounce?: Uint8Array) {
   const { x: w, y: h, z: d, density: scale } = voxels;
   const slice = w * h,
     count = slice * d;
-  const solid = new Uint8Array(count);
+  const solid = new Uint32Array(count);
   const a = new Float32Array(count);
   const out = new Uint8Array(count * 2);
   // Scan along the two edges of each quad, then between the edges. This
@@ -21,6 +22,10 @@ export function bakeVolume(data: number[], end: number) {
       fx === Fx.Blind ||
       fx === Fx.Drawer ||
       fx === Fx.Hand ||
+      fx === Fx.Sleeve ||
+      fx === Fx.PourSleeve ||
+      fx === Fx.Plug ||
+      fx === Fx.Lead ||
       fx === Fx.Carafe ||
       fx === Fx.Pour ||
       fx === Fx.PourHand ||
@@ -32,6 +37,11 @@ export function bakeVolume(data: number[], end: number) {
       material === M.Halo
     )
       continue;
+    const pigment =
+      0x1000000 |
+      Math.round(data[i + 8]! * 255) |
+      (Math.round(data[i + 9]! * 255) << 8) |
+      (Math.round(data[i + 10]! * 255) << 16);
     const j = i + stride,
       k = j + stride,
       l = k + stride;
@@ -50,7 +60,7 @@ export function bakeVolume(data: number[], end: number) {
       const dz = ((data[j + 2]! * u + data[k + 2]! * t) * scale + d / 2 - z) / cols;
       for (let c = 0; c <= cols; c++, x += dx, y += dy, z += dz) {
         if (x >= 0 && x < w && y >= 0 && y < h && z >= 0 && z < d)
-          solid[Math.floor(x) + w * Math.floor(y) + slice * Math.floor(z)] = 1;
+          solid[Math.floor(x) + w * Math.floor(y) + slice * Math.floor(z)] = pigment;
       }
     }
   }
@@ -98,5 +108,6 @@ export function bakeVolume(data: number[], end: number) {
         }
       }
   }
+  if (bounce) bounceLight(solid, bounce);
   return out;
 }

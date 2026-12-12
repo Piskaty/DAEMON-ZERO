@@ -1,3 +1,5 @@
+import { carry, CarryMotion } from './carry';
+import { doorView, Peephole, behindLens } from './peephole';
 import { Preparation } from './prepare';
 import { WalkMotion } from './motion';
 import { FramePacing } from './pacing';
@@ -11,11 +13,11 @@ import {
   direction,
   add,
   scale,
-  rotate,
   clamp,
   range,
   chair,
   approach,
+  tubePull,
   start,
   pick,
   desk,
@@ -26,8 +28,6 @@ import {
   speaker,
   speakerJack,
   tween,
-  lerp,
-  cross,
 } from './space';
 import { Soundscape } from './sound';
 import { pin, missing, delivery, civic, hasCoda, coda, codaKey, coffee, sip, clock, witness } from './story';
@@ -114,7 +114,7 @@ export class Walk {
   }
   private panel = '';
   private choice = '';
-  private action: 'door' | 'inbox' | 'drawer' | 'reply' | 'close' = 'close';
+  private action: 'peek' | 'door' | 'inbox' | 'drawer' | 'reply' | 'close' = 'close';
   private inbox = 0;
   private sleeping = false;
   private presenting = false;
@@ -201,10 +201,20 @@ export class Walk {
     return site.name + '   /   ' + (turn || 'Straight ahead') + '    ·    Esc   Clear';
   }
   private perf = '';
+  private carryMotion = new CarryMotion();
   private sipAt = -5;
+  private viewer?: Peephole;
+  private viewerNote = '';
   private f: Frame = {
     mug: locations.counter,
     grip: 0,
+    lag: [0, 0, 0],
+    turn: 0,
+    elbow: [0, 0, 0],
+    reach: 0,
+    peek: 0,
+    visitor: 0,
+    pullIn: 0,
     tip: 0,
     cord: 0,
     since: 0,
@@ -264,6 +274,7 @@ export class Walk {
   get escapeInUse() {
     return !!(
       this.panel ||
+      this.dir ||
       this.loopback ||
       this.before ||
       this.g.night.bearing >= 0 ||
@@ -345,13 +356,14 @@ export class Walk {
     this.blur();
   }
   private look(x: number, y: number) {
+    if (this.viewer && !this.paused && this.active) return this.viewer.look(x, y);
     if (this.paused || this.panel || this.pulling || this.dir || !this.active || this.t === 2.05) return;
     this.motion.look(x, y);
   }
   down(_e: MouseEvent) {
     this.gesture();
     if (!this.active) return false;
-    if (this.paused || this.panel || this.pulling) return true;
+    if (this.paused || (this.panel && !this.viewer) || this.pulling) return true;
     this.dragging = !document.pointerLockElement;
     this.moved = 0;
     if (document.pointerLockElement) this.use(this.hit);
@@ -396,6 +408,16 @@ export class Walk {
     lofiMusic.unlockFromGesture();
     if (e.repeat || (this.held && ['e', 'enter'].includes(k))) return true;
     this.ignored.add(e.code);
+    if (this.viewer) {
+      if (this.viewer.leaving) return true;
+      if ((k === '1' || k === '2') && n.knock && this.action === 'door') {
+        n.answerDoor(k === '1');
+        this.viewerNote = n.notice;
+        this.viewer.leaving = true;
+      } else if (['escape', 'e', 'enter', ' '].includes(k)) this.viewer.leaving = true;
+      else this.keys.add(k);
+      return true;
+    }
     if (this.panel) {
       if (k === 'x' && n.op === 12 && this.action === 'drawer') {
         this.dismiss();
@@ -403,11 +425,7 @@ export class Walk {
         this.g.activePane = 'editor';
         this.approach();
       } else if (k === 'escape' || k === 'enter') this.dismiss();
-      else if (this.action === 'door' && (k === '1' || k === '2')) {
-        n.answerDoor(k === '1');
-        this.dismiss();
-        this.notice(n.notice);
-      } else if (this.action === 'reply' && (k === '1' || k === '2')) {
+      else if (this.action === 'reply' && (k === '1' || k === '2')) {
         this.dismiss();
         n.reply(k === '2');
         this.notice(n.call?.[4] ?? '', 7);
@@ -523,6 +541,7 @@ export class Walk {
       return true;
     }
     if (k === 'c') {
+      if (s.cup === 'hand' && (s.time - this.sipAt < 1.85 || this.f.grip < 0.68)) return true;
       if (s.sips && s.cup === 'hand') this.sipAt = s.time;
       this.notice(sip(s));
       this.persist();
@@ -643,6 +662,7 @@ export class Walk {
           this.notice('Filling the cup…');
           break;
         }
+        if ((this.f.grip > 0 && this.f.grip < 1) || this.f.tip > 0.01) break;
         const at = (id === 'maker' ? 'counter' : id) as Place;
         const picked = coffee(s, at, clock(n));
         this.notice(picked);
@@ -704,13 +724,10 @@ export class Walk {
         break;
       }
       case 'door':
-        if (n.knock)
-          this.show(
-            'Nadia is waiting in the stairwell. The chain is still on.',
-            '1  Open door     2  Stay quiet',
-            'door',
-          );
-        else this.notice(delivery(n, false) || 'A bicycle on the landing. The chain is still on.');
+        this.viewer = new Peephole(this.pose);
+        this.viewerNote = '';
+        this.show('Stairwell   /   4', 'E   Step back     Arrows   Look', 'peek');
+        this.roomSound.play('switch', [2.814, 1.53, 2.77], 0.26);
         break;
       case 'drawer':
         this.drawerOpen = !this.drawerOpen;
@@ -883,7 +900,14 @@ export class Walk {
       this.f.off = false;
       this.f.dawn = 0;
       this.dismiss();
+      this.viewer = undefined;
+      this.f.visitor = this.f.peek = this.f.pullIn = 0;
       this.f.pose = this.pose;
+      this.sipAt = -5;
+      this.f.focus = 0;
+      this.f.grip = s.cup === 'hand' ? 1 : 0;
+      this.f.tip = 0;
+      Object.assign(this.f, carry(this.pose, s, this.f.grip, 0, 0, 0, true));
       this.f.lamp = Number(s.lamp);
       this.f.slats = s.blinds;
     }
@@ -954,6 +978,8 @@ export class Walk {
       n.op === 17 && !g.missionCompleted && n.seconds > 5,
       n.op === 12 || (n.op === 14 && c && this.after < 7),
       n.usage.cpu,
+      this.f.pullIn,
+      this.f.peek,
     );
     if (!this.active || !gl) {
       if (this.wasActive) this.blur();
@@ -991,7 +1017,45 @@ export class Walk {
     const timing = document.hidden ? undefined : this.pace.observe(ms, !!this.dir);
     if (timing)
       this.perf = `${timing}   ${gl.drawingBufferWidth}×${gl.drawingBufferHeight}  ${Math.round(this.pace.scale * 100)}%   ${this.gpu!.prepared}`;
-    if (this.dir) {
+    const previous = this.pose;
+    let lens: Pose | undefined;
+    if (this.viewer) {
+      const viewer = this.viewer;
+      viewer.look(
+        (Number(this.keys.has('arrowright')) - Number(this.keys.has('arrowleft'))) * dt * 0.63,
+        (Number(this.keys.has('arrowup')) - Number(this.keys.has('arrowdown'))) * dt * 0.63,
+      );
+      const eye = viewer.advance(dt, g.crtSettings.reducedMotion);
+      // The listener, picking ray and mission sightlines stay in apartment
+      // coordinates. Only the renderer crosses the threshold.
+      this.pose = eye;
+      if (viewer.progress >= behindLens) {
+        lens = eye;
+        this.pose = doorView;
+        if (f.peek < behindLens) {
+          this.roomSound.play('relay', [2.814, 1.53, 2.77]);
+          if (!n.knock) {
+            this.viewerNote = delivery(n, false);
+            if (this.viewerNote) {
+              f.visitor = 2;
+              this.panel = this.viewerNote;
+            }
+          }
+        }
+        if (n.knock && this.action !== 'door' && !viewer.leaving) {
+          f.visitor = 1;
+          this.show('Nadia   /   Stairwell', '1   Open door     2   Stay quiet     E   Step back', 'door');
+        }
+      }
+      f.peek = viewer.progress;
+      if (!f.peek && viewer.leaving) {
+        this.viewer = undefined;
+        f.visitor = 0;
+        this.dismiss();
+        this.blur();
+        if (this.viewerNote) this.notice(this.viewerNote);
+      }
+    } else if (this.dir) {
       const old = this.t;
       this.t = clamp(
         this.t + this.dir * (s.instant || g.crtSettings.reducedMotion ? 3 : dt * (s.used ? 1.44 : 1)),
@@ -1029,26 +1093,22 @@ export class Walk {
       this.resting = Math.max(0, this.resting - (g.crtSettings.reducedMotion ? 1 : dt));
       this.pose = tween(this.before ?? this.pose, this.place, range(0.76 - this.resting, 0, 0.76));
     } else this.walk(dt);
-    f.pose = this.pose;
+    f.pose = lens ?? this.pose;
     f.since = this.after;
-    f.grip = clamp(f.grip + (s.cup === 'hand' ? 1 : -1) * dt * 2.75);
-    const look = forward(this.pose),
-      right = rotate([1, 0, 0], this.pose.yaw),
-      up = cross(right, look);
+    const still = g.crtSettings.reducedMotion;
+    f.grip = clamp(f.grip + (s.cup === 'hand' ? 1 : -1) * (still ? 1 : dt * 1.54));
     const sipTime = s.time - this.sipAt;
-    const tip = (f.tip = range(sipTime, 0, 0.7) - range(sipTime, 1, 1.8));
-    const held = add(
-      this.pose.eye,
-      add(
-        scale(look, 0.426 - tip * 0.217),
-        add(scale(right, 0.204 - tip * 0.171), scale(up, -0.281 + tip * 0.148)),
-      ),
+    f.tip = still ? 0 : (range(sipTime, 0.02, 0.69) - range(sipTime, 1.02, 1.91)) * range(f.grip, 0.73, 1);
+    const inertia = this.carryMotion.advance(
+      previous,
+      this.pose,
+      dt,
+      !still && f.grip > 0 && !this.viewer && !this.dir && !this.before,
     );
-    f.mug = lerp(locations[s.cup === 'hand' ? s.ring : s.cup], held, range(f.grip, 0, 1));
-    if (f.grip > 0 && f.grip < 1) f.mug[1] += 0.15 * Math.sin(f.grip * Math.PI);
-    if (this.t > 1.3 && f.grip > 0) f.mug[1] -= range(this.t, 1.3, 1.68) * 0.7;
+    Object.assign(f, carry(this.pose, s, f.grip, f.tip, this.t, range(f.peek, 0, 0.46), still, inertia));
     f.scale = this.pace.scale;
-    f.focus = range(this.t, 1.67, 2.05);
+    f.pullIn = g.crtSettings.reducedMotion ? 0 : tubePull(this.t);
+    f.focus = range(this.t, 1.68, 2.05);
     f.slide = 0.092 * range(this.t, 0, 0.4) - 0.067 * range(this.t, 0.45, 1.04);
     f.wipe = Math.max(0, f.wipe - dt / 36);
     const sway = s.time - this.delay + 0.87;
@@ -1120,15 +1180,16 @@ export class Walk {
             : held
               ? 'C   Sip'
               : this.elapsed < 22
-                ? 'WASD   Move     E   Use     F3   Desk     Esc   Settings'
+                ? 'WASD   Move     E   Use     F3   Desk     Esc / F10   Settings'
                 : '';
-    if (call && !hit && !this.dir) hint = 'J   Answer      F3   Desk      Esc   Settings';
+    if (call && !hit && !this.dir) hint = 'J   Answer      F3   Desk      Esc / F10   Settings';
     if (this.canCapture && !this.touchMode && !this.dir) {
       if (this.mouseLook === 'pending')
         hint =
-          'Click   Capture mouse' + (hit || call ? '     ' + hint : '     WASD   Move     Esc   Settings');
+          'Click   Capture mouse' +
+          (hit || call ? '     ' + hint : '     WASD   Move     Esc / F10   Settings');
       else if (this.mouseLook === 'drag' && !hit && !call && this.elapsed < 22)
-        hint = 'Drag   Look     WASD   Move     F3   Desk     Esc   Settings';
+        hint = 'Drag   Look     WASD   Move     F3   Desk     Esc / F10   Settings';
     }
     let title = this.stats
       ? this.perf
@@ -1177,6 +1238,10 @@ export class Walk {
     if (this.panel) {
       header = this.panel;
       hint = this.choice;
+      if (this.viewer) {
+        title = '';
+        if (this.viewer.progress < 0.92) header = hint = '';
+      }
     }
     // On touchscreens these captions are arranged around the controls.
     const theme = this.g.activeTheme,

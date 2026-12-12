@@ -100,8 +100,9 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
   deck.message = state.header.replace(/\s*·\s*Esc\s+Clear/, '').replace(/\s*\[ O  Switch CRT \]/, '');
   if (deck.message === deck.title) deck.title = '';
   if (state.panel) {
+    deck.look = state.panel === 'door' || state.panel === 'peek';
     deck.title = '4B   /   ' + game.mission.codeName;
-    const actions: Action[] = [['Close', 'Escape']];
+    const actions: Action[] = [[deck.look ? 'Step back' : 'Close', 'Escape']];
     switch (state.panel) {
       case 'reply':
         actions.unshift([n.call?.[2] ?? 'Reply 1', '1', true], [n.call?.[3] ?? 'Reply 2', '2']);

@@ -264,7 +264,9 @@ export class GameMenu {
       ? clock(g.night) + '    /    ' + g.mission.codeName
       : this.fromTitle
         ? '4B   /   SYSTEM'
-        : '4B   /   PAUSED';
+        : this.display.full && !touch
+          ? 'PAUSED   /   F10 BACK'
+          : '4B   /   PAUSED';
     drawMenu(c, w, h, layout, theme, this.selected, this.pressed, touch, detail, this.display.message);
     return { pixels, changed: true };
   }

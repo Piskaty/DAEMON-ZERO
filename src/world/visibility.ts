@@ -1,6 +1,12 @@
-import { type Vec, type Pose, sub, dot, clamp, forward, rotate, cross } from './space';
+import { type Vec, type Pose, desk, sub, dot, clamp, forward, rotate, cross } from './space';
 
 export type Rect = [number, number, number, number];
+const worktop = [
+  desk(-1.15, 0.8, -0.462),
+  desk(1.39, 0.8, -0.462),
+  desk(1.39, 0.8, 0.5),
+  desk(-1.15, 0.8, 0.5),
+];
 const front: Vec[] = [
   [-4, 0.57, -3.012],
   [4, 0.57, -3.012],
@@ -62,7 +68,7 @@ export function windowRects(pose: Pose, focal: number, aspect: number) {
           Math.max(main[3], wrap[3]),
         ]
       : (main ?? wrap);
-  return { main, either };
+  return { main, either, top: pose.eye[1] > 0.8 ? bounds(worktop) : null };
 }
 export function pixels([x, y, r, t]: Rect, w: number, h: number): Rect {
   const l = Math.floor(w * x),

@@ -1,0 +1,152 @@
+// Detail is measured in metres. Keep the low frequency normal map visible
+// from across the room, then resolve fibres and scuffs as the player leans in.
+export const finishes = `
+float lineCover(float d,float halfWidth,float aa){
+ return 1.-smoothstep(max(.0,halfWidth-aa),halfWidth+aa,abs(d));
+}
+void grain(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPos,vec4 grainMap){
+ bool top=abs(P.y-.8)<.004 && abs(deskPos.y)<.51 && abs(deskPos.x-.12)<1.29;
+ if(top)a=deskPos;
+ float seamWidth=mat==13?.163:top?.187:.328;
+ float plank=floor((a.y+.088)/seamWidth);
+ float id=hash(vec2(plank,mat));
+ float ripple=noise(a*vec2(2.4,6.1))-.5;
+ float wave=noise(a*vec2(.58,17.))-.5;
+ vec2 wood=vec2(a.x*.81+id*3.1,a.y+wave*.009+ripple*.017);
+ // Annual lines flare out in a cathedral cut. Fine open grain, scratches
+ // and cloudy patches of varnish all have different orientations.
+ float heart=fract((a.y+.088)/seamWidth)-.5;
+ float cut=sqrt(square(heart*.208)+square((fract(wood.x*.28+.1)-.5)*.11)+.0001);
+ wood.y+=cut*.36;
+ vec4 pores=texture(materials,vec3(wood*vec2(1.09,4.52),1.));
+ vec4 dust=texture(materials,vec3(wood*vec2(3.43,10.8),1.));
+ vec4 scuff=texture(materials,vec3(mat2(1.79,-.79,.79,1.79)*a,2.));
+ float line=wood.y*482.+14.*pores.b+3.*ripple;
+ float ring=pow(.5+.5*cos(line),6.)*(1.-smoothstep(1.1,3.8,fwidth(line)));
+ float edge=(.5-abs(heart))*seamWidth;
+ float aa=clamp(fwidth(a.y),.0002,.006);
+ float split=lineCover(edge,.00064,aa);
+ float scratch=smoothstep(.61,.71,scuff.b)*smoothstep(.42,.63,grainMap.a);
+ if(mat!=13 && !top)split=0.;
+ base*=mix(vec3(.79,.71,.64),vec3(1.29,1.28,1.19),id)*
+   max(.19,1.+1.68*(pores.b-.49)+1.4*(dust.b-.49)-.22*ring-.73*split);
+ base*=vec3(1.01,1.,.98);
+ base+=vec3(.11,.061,.024)*scratch;
+ slope+=(pores.rg-.5)*.39+(dust.rg-.5)*.13;
+ slope.y+=sign(heart)*split*.24;
+ rough+=.19*(dust.b-.51)+.22*(scuff.a-.32)+.28*scratch+.17*split;
+ if(top){
+   // Wrists polish a shallow arc at the front of the desk. A missing
+   // strip of finish near the mouse exposes paler, less reflective wood.
+   float rubbed=smoothstep(.276,.495,a.y+.081*wave)*(1.-smoothstep(.59,.87,abs(a.x)));
+   float wear=(1.-smoothstep(.003,.023,.497-a.y+.012*wave))*smoothstep(.34,.62,scuff.a+pores.b*.43);
+   base*=vec3(.69,.77,.83);
+   base+=vec3(.096,.056,.021)*wear;
+   rough=mix(rough,.185+.24*scuff.a+.11*wave,.45+.44*rubbed)+.31*wear;
+ }
+}
+void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 paint){
+ vec4 sand=texture(materials,vec3(a*6.86,0.));
+ float abrasion=noise(a*vec2(11.,6.))*.44+paint.a*.36+sand.b*.2;
+ float grease=texture(materials,vec3(mat2(1.13,.37,-.37,1.13)*a,4.)).b;
+ float chips=smoothstep(.565,.708,abrasion)*smoothstep(.41,.6,grease);
+ base*=.81+.42*sand.b+.34*(grease-.5);
+ base+=chips*vec3(.132,.073,.021);
+ rough+=.33*(grease-.41)+.27*(sand.b-.44)+chips*.19;
+ slope+=(sand.rg-.5)*.148;
+ if(mat==2){
+   // Fine parallel abrasion on satin metal. Oxidation breaks up the sheen.
+   vec4 brush=texture(materials,vec3(a*vec2(.55,8.52),2.));
+   slope.y+=.36*(brush.g-.5);
+   rough=clamp(.17+.37*paint.a+.51*(brush.b-.5)+.28*chips,.17,.57);
+   base*=.54+.92*brush.b;
+ }else if(fx==4){
+   rough=.179+grease*.095;
+   // Screen printing is fixed to the ceramic, including during a sip.
+   vec3 cup=restP;
+   float angle=atan(cup.x,cup.z+.00001);
+   vec2 label=vec2(angle*.052,.049-cup.y)/.055;
+   if(abs(label.x)<.49 && abs(label.y)<.49 && length(cup.xz)>.047){
+     vec3 ink=texture(paper,(vec2(1792.,1920.)+256.*label)/2048.).rgb;
+     float printMask=1.-smoothstep(.449,.478,length(label));
+     base*=mix(vec3(1.),ink*ink,printMask*(.93-.33*smoothstep(.56,.72,sand.b)));
+   }
+   if(cup.y>.096 && length(cup.xz)<.05){
+      float tide=lineCover(cup.y-.101+.002*(sand.b-.5),.0014,.0011);
+      base*=1.-vec3(.11,.29,.47)*tide*paint.a;
+   }
+   base*=.86+.25*sand.b;
+   slope*=.27;
+ }else if(P.x< -3.974 && P.y>.932 && P.y<1.864 && abs(P.z-.184)<1.01){
+   // The glazed tile faces are slightly cupped behind the grout.
+   vec2 st=(P.zy-vec2(1.117,.996))/vec2(.149,.15);
+   vec2 q=fract(st)-.5;
+   float tint=hash(floor(st));
+   vec2 lip=smoothstep(vec2(.38),vec2(.49),abs(q));
+   float edge=max(lip.x,lip.y);
+   slope=slope*.32-sign(q)*lip*.16+q*.029+vec2(.04,-.026)*(tint-.5);
+   base*=vec3(.77,.883,1.03)*(.74+.32*tint-.32*edge);
+   rough=.174+.12*paint.a+.19*edge;
+ }else if(P.x< -3.21 && abs(P.y-.939)<.002 && abs(P.z-.19)<1.015){
+   vec4 fleck=texture(materials,vec3(P.xz*4.8,4.));
+   float chip=smoothstep(.47,.57,fleck.b-.26*sand.a+.27*grease);
+   base*=.92+fleck.b*.25-chip*.46;
+   base*=vec3(.97,.989,1.06);
+   rough=.27+.35*paint.a+.29*chip;
+   slope+=(fleck.rg-.5)*.064;
+ }else if(fx==50 && C.r>.3 && C.r<.36){
+   // Dark coffee under smoked glass. Level follows the tilted pot.
+   float liquid=1.-smoothstep(1.106,1.114,P.y-.078*carafe);
+   base=mix(vec3(.086,.098,.077),vec3(.042,.012,.004),liquid);
+   base+=vec3(.107,.036,.008)*lineCover(P.y-.078*carafe-1.11,.0015,.001);
+   rough=.135;
+   slope*=.18;
+ }else{
+   // Orange peel on powder coating and moulded ABS.
+   base*=vec3(1.,.98,.93)+.17*(sand.b-.5);
+   slope*=.69;
+ }
+}
+void limewash(inout vec3 base,inout float rough,inout vec2 slope,vec2 a){
+ vec4 grit=texture(materials,vec3(a*3.82,0.));
+ vec4 skim=texture(materials,vec3(a*vec2(.36,1.3)+.2,0.));
+ float flake=smoothstep(.61,.73,grit.b+.21*(skim.g-.5));
+ float streak=texture(materials,vec3(a*vec2(1.63,.081),0.)).b;
+ float wet=1.-smoothstep(.0,.48,P.y+.24-.72*streak+.17*(grit.b-.5));
+ float soot=smoothstep(2.2,3.31,P.y+.38*(streak-.5));
+ base*=max(.34,.61+.78*grit.b+.42*(skim.b-.5)-.22*flake);
+ base*=vec3(1.)-vec3(.76,.84,.93)*(wet*.76+soot*.6)*streak;
+ if(P.z>2.986&&P.y<1.064){
+   float wear=noise(P.xy*56.)*noise(P.xy*17.);
+   base*=mix(vec3(.063,.238,.286),vec3(.69,.626,.551),smoothstep(.55,.69,wear+.27*(grit.b-.51)));
+   rough*=.67;
+ }
+ slope+=.45*(grit.rg-.5)+.22*(skim.rg-.5);
+}
+void woven(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPos){
+ vec4 fibre=texture(materials,vec3(a*vec2(9.9,8.33),3.));
+ float nap=noise(a*vec2(19.,5.))*.58+.42*noise(a*vec2(3.,16.));
+ base*=max(.26,.64+.63*nap+1.43*(fibre.b-.5));
+ rough-=.16*nap;
+ slope+=.26*(fibre.rg-.5);
+ if(fx==11){
+   float fold=texture(materials,vec3(uv*vec2(2.,5.),4.)).b;
+   float seam=lineCover(abs(uv.y-.5)-.476,.003,.0015);
+   float weft=cos(uv.x*973.)*(1.-smoothstep(.0008,.0037,fwidth(uv.x)));
+   base*=.68+fold*.67+.096*weft;
+   base+=vec3(.21,.164,.1)*seam;
+   rough*=1.-seam*.15;
+ }
+ if(P.y<.022){
+   vec2 rug=abs(deskPos-vec2(-.022,.978));
+   vec2 p=rug+vec2(fibre.b-.5,nap-.5)*.008;
+   vec2 coord=min(p/vec2(1.02,.92),1.)*vec2(496.,240.)+vec2(1032.,1800.);
+   vec3 dye=texture(paper,coord/2048.).rgb;
+   float path=exp(-square((rug.y-.61)*5.));
+   float worn=.59*nap+.22*fibre.b+.23*path;
+   base=mix(dye*dye,base,.16+.55*smoothstep(.57,.84,worn));
+   base*=.69+.69*nap+.64*(fibre.b-.5);
+   rough-=.14*path;
+ }
+}
+`;

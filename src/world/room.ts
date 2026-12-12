@@ -1,5 +1,5 @@
 import { Mesh, M, Fx } from './mesh';
-import { random, type Vec, add } from './space';
+import { random, type Vec, add, sub, unit, cross } from './space';
 const frame = 0x304341,
   base = 0x33302c;
 function bay(b: Mesh, w: number, count: number) {
@@ -66,29 +66,45 @@ export function plant(b: Mesh, p: Vec, s: number) {
       x = Math.cos(a),
       z = Math.sin(a),
       l = (0.83 - h) * 0.56,
-      width = 0.024 + rng() * 0.033;
+      width = 0.018 + rng() * 0.033;
     const tint = [0x43643c, 0x568040, 0x648741, 0x7d8c39][i % 4]!;
     const spine = (t: number, k: number) => {
       const d = l * (0.16 + 0.86 * t),
-        u = 0.021 * Math.sin(t * 5 + i) + k * width * Math.sin(Math.PI * t) ** 0.65;
+        u =
+          0.023 * Math.sin(t * 5 + i) +
+          k * width * (1 + 0.126 * Math.sin(t * 21 + i + k)) * Math.abs(Math.sin(Math.PI * t)) ** 0.78;
       return pt(
         x * d + z * u,
         0.2 +
           h * (0.38 + 0.66 * Math.sin(t * 2.04)) -
           0.21 * t * t * l -
-          0.018 * Math.abs(k) * Math.sin(t * 3.14),
+          (0.013 * Math.abs(k) + 0.012 * k * Math.sin(i + t * 6)) * Math.sin(t * 3.14),
         z * d - x * u,
       );
     };
     b.rod(pt(x * 0.012, 0.187, z * 0.012), spine(0, 0), 0.0025 * s, 0x496138, M.Leaf, 4);
-    for (let j = 0; j < 7; j++) {
-      const t = j / 7,
-        r = (j + 1) / 7;
-      const mid = spine(t, 0),
-        tip = spine(r, 0);
-      for (const k of [-1, 1])
-        b.quad(mid, tip, spine(r, k), spine(t, k), i % 8 === 1 && j === 6 ? 0xa1682f : tint, M.Leaf);
-      if (j < 5) b.rod(mid, tip, 0.0008 * s, 0x98a74f, M.Leaf, 3);
+    // A continuous surface on either side of the folded midrib. Give
+    // the whole blade a common UV for pigmentation and smaller veins.
+    const normal = (t: number, k: number) =>
+      unit(cross(sub(spine(t + 0.002, 0), spine(t - 0.002, 0)), sub(spine(t, k), spine(t, 0))));
+    for (let j = 0; j < 11; j++) {
+      const t = j / 11,
+        r = (j + 1) / 11;
+      for (const k of [-1, 1]) {
+        const left = normal(Math.max(0.004, t), k),
+          right = normal(Math.min(0.996, r), k);
+        b.quad(
+          spine(t, 0),
+          spine(r, 0),
+          spine(r, k),
+          spine(t, k),
+          tint,
+          M.Leaf,
+          Fx.None,
+          [t, 0, r, k],
+          [left, right, right, left],
+        );
+      }
     }
   }
 }

@@ -90,8 +90,8 @@ export class TuiCompositor {
 
     this.skipTitle = !!opts?.skipBoot;
     this.world = new Walk(this.game);
-    this.display = new GameDisplay(stageEl, () => {
-      if (this.menu.screen) return;
+    this.display = new GameDisplay(stageEl, (reason) => {
+      if (this.menu.screen || reason === 'fullscreen') return;
       if (this.canPause()) this.menu.settings(true);
       else if (this.world.canCapture) this.game.night.bearing = -1;
     });
@@ -241,9 +241,21 @@ export class TuiCompositor {
 
   private beforeKey = (event: KeyboardEvent): boolean => {
     const { key, repeat } = event;
+    // A separate physical key also works on browsers that reserve Escape.
+    if (key === 'F10' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!repeat) this.input.press('Escape');
+      return true;
+    }
     if (event.altKey && key === 'Enter') {
       event.preventDefault();
       if (!repeat) void this.display.toggleFull();
+      return true;
+    }
+    if (key === 'Escape' && event.isTrusted && this.display.justExited) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
       return true;
     }
     if (this.menu.key(event)) return true;
@@ -251,7 +263,10 @@ export class TuiCompositor {
     if ((key === 'Escape' && this.canPause()) || key === 'Pause' || (key === 'F1' && this.world.active)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!repeat) this.menu.settings();
+      if (!repeat) {
+        if (key === 'Escape' && event.isTrusted && this.display.full) this.display.gameEscape();
+        else this.menu.settings();
+      }
       return true;
     }
     if (key.toLowerCase() === 'p' && this.world.canCapture && !event.ctrlKey && !event.altKey && !event.metaKey) {

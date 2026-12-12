@@ -1,3 +1,4 @@
+import { nightMap } from './nightMap';
 import { nightline } from './print';
 import { type Vec, add, sub, cross, dot, scale, unit, rotate, lerp, clamp } from './space';
 
@@ -90,10 +91,15 @@ export const enum Fx {
   Air,
   Bedside,
   String,
+  Visitor,
+  Sleeve,
+  PourSleeve,
 }
 export const stride = 13;
 // CPU and GPU agree on these dimensions for every quality tier.
 export const voxels = { x: 164, y: 72, z: 124, density: 20 } as const;
+export const probeSpacing = 4;
+export const probes = { x: voxels.x / probeSpacing, y: voxels.y / probeSpacing, z: voxels.z / probeSpacing };
 export const tileSize = 256;
 export const layers = 5;
 const tau = Math.PI * 2;
@@ -216,17 +222,29 @@ export class Mesh {
       v = cross(axis, u);
     const radial = (i: number) => add(scale(u, Math.cos((i * tau) / N)), scale(v, Math.sin((i * tau) / N)));
     const length = Math.hypot(...sub(b, a));
+    // Smooth only shallow turns in the generating curve. A hard crease
+    // remains at the cap, flange or lip. Work in the axial plane so the
+    // normals match on both sides of a ring, including the wrap seam.
+    const slopes = profile.slice(1).map(([s, y], i) => {
+      const [t, x] = profile[i]!;
+      return unit([(s - t) * length, x - y, 0]);
+    });
+    function bend(i: number, next: number) {
+      const a = slopes[i]!,
+        b = slopes[next];
+      return b && dot(a, b) > 0.76 ? unit(add(a, b)) : a;
+    }
+    const ends = slopes.map((_, i) => [bend(i, i - 1), bend(i, i + 1)] as const);
+    const normal = (d: Vec, s: Vec) => add(scale(d, s[0]), scale(axis, s[1]));
     for (let i = 0; i < N; i++) {
       const l = radial(i),
-        r = radial(i + 1);
+        r = radial((i + 1) % N);
       for (let j = 1; j < profile.length; j++) {
         const [t, x] = profile[j - 1]!,
           [s, y] = profile[j]!,
           p = lerp(a, b, t),
           q = lerp(a, b, s);
-        const norm = (vec: Vec) => unit(add(scale(vec, (s - t) * length), scale(axis, x - y)));
-        const nl = norm(l),
-          nr = norm(r);
+        const [bottom, top] = ends[j - 1]!;
         this.quad(
           add(p, scale(l, x)),
           add(p, scale(r, x)),
@@ -236,7 +254,7 @@ export class Mesh {
           m,
           f,
           [i / N, t, (i + 1) / N, s],
-          [nl, nr, nr, nl],
+          [normal(l, bottom), normal(r, bottom), normal(r, top), normal(l, top)],
         );
       }
     }
@@ -334,6 +352,12 @@ export class Atlas {
     if (prev) return prev;
     const i = this.ids.size;
     if (i >= 112) throw new Error('Full decal atlas');
+    if (id === '@NIGHTMAP') {
+      const uv = [517 / 2048, 2043 / 2048, 1019 / 2048, 1797 / 2048];
+      this.ids.set(id, uv);
+      if (this.paint) nightMap(this.canvas.getContext('2d')!);
+      return uv;
+    }
     if (id.startsWith('@NIGHTLINE')) {
       const poster = [5 / 2048, 2043 / 2048, 507 / 2048, 1797 / 2048];
       this.ids.set(id, poster);
