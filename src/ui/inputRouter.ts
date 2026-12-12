@@ -30,6 +30,7 @@ export class InputRouter {
   private readonly imeInput: HTMLTextAreaElement;
   private isComposing = false;
   touchMode = false;
+  suspended = false;
 
   constructor(
     game: GameEngine,
@@ -130,6 +131,7 @@ export class InputRouter {
   }
 
   insertTypedText(text: string): void {
+    if (this.suspended) return;
     const g = this.game;
     if (g.night.show) {
       if (this.scenes.spatial && (g.night.view === 'room' || g.night.view === 'signal')) return;

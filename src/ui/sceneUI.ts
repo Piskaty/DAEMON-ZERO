@@ -64,6 +64,9 @@ export class SceneUI {
   get field() {
     return this.controls.find((c) => c.id === this.editing)?.field;
   }
+  get escapeInUse() {
+    return !!this.field || !!this.escape;
+  }
   get narrow() {
     return this.target.cols < this.w || this.target.rows < this.h;
   }

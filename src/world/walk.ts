@@ -1,4 +1,5 @@
 import { Preparation } from './prepare';
+import { WalkMotion } from './motion';
 import { FramePacing } from './pacing';
 import type { GameEngine } from '../game/store';
 import { lofiMusic } from '../audio/lofiEngine';
@@ -16,7 +17,6 @@ import {
   chair,
   approach,
   start,
-  collide,
   pick,
   desk,
   deskAngle,
@@ -136,7 +136,10 @@ export class Walk {
     this.pulling = { from: this.pose, at: this.s.time };
   }
   private testUntil = 0;
-  private step = 0;
+  private motion = new WalkMotion();
+  private tapped = new Set<string>();
+  private previewTime = 0;
+  mouseLook: 'locked' | 'pending' | 'drag' = 'drag';
 
   private seenTrain = false;
   private failed?: WebGL2RenderingContext;
@@ -246,6 +249,27 @@ export class Walk {
       (this.epilogue || (this.g.modal === 'none' && (this.g.night.view === 'room' || this.loopback)))
     );
   }
+  get canCapture() {
+    return (
+      (this.active || this.loading) &&
+      !this.paused &&
+      !this.panel &&
+      !this.loopback &&
+      !this.before &&
+      !this.pulling &&
+      this.dir <= 0 &&
+      !this.epilogue
+    );
+  }
+  get escapeInUse() {
+    return !!(
+      this.panel ||
+      this.loopback ||
+      this.before ||
+      this.g.night.bearing >= 0 ||
+      (this.epilogue && (this.s.phase === 'armed' || this.t === 2.05))
+    );
+  }
   get moving() {
     return !!this.dir;
   }
@@ -280,15 +304,14 @@ export class Walk {
     this.ignored.delete(e.code);
     if (e.key === 'Enter' || e.key.toLowerCase() === 'e') this.held = false;
   };
-  private blur = () => {
+  blur = () => {
     this.keys.clear();
     this.setStick(0, 0);
     this.dragging = this.held = false;
-    this.unlock();
+    this.tapped.clear();
+    this.ignored.clear();
+    this.motion.reset();
   };
-  private unlock() {
-    if (document.pointerLockElement === this.gpu?.g.canvas) document.exitPointerLock();
-  }
   private notice(text: string, duration = 4) {
     this.message = text;
     this.until = this.s.time + duration;
@@ -323,13 +346,13 @@ export class Walk {
   }
   private look(x: number, y: number) {
     if (this.paused || this.panel || this.pulling || this.dir || !this.active || this.t === 2.05) return;
-    this.pose = { ...this.pose, yaw: this.pose.yaw + x, pitch: clamp(this.pose.pitch + y, -1.42, 1.38) };
+    this.motion.look(x, y);
   }
   down(_e: MouseEvent) {
     this.gesture();
     if (!this.active) return false;
     if (this.paused || this.panel || this.pulling) return true;
-    this.dragging = true;
+    this.dragging = !document.pointerLockElement;
     this.moved = 0;
     if (document.pointerLockElement) this.use(this.hit);
     return true;
@@ -413,13 +436,6 @@ export class Walk {
       n.bearing = -1;
       return true;
     }
-    if ((k === 'f1' || k === 'pause') && !this.epilogue) {
-      this.blur();
-      this.g.modal = 'help';
-      this.g.helpScroll = 0;
-      this.g.markDirty();
-      return true;
-    }
     if (this.loopback) {
       if (this.pulling) return true;
       if (k === 'escape' || k === 'f3') {
@@ -489,7 +505,7 @@ export class Walk {
           n.game.mission.codeName +
           '    ' +
           (n.lead ?? nightLines[n.op] ?? ''),
-        'WASD Move   ·   Drag or arrows Look   ·   E Use   ·   F3 Desk   ·   F1 Pause   ·   G Quality   ·   P Mouse look   ·   [ ] Speed   ·   + − FOV   ·   I Instant sit   ·   . Dot   ·   J Call   ·   U Handset   ·   C Sip   ·   B Bed   ·   Q Blinds   ·   L Light   ·   R Radio   ·   H HUD   ·   V Sound   ·   M Campaign',
+        'WASD Move   ·   Mouse or arrows Look   ·   E Use   ·   F3 Desk   ·   Esc Settings   ·   G Quality   ·   P Capture mouse   ·   [ ] Speed   ·   + − FOV   ·   I Instant sit   ·   . Dot   ·   J Call   ·   U Handset   ·   C Sip   ·   B Bed   ·   Q Blinds   ·   L Light   ·   R Radio   ·   H HUD   ·   V Sound   ·   M Campaign',
       );
       return true;
     }
@@ -533,10 +549,11 @@ export class Walk {
     }
     if (k === 'f9') this.stats = !this.stats;
     else if (k === 'g') {
-      this.pace.toggle();
+      this.pace.setEconomy((s.economy = !s.economy));
+      this.persist();
       this.notice(this.pace.scale === 1 ? 'Full quality' : 'Lower render cost   /   Native text');
     } else if (k === 'h') this.hidden = !this.hidden;
-    else if (k === 'f3' || k === 'enter' || (k === 'escape' && !this.before && !this.seated)) {
+    else if (k === 'f3' || k === 'enter') {
       this.held = true;
       this.approach();
     } else if (k === 'escape' || (k === ' ' && this.seated)) {
@@ -556,16 +573,6 @@ export class Walk {
     } else if (k === 'v') {
       this.g.toggleSound();
       this.notice(this.g.save.soundMuted ? 'Sound off' : 'Sound on');
-    } else if (k === 'p') {
-      if (document.pointerLockElement) this.unlock();
-      else {
-        try {
-          const c = this.gpu!.g.canvas as HTMLCanvasElement;
-          void c.requestPointerLock()?.catch(() => this.notice('Drag to look'));
-        } catch {
-          this.notice('Drag to look');
-        }
-      }
     } else if (k === '+' || k === '=' || k === '-') {
       s.fov = clamp(s.fov + (k === '-' ? 2 : -2), 44, 82);
       this.notice('Field of view   ' + s.fov + '°');
@@ -583,7 +590,8 @@ export class Walk {
       }
     } else {
       this.keys.add(k);
-      this.walk(0.053);
+      // A quick tap can finish between two animation frames.
+      this.tapped.add(k);
     }
     return true;
   }
@@ -683,6 +691,7 @@ export class Walk {
           this.notice('The line is live. Finish the operation first.');
           break;
         }
+        this.blur();
         this.before ??= this.pose;
         this.seated = false;
         this.t = 0;
@@ -803,23 +812,25 @@ export class Walk {
     this.persist();
   }
   private walk(dt: number) {
-    const k = (s: string) => Number(this.keys.has(s));
-    this.look((k('arrowright') - k('arrowleft')) * dt * 1.72, (k('arrowup') - k('arrowdown')) * dt * 1.38);
-    if (this.seated || this.before || this.panel || this.t === 2.05) return;
-    const x = k('d') - k('a') + this.stickX,
-      z = k('s') - k('w') + this.stickZ;
-    if (!x && !z) return;
-    if (this.step < this.s.time) {
-      this.roomSound.play('step', this.pose.eye);
-      this.step = this.s.time + 0.496;
-    }
-    const v = rotate([x, 0, z], this.pose.yaw);
-    const speed = (k('shift') ? 2.45 : 1.55) / Math.max(1, Math.hypot(x, z));
-    const eye = collide(add(this.pose.eye, scale(v, speed * dt)));
-    eye[1] = 1.52 + (this.g.crtSettings.reducedMotion ? 0 : 0.012 * Math.sin(this.s.time * 10));
-    this.pose = { ...this.pose, eye };
+    if (this.panel || this.pulling || this.t === 2.05) return;
+    const k = (key: string) => Number(this.keys.has(key) || this.tapped.has(key));
+    this.pose = this.motion.advance(
+      this.pose,
+      {
+        strafe: k('d') - k('a') + this.stickX,
+        forward: k('w') - k('s') - this.stickZ,
+        turn: k('arrowright') - k('arrowleft'),
+        tilt: k('arrowup') - k('arrowdown'),
+        hurry: !!k('shift'),
+      },
+      dt,
+      !this.seated && !this.before && !this.loopback,
+      this.g.crtSettings.reducedMotion,
+      () => this.roomSound.play('step', this.pose.eye),
+    );
+    this.tapped.clear();
   }
-  update(gl: WebGL2RenderingContext | null, ms: number) {
+  update(gl: WebGL2RenderingContext | null, ms: number, menu: 'title' | 'settings' | null = null) {
     const g = this.g,
       n = g.night,
       s = this.s;
@@ -872,9 +883,29 @@ export class Walk {
       this.f.off = false;
       this.f.dawn = 0;
       this.dismiss();
+      this.f.pose = this.pose;
       this.f.lamp = Number(s.lamp);
       this.f.slats = s.blinds;
     }
+    this.pace.setEconomy(s.economy);
+    if (menu) {
+      // Only weather and passing trains move under the title. No rescue
+      // timers, calls, brewing or saved story state advance behind a menu.
+      if (menu === 'title' && this.active && !document.hidden && !g.crtSettings.reducedMotion) {
+        this.pace.observe(ms);
+        this.previewTime += Math.min(0.08, ms / 1000);
+      }
+      this.roomSound.update(
+        this.pose,
+        s,
+        !this.active,
+        g.save.soundMuted || document.hidden || !this.gpu,
+        this.f.off,
+        false,
+      );
+      return this.active;
+    }
+    this.previewTime = 0;
     if (n.view !== 'room' || c) n.bearing = -1;
     const dt = document.hidden || this.paused ? 0 : Math.min(0.08, ms / 1000);
     if (g.modal === 'none' || g.modal === 'debrief' || g.modal === 'ending') {
@@ -1089,9 +1120,16 @@ export class Walk {
             : held
               ? 'C   Sip'
               : this.elapsed < 22
-                ? 'WASD   Move     Drag   Look     E   Use     F3   Desk     ?   Keys'
+                ? 'WASD   Move     E   Use     F3   Desk     Esc   Settings'
                 : '';
-    if (call && !hit && !this.dir) hint = 'J   Answer      F3   Desk      ?   Keys';
+    if (call && !hit && !this.dir) hint = 'J   Answer      F3   Desk      Esc   Settings';
+    if (this.canCapture && !this.touchMode && !this.dir) {
+      if (this.mouseLook === 'pending')
+        hint =
+          'Click   Capture mouse' + (hit || call ? '     ' + hint : '     WASD   Move     Esc   Settings');
+      else if (this.mouseLook === 'drag' && !hit && !call && this.elapsed < 22)
+        hint = 'Drag   Look     WASD   Move     F3   Desk     Esc   Settings';
+    }
     let title = this.stats
       ? this.perf
       : n.live && n.story && !ending
@@ -1231,6 +1269,13 @@ export class Walk {
     if (!this.dir) caption(c, header, w / 2, top - 9, width, 'speech', theme);
     caption(c, title, w / 2, 12, width, 'title', theme);
     return true;
+  }
+  renderMenu(hud: HudFrame) {
+    const s = this.s;
+    const preview = this.previewTime
+      ? { ...s, time: s.time + this.previewTime, rail: (s.rail + this.previewTime) % 63 }
+      : s;
+    this.gpu!.draw(this.g.night, preview, { ...this.f, scale: this.pace.scale }, hud);
   }
   render(controls?: (base: HTMLCanvasElement, changed: boolean) => HudFrame | undefined) {
     const changed = this.paint();

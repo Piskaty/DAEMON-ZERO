@@ -17,6 +17,8 @@ import { renderContextPane } from './contextPane';
 import { renderEditorPane } from './editorPane';
 import { renderExplorerPane } from './explorerPane';
 import { InputRouter } from './inputRouter';
+import { GameDisplay } from './display';
+import { GameMenu } from './gameMenu';
 import { TouchController } from './touch';
 import { dockHeight } from './touchLayout';
 import { renderActiveModal } from './modals';
@@ -40,6 +42,10 @@ export class TuiCompositor {
   private readonly fx = new VisualFxController();
   private readonly input: InputRouter;
   private readonly touch: TouchController;
+  private readonly display: GameDisplay;
+  private readonly menu: GameMenu;
+  private readonly skipTitle: boolean;
+  private detachMenu?: () => void;
   private readonly scenes: NightCanvas;
   private readonly world: Walk;
   private showingWorld = false;
@@ -82,13 +88,21 @@ export class TuiCompositor {
     this.fb = new AsciiFramebuffer(this.metrics.cols, this.metrics.rows);
     this.damage.invalidate();
 
+    this.skipTitle = !!opts?.skipBoot;
     this.world = new Walk(this.game);
+    this.display = new GameDisplay(stageEl, () => {
+      if (this.menu.screen) return;
+      if (this.canPause()) this.menu.settings(true);
+      else if (this.world.canCapture) this.game.night.bearing = -1;
+    });
+    this.menu = new GameMenu(this.game, this.display, stageEl, this.menuChanged);
     this.scenes = new NightCanvas(this.game.night);
     this.input = new InputRouter(this.game, this.imeInput, this.scenes, this.beforeKey);
     this.touch = new TouchController(
       stageEl, this.game, this.world, this.scenes, this.hits, this.input,
       () => this.metrics, () => this.handleResize(),
       () => { if (this.fx.hasActiveTitleCard(performance.now())) this.fx.dismissTitleCard(); },
+      () => this.menu.settings(),
     );
 
     // Wire GameEngine visual hooks
@@ -138,6 +152,14 @@ export class TuiCompositor {
     this.detachInput = this.input.attach();
     this.touch.attach();
     this.detachPointer = this.attachPointerListeners();
+    this.display.attach();
+    this.detachMenu = this.menu.attach();
+    if (!this.skipTitle) {
+      // The title replaces the auto-advancing boot in the browser. Preserve
+      // any saved debrief or ending that already owns the game modal.
+      if (this.game.modal === 'boot') this.game.modal = 'none';
+      this.menu.start();
+    }
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.stageEl);
@@ -173,7 +195,86 @@ export class TuiCompositor {
     });
   }
 
+  private get captureWanted() {
+    return !this.menu.screen && !this.touch.enabled && this.world.canCapture && this.world.s.capture;
+  }
+
+  private capture() {
+    // Esc can close a menu without granting user activation. Leave the click
+    // prompt available instead of treating that as a permission refusal.
+    if (this.captureWanted && navigator.userActivation?.isActive !== false)
+      this.display.capture(this.renderer.getCanvas());
+  }
+
+  private menuChanged = () => {
+    this.world.blur();
+    this.touch.suspend();
+    this.isPointerDown = false;
+    this.hits.clear();
+    this.input.suspended = !!this.menu.screen;
+    this.lastTickMs = performance.now();
+    this.dirty = true;
+    if (this.menu.screen) {
+      this.display.release();
+      this.stageEl.style.cursor = 'default';
+      this.input.hideIme();
+    } else {
+      this.world.gesture();
+      this.scenes.gesture();
+      lofiMusic.unlockFromGesture();
+      if (!this.touch.enabled) this.input.focusIme();
+      this.stageEl.style.cursor = this.world.active ? 'none' : '';
+      this.display.denied = false;
+      this.capture();
+    }
+    this.syncBodyDataset();
+  };
+
+  private canPause() {
+    const g = this.game;
+    if (this.world.active) return !this.world.escapeInUse;
+    if (g.modal !== 'none' || g.exMode) return false;
+    if (this.scenes.active) return g.night.view === 'room' && !this.scenes.ui.escapeInUse;
+    const b = g.activePane === 'editor' && g.activeBuffer;
+    return !b || (!b.showCompletions && !(g.vimMode && b.vimMode === 'insert'));
+  }
+
   private beforeKey = (event: KeyboardEvent): boolean => {
+    const { key, repeat } = event;
+    if (event.altKey && key === 'Enter') {
+      event.preventDefault();
+      if (!repeat) void this.display.toggleFull();
+      return true;
+    }
+    if (this.menu.key(event)) return true;
+    if (event.isComposing) return false;
+    if ((key === 'Escape' && this.canPause()) || key === 'Pause' || (key === 'F1' && this.world.active)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!repeat) this.menu.settings();
+      return true;
+    }
+    if (key.toLowerCase() === 'p' && this.world.canCapture && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      event.preventDefault();
+      if (!repeat) {
+        const s = this.world.s;
+        s.capture = !s.capture || this.display.denied;
+        this.display.denied = false;
+        if (s.capture) this.capture();
+        else this.display.release();
+        this.game.persistSave();
+      }
+      return true;
+    }
+    // Escape alone need not grant activation. The first movement gesture
+    // after resuming can complete the capture without losing the key press.
+    if (!repeat && !event.ctrlKey && !event.metaKey && !event.altKey &&
+        /^(w|a|s|d|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)$/i.test(key)) this.capture();
+    // A view change may happen later in this very key event. Retain the
+    // activation for returning to the room from F3 or closing a detail.
+    if (!repeat && !this.world.canCapture && ['F3','Escape','Enter','1','2'].includes(key))
+      queueMicrotask(() => { if (!this.disposed) this.capture(); });
+
     if (this.world.key(event)) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -222,7 +323,12 @@ export class TuiCompositor {
     };
 
     const onMouseDown = (e: MouseEvent) => {
-      if (this.touch.enabled || e.button !== 0) return;
+      if (this.touch.enabled || this.menu.screen || e.button !== 0) return;
+      if (this.captureWanted && !this.display.locked && !this.display.denied) {
+        e.preventDefault();
+        this.capture();
+        return;
+      }
       this.isPointerDown = true;
       lofiMusic.unlockFromGesture();
       this.scenes.gesture();
@@ -239,11 +345,12 @@ export class TuiCompositor {
       const hit = this.hits.hitAt(col, row);
       activeDrag = hit?.onDrag ? hit : null;
       hit?.onClick?.(col, row, e.shiftKey);
+      this.capture();
       this.dirty = true;
     };
 
     const onMouseMove = (e: MouseEvent) => {
-      if (this.touch.enabled) return;
+      if (this.touch.enabled || this.menu.screen) return;
       if (this.world.move(e)) return;
       const { col, row } = getCell(e);
       if (this.isPointerDown && activeDrag?.onDrag) {
@@ -259,14 +366,14 @@ export class TuiCompositor {
     };
 
     const onMouseUp = () => {
-      if (this.touch.enabled) return;
+      if (this.touch.enabled || this.menu.screen) return;
       this.world.release();
       this.isPointerDown = false;
       activeDrag = null;
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (this.world.active) return;
+      if (this.menu.screen || this.world.active) return;
       e.preventDefault();
       const { col, row } = getCell(e);
       const hit = this.hits.hitWheelAt(col, row);
@@ -298,16 +405,16 @@ export class TuiCompositor {
         : 'desk';
     if (ds.scene !== scene) {
       ds.scene = scene;
-      if (!this.touch.enabled) this.input.focusIme();
+      if (!this.touch.enabled && !this.menu.screen) this.input.focusIme();
     }
-    ds.state =
+    ds.state = this.menu.screen ?? (
       this.game.modal === 'boot'
         ? 'boot'
         : this.game.modal === 'burned'
           ? 'gameover'
           : this.game.modal !== 'none'
             ? 'modal'
-            : 'playing';
+            : 'playing');
     ds.mission = this.game.mission.id;
     ds.pane = this.game.activePane;
     ds.modal = this.game.modal;
@@ -429,18 +536,22 @@ export class TuiCompositor {
     this.lastTickMs = nowMs;
 
     // Step game simulation (boot timer, live packet bus, active defense sweeps)
-    this.game.tick(dtMs);
+    if (!this.menu.screen) this.game.tick(dtMs);
     if (this.touch.enabled && this.dock !== dockHeight(this.metrics.viewportH, this.game.modal)) {
       this.handleResize();
     }
     const grid = this.renderer.gridGL;
-    const inWorld = this.world.update(grid?.context ?? null, delta);
+    const screen = this.menu.screen;
+    const inWorld = this.world.update(grid?.context ?? null, delta, screen);
+    if (!this.captureWanted) this.display.release();
+    this.world.mouseLook = this.display.locked ? 'locked'
+      : this.captureWanted && !this.display.denied ? 'pending' : 'drag';
     // Keep the last boot frame during a direct restore. Showing the
     // illustrated fallback for 200 ms would also expose its input targets.
-    if (grid && this.world.loading) return;
+    if (grid && this.world.loading && !screen) return;
     if (inWorld !== this.showingWorld) {
       this.showingWorld = inWorld;
-      this.stageEl.style.cursor = inWorld ? 'none' : '';
+      if (!screen) this.stageEl.style.cursor = inWorld ? 'none' : '';
       this.hits.clear();
       this.damage.invalidate();
       this.dirty = true;
@@ -485,6 +596,9 @@ export class TuiCompositor {
       this.fpsWindowStart = nowMs;
     }
 
+    const menu = this.menu.frame(this.metrics, this.touch.enabled, inWorld, nowMs);
+    // A paused frame can be reused until a setting, layout or backend changes.
+    if (screen === 'settings' && !menu?.changed && !this.dirty) return;
     if (inWorld && grid?.context) {
       const gl = grid.context;
       const display = this.world.gpu!.terminal;
@@ -501,10 +615,11 @@ export class TuiCompositor {
         }
         this.syncBodyDataset();
       }
-      this.world.render(this.touch.draw);
+      if (menu) this.world.renderMenu(menu);
+      else this.world.render(this.touch.draw);
       return;
     }
-    const hud = this.touch.draw();
+    const hud = menu ?? this.touch.draw();
     if (this.dirty || hud?.changed) {
       this.dirty = false;
       this.compose(nowMs);
@@ -564,6 +679,8 @@ export class TuiCompositor {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     this.resizeObserver?.disconnect();
+    this.detachMenu?.();
+    this.display.dispose();
     this.touch.dispose();
     this.world.dispose();
     this.scenes.dispose();

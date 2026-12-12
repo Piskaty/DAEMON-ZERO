@@ -25,6 +25,7 @@ const arrows: Action[] = [
   ['↓', 'ArrowDown'],
   ['→', 'ArrowRight'],
 ];
+const settings: Action = ['Settings', '@settings'];
 const menu: Action = ['Menu', '@menu'];
 const back: Action = ['Back', 'Escape'];
 const type: Action = ['Type', '@type', true];
@@ -196,10 +197,10 @@ export function menuDeck(w: number, h: number, game: GameEngine, walking: boolea
         ['Quality', 'g'],
         ['Stats', 'F9'],
         [game.save.soundMuted ? 'Unmute' : 'Mute', 'v'],
-        ['Pause', 'F1'],
+        settings,
       ]
     : scene
-      ? [room, map, cases, kit, ['Desk', '@desk'], launch, ['Campaign', 'm'], ['Sound', '@sound']]
+      ? [room, map, cases, kit, ['Desk', '@desk'], launch, ['Campaign', 'm'], settings]
       : [
           ['Palette', '^k'],
           ['Campaign', ':missions'],
@@ -211,6 +212,7 @@ export function menuDeck(w: number, h: number, game: GameEngine, walking: boolea
           ['Sound', '@sound'],
           ['Help', ':help'],
           ['Command', '@ex'],
+          settings,
         ];
   if (!walking && !scene && game.activePane === 'editor' && game.activeBuffer) {
     actions.push(['Wrap', ':wrap']);

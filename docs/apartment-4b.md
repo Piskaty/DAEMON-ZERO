@@ -6,7 +6,9 @@ At 02:14 a train pulls into Metro East. The sign still says **SERVICE SUSPENDED*
 
 ## Start a night
 
-Run `bun run dev` and open the local address it prints. A fresh game starts by the kitchenette. Drag to turn around. The brewer is on the wall behind your left shoulder. Start a pot, watch the train and come back when the orange switch goes dark. Pour with **E**, pick up the mug and take it to the glass.
+Run `bun run dev` and open the local address it prints. Choose **Start game** or **Continue** on the title screen. **Fullscreen** is available here and in **Settings** where the browser supports it. You can use the mouse, tap, or move between buttons with the arrow keys and press **Enter** to select. In settings, the left and right arrows change values.
+
+A fresh game starts by the kitchenette. The apartment captures the mouse for free look. The desk and menus release it. After resuming with **Esc**, click or walk to recapture if prompted. If capture is blocked, drag to look or press **P** to retry. The brewer is on the wall behind your left shoulder. Start a pot, watch the train and come back when the orange switch goes dark. Pour with **E**, pick up the mug and take it to the glass.
 
 **J** answers the phone. You can also go straight to work. A missed call leaves a record. In the first case, **F6** lets you read the log, connect two exhibits and test your interpretation. Repair the filter in the real editor and run it with **Ctrl+Enter**. When Maya says to look, use **F3** and give the sign a moment. **Enter** opens the debrief.
 
@@ -14,7 +16,7 @@ Add `?autostart=1` to open directly at the keyboard. An unfinished verified stor
 
 ## Touch controls
 
-On phones and tablets, use the left stick to walk and swipe with your other thumb to look around. Aim the dot at an object and tap its name to use it. **Desk** takes you to the computer. Tap **Stay seated** during the approach to stop in the chair, then **Lean in** to work or **Stand up** to leave. **Menu** includes the handset, room shortcuts, look speed, graphics quality and pause.
+On phones and tablets, use the left stick to walk and swipe with your other thumb to look around. Aim the dot at an object and tap its name to use it. **Desk** takes you to the computer. Tap **Stay seated** during the approach to stop in the chair, then **Lean in** to work or **Stand up** to leave. Open **Menu → Settings** to pause, adjust look sensitivity or graphics quality, and toggle instant seating. Tap **Resume game** to return.
 
 At the desk, choose **Shell**, **Code**, **Files** or **Intel**. Tap a text area or **Type** to bring up the keyboard. **{ }** opens programming symbols, **ABC** brings back the editing keys, **Run** verifies the current file and **Hide** returns to the pane controls. Swipe across the map, case board or programs to reach the rest of the screen. **Room** takes you back to 4B.
 
@@ -24,23 +26,24 @@ Touch controls appear automatically on touchscreens. Add `?touch=1` to try them 
 
 | In 4B | Action |
 | --- | --- |
-| WASD, Shift | Walk, move faster |
-| Drag, arrows, P | Turn, keyboard look, toggle pointer lock where supported |
+| WASD, Shift | Walk, move faster. Steps follow distance travelled. |
+| Mouse, arrows, P | Look around, keyboard look, toggle or retry mouse capture |
+| Alt+Enter | Toggle fullscreen |
 | E or click | Use the object at the centre of view. At the window, wipe the glass. |
 | F3 | Sit and focus, or stand up from work. The first approach takes about two seconds. |
 | Space during the approach | Stay seated and look around. E or F3 resumes the approach. Space stands up. |
 | J, U | Pick up the phone, open the handset |
 | C | Sip coffee. E puts the mug back on the counter, sill or desk. |
 | Q, L, R, B | Adjust blinds, change the desk light, tune the radio, lie down |
-| Esc | Close a detail, clear a direction, get up or leave the current view |
-| ?, F1, M | Room controls, pause in place, campaign |
+| Esc | Pause and open settings in the apartment or at the desk. A detail, direction, bed or dialog takes priority. |
+| ?, F1, M | Room controls, settings, campaign |
 | H, period, V | Hide the HUD, toggle the centre dot, mute sound |
 | [ and ], − and + | Adjust look sensitivity and field of view |
 | I, G, F9 | Instant seating, switch between full and economy graphics, show frame times and scene preparation time |
 | F4, then W, then 1–5 | Locate a landmark without changing the network route. Follow the directions through the window. |
 | F6, F7, F8 | Review evidence, open programs, commit a prepared live operation |
 
-The terminal keeps its own key bindings. **F1** there reveals a hint. **:crt** includes Reduced Motion and backend selection. A live operation keeps running when you leave the keyboard. Preparing, walking and making coffee before launch are safe. Sleep is blocked while a challenge is live.
+The terminal keeps its own key bindings. **F1** there reveals a hint. **:crt** includes Reduced Motion and backend selection. A live operation keeps running when you leave the keyboard. Opening settings pauses the operation and the apartment clock. Preparing, walking and making coffee before launch are safe. Sleep is blocked while a challenge is live.
 
 On **F7**, start a bounded rule such as `watch trace >= 30 every 2s`. Use **Route** to select lamp, pager or second screen. **Test** previews the output. The lamp falls back to the pager without power. Only the original monitor samples consume the rule budget. A preview neither adds a sample nor changes the case.
 

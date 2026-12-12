@@ -110,6 +110,7 @@ export class TouchController {
     private metrics: () => GridMetrics,
     private resize: () => void,
     private dismissTitle: () => void,
+    private settings: () => void,
   ) {}
 
   get enabled() {
@@ -117,6 +118,8 @@ export class TouchController {
   }
 
   attach() {
+    // Detect a hybrid device's first tap even when a menu consumes the event.
+    this.stage.addEventListener('pointerdown', this.detectTouch, true);
     this.stage.addEventListener('pointerdown', this.down);
     this.stage.addEventListener('pointermove', this.move);
     this.stage.addEventListener('pointerup', this.up);
@@ -163,16 +166,22 @@ export class TouchController {
     this.dz = z;
     this.world.setStick(x, z);
   }
+  suspend() {
+    this.sheet = this.symbols = false;
+    this.reset();
+  }
   private reset = () => {
     this.contacts.clear();
     this.stick();
     this.scroll = 0;
   };
-  private down = (e: PointerEvent) => {
+  private detectTouch = (e: PointerEvent) => {
     if (!this.enabled && e.pointerType === 'touch' && this.preference !== '0') {
       this.enable();
       this.draw();
     }
+  };
+  private down = (e: PointerEvent) => {
     if (!this.enabled || e.button !== 0) return;
     e.preventDefault();
     this.stage.setPointerCapture(e.pointerId);
@@ -300,6 +309,9 @@ export class TouchController {
       return;
     }
     switch (key) {
+      case '@settings':
+        this.settings();
+        return;
       case '@symbols':
         this.symbols = !this.symbols;
         return;
@@ -385,6 +397,7 @@ export class TouchController {
   };
   dispose() {
     this.reset();
+    this.stage.removeEventListener('pointerdown', this.detectTouch, true);
     this.stage.removeEventListener('pointerdown', this.down);
     this.stage.removeEventListener('pointermove', this.move);
     this.stage.removeEventListener('pointerup', this.up);

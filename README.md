@@ -16,7 +16,9 @@ The WebGL2 apartment and the workstation share a canvas and one game session. Th
 
 ## Your first night
 
-Walk with **WASD**, drag to look or use the arrow keys. Press **E** to use an object, **J** to answer Maya or **F3** to go straight to the computer. Watch the train and the platform sign. **?** shows room controls. **F9** displays frame times and **G** switches to economy graphics while keeping terminal text sharp.
+Choose **Start game** or **Continue** to enter 4B. **Esc** pauses play and opens settings. Choose **Fullscreen** on either menu or press **Alt+Enter**.
+
+Walk with **WASD** and move the mouse to look around. The apartment captures the mouse on desktop and releases it at the terminal. If your browser blocks capture, drag to look or use the arrow keys. Press **E** to use an object, **J** to answer Maya or **F3** to go straight to the computer. Watch the train and the platform sign. **?** shows room controls. **F9** displays frame times and **G** switches to economy graphics while keeping terminal text sharp.
 
 Open the case board with **F6** and inspect the alert log. Select two exhibits, test a theory and repair the filter in the editor. Both the evidence and the code matter. Step away with **F3** without losing a draft. After verification, watch the street before opening the debrief.
 
@@ -115,17 +117,18 @@ bun run dev
 
 | Shortcut | Action |
 | --- | --- |
-| `WASD` / drag or arrows / `E` | Walk / look / use the object in the centre of view |
+| `WASD` / mouse or arrows / `E` | Walk / look / use the object in the centre of view |
 | `F3` / `Space` during approach | Switch between desk and room / stop at the seated position |
 | `F4` / `W` on the map | Network map / find landmarks through the window |
-| `F1` / `?` in 4B | Pause in place / room controls |
+| `P` / `Alt+Enter` | Toggle or retry mouse capture in 4B / toggle fullscreen |
+| `F1` / `?` in 4B | Pause and open settings / room controls |
 | `F6` / `F7` | Evidence board / program shelf |
 | `F8` | Commit the selected route and go live |
 | `Tab` / arrow keys, then `Enter` | Select and use a scene control |
 | `M` | Open the campaign from a scene |
 | `1` / `2` / `3` | Choose a reply, route or finding |
 | `A` / `S` / `D` and `C` | Play notes and pull the cable during the sound check |
-| `Esc` | Leave a field, close a popup or return from a scene |
+| `Esc` | Open settings in the room or terminal. Close active dialogs and fields first. |
 | `Tab` / `Shift+Tab` | Cycle active pane (`Explorer` / `Editor` / `Shell` / `Context`) |
 | `Ctrl+Enter` | Compile, run, and verify current TypeScript / `SIEVE` buffer |
 | `Ctrl+Space` | TypeScript autocomplete popup |

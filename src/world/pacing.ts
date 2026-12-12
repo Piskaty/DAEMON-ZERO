@@ -7,7 +7,11 @@ export class FramePacing {
   private ceiling = 1;
   scale = 1;
   toggle() {
-    this.scale = this.ceiling = this.scale < 0.8 ? 1 : 0.7;
+    this.setEconomy(this.ceiling === 1);
+  }
+  setEconomy(on: boolean) {
+    if (this.ceiling === (on ? 0.7 : 1)) return;
+    this.scale = this.ceiling = on ? 0.7 : 1;
     this.samples.length = this.stable = this.slow = 0;
   }
   observe(ms: number, fixed = false) {
