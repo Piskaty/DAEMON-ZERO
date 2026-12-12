@@ -1,8 +1,10 @@
 # `DAEMON://ZERO`
 
-> **A neo-noir TypeScript, Bash, and `SIEVE` intrusion thriller rendered 100% inside a 60 FPS HTML5 Canvas Terminal User Interface.**
+> **A neo-noir programming thriller set in a rain-soaked apartment above a laundromat.**
 
-![DAEMON://ZERO Workspace](docs/screenshots/workspace.png)
+![Apartment 4B above Metro East, just after two in the morning](docs/screenshots/4b/night.jpg)
+
+[Apartment 4B controls, in-game gallery and playtest results](docs/apartment-4b.md)
 
 ---
 
@@ -10,11 +12,24 @@
 
 You sit behind the glass of **Kieran Vale** (`nullvec`) — an insomniac Senior Security Automation Engineer at Vanguard Sentinel by day, and a vigilante hacker dismantling **Helion Global's Project MERIDIAN** by night. Guided by an enigmatic mentor known only as **`ARCHITECT`** (`root@0x00`) on `#null_collective`, you chain authentic Bash pipelines across simulated Linux networks, audit and exploit real TypeScript microservices using an in-browser TypeScript compiler, and author live packet-evasion rules in **`SIEVE`** while Helion's Incident Response lead **Elena Park** hunts your session.
 
-Everything in `DAEMON://ZERO` — every border, tab, code editor line, syntax highlight, Braille packet sparkline, modal, and transition — is painted directly onto a custom cell-grid Canvas framebuffer with WebGL2 GPU instancing, Canvas2D fallback, screen-space CRT post-processing, and zero-asset procedural Web Audio.
+The WebGL2 apartment and the workstation share a canvas and one game session. The monitor in the room shows the running terminal. Walk up, sit down and lean in to edit at native resolution. On Canvas2D the illustrated room offers the same campaign and a menu of apartment interactions. All calls, files, hosts and story anomalies live inside the game.
+
+## Your first night
+
+Walk with **WASD**, drag to look or use the arrow keys. Press **E** to use an object, **J** to answer Maya or **F3** to go straight to the computer. Watch the train and the platform sign. **?** shows room controls. **F9** displays frame times and **G** switches to economy graphics while keeping terminal text sharp.
+
+Open the case board with **F6** and inspect the alert log. Select two exhibits, test a theory and repair the filter in the editor. Both the evidence and the code matter. Step away with **F3** without losing a draft. After verification, watch the street before opening the debrief.
+
+The map remembers visited sites. Pick a route before a timed operation. A relay trades RAM for a slower clock. A shared line trades RAM for trace cover when Maya is available. Elena reacts to recent runs, including repeated routes and high trace. Press **F8** when ready to start live traffic. In Operation 15 the first pulse also waits for a loaded filter and a verified sync. Leaving the workstation for the apartment or map keeps the live clock running.
+
+Completed scripts appear on the **F7** shelf. Open a copy or insert one into a writable buffer. For live telemetry, write a monitor such as `watch trace >= 30 every 2s`. Only bounded `.watch` rules resume automatically. The editor runs other programs on request. Older saves retain campaign progress and recover known sites and debriefs. Source discarded by older versions cannot be recovered.
+
 
 ---
 
 ## Screenshots
+
+![DAEMON://ZERO Workspace](docs/screenshots/workspace.png)
 
 | Boot Sequence | Operation Debrief & Live TS Verification |
 | :---: | :---: |
@@ -28,7 +43,7 @@ Everything in `DAEMON://ZERO` — every border, tab, code editor line, syntax hi
 
 ## Core Features
 
-### 100% Canvas-Rendered TUI Engine
+### Canvas workstation
 - **Structure-of-Arrays Framebuffer (`src/tui/framebuffer.ts`)**: Typed-array character, foreground (16 semantic slots), background (10 semantic slots), attribute, and content-mask buffers with Braille (`U+2800–U+28FF`) sparklines, fractional block progress bars, and custom hex swatches.
 - **Procedural + Font Glyph Atlas (`src/tui/atlas.ts`)**: Pre-baked Regular & Bold `JetBrains Mono` masks combined with mathematically exact pixel-snapped vector box drawing (`┌─┐│└┘`, `╭─╮│╰─╯`, `╔═╗║╚═╝`), accent bars, and block primitives.
 - **Multi-Backend Renderer (`src/render/`)**:
@@ -100,6 +115,17 @@ bun run dev
 
 | Shortcut | Action |
 | --- | --- |
+| `WASD` / drag or arrows / `E` | Walk / look / use the object in the centre of view |
+| `F3` / `Space` during approach | Switch between desk and room / stop at the seated position |
+| `F4` / `W` on the map | Network map / find landmarks through the window |
+| `F1` / `?` in 4B | Pause in place / room controls |
+| `F6` / `F7` | Evidence board / program shelf |
+| `F8` | Commit the selected route and go live |
+| `Tab` / arrow keys, then `Enter` | Select and use a scene control |
+| `M` | Open the campaign from a scene |
+| `1` / `2` / `3` | Choose a reply, route or finding |
+| `A` / `S` / `D` and `C` | Play notes and pull the cable during the sound check |
+| `Esc` | Leave a field, close a popup or return from a scene |
 | `Tab` / `Shift+Tab` | Cycle active pane (`Explorer` / `Editor` / `Shell` / `Context`) |
 | `Ctrl+Enter` | Compile, run, and verify current TypeScript / `SIEVE` buffer |
 | `Ctrl+Space` | TypeScript autocomplete popup |
@@ -111,7 +137,7 @@ bun run dev
 | `?` | Open Operator Manual & Keybindings |
 
 **Useful `:` Ex Commands:**
-`:theme <id>` · `:crt` · `:music [1|2|3]` · `:missions` · `:contracts` · `:sandbox` · `:hint` · `:layout` · `:wrap` · `:fmt` · `:vim on|off` · `:sound on|off` · `:backend webgl2|canvas2d` · `:export` · `:reset-mission`
+`:room` · `:network` · `:case` · `:kit` · `:live` · `:theme <id>` · `:crt` · `:music [1|2|3]` · `:missions` · `:contracts` · `:sandbox` · `:hint` · `:layout` · `:wrap` · `:fmt` · `:vim on|off` · `:sound on|off` · `:backend webgl2|canvas2d` · `:export` · `:reset-mission`
 
 ---
 
@@ -121,10 +147,11 @@ bun run dev
 src/
 ├── tui/       # AsciiFramebuffer, GlyphAtlas, FrameDamageTracker, Palette, Ambient, Transitions, VisualFX, Portraits
 ├── render/    # WebGL2Renderer (instanced), Canvas2DRenderer, CellUploads, RendererManager, CRT post-pass
+├── world/     # 4B camera, original meshes, lighting, glass, city, weather, positional audio and story
 ├── audio/     # Procedural Web Audio SFX + 3-style Lo-Fi Audio Deck synthesizer
 ├── sim/       # Virtual Filesystem, Network, Git simulator, Bash parser & 60+ cmd runtime, Defense & PacketBus
 ├── langs/     # Lazy-loaded TypeScript LanguageService, AST-guarded Sandbox, SIEVE lexer/parser/runtime
 ├── editor/    # Multi-buffer TUI CodeBuffer (undo/redo, selection, soft-wrap, Standard + Vim modes)
 ├── game/      # GameEngine state, localStorage persistence, 6 Acts (18 missions), 3 endings, 6 Contracts, Docs
-└── ui/        # Canvas TUI Compositor, Layout solver, Explorer, Editor, Shell, Context Panes, Modals, InputRouter
+└── ui/        # Apartment, case board, network map, program shelf, Canvas compositor and input
 ```
