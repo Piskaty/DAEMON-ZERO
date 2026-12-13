@@ -1,5 +1,5 @@
 import { home, coffee, sip, civic, missing, pin, clock as storyClock } from '../world/story';
-import { stations } from '../world/state';
+import { adjustBlinds, adjustLight, stations } from '../world/state';
 import { CodeBuffer } from '../editor/codeBuffer';
 import { terminalSounds } from '../audio/terminalSounds';
 import { cases, nightLines } from '../game/investigation';
@@ -159,7 +159,18 @@ export class RoomScreen {
       if (n.knock) hotspot('door', '! Knock', 0.9, 0.32, () => (this.detail = 'door'), FG.YELLOW);
     }
     if (!spatial && !result && !signal) {
-      u.button('objects', 3, top + roomH - 2, '4B Objects', () => (this.detail = 'objects'), { key: 'o' });
+      const f = home(n);
+      const y = top + roomH - 2;
+      const x = u.button('objects', 3, y, '4B Objects', () => (this.detail = 'objects'), { key: 'o' });
+      const change = (key: string) => {
+        if (key === 'q') adjustBlinds(f);
+        else adjustLight(f, key === 'z' ? -1 : 1);
+        g.persistSave();
+      };
+      const next = u.button('blinds', x, y, 'Q Blinds', () => change('q'), { key: 'q' });
+      u.button('dim', next, y, 'Z -', () => change('z'), { key: 'z' });
+      u.button('brighten', next + 6, y, 'X +', () => change('x'), { key: 'x' });
+      u.text(next + 12, y, f.roomLight + '%', FG.BRIGHT);
     }
     if (this.detail === 'objects' && (result || signal)) this.dismiss();
     if (result) this.resolution(u, dialogue, base);
@@ -193,13 +204,7 @@ export class RoomScreen {
         ['Mug on sill', () => coffee(f, 'sill', storyClock(n))],
         ['Sip', () => sip(f)],
         ['Lamp', () => ((f.lamp = !f.lamp) ? 'Lamp on' : 'Lamp off')],
-        [
-          'Blinds',
-          () => {
-            f.blinds = (f.blinds + 0.5) % 1.5;
-            return 'Blinds ' + f.blinds * 100 + '%';
-          },
-        ],
+        ['Blinds', () => 'Blinds   ' + adjustBlinds(f)],
         [
           'Radio',
           () => {

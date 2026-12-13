@@ -73,7 +73,7 @@ export function caption(
     let at = Math.round(middle - c.measureText(v).width / 2);
     c.textAlign = 'left';
     for (const part of v.split(/( {2,})/)) {
-      c.fillStyle = /^(?:[A-Z0-9?]|F\d+|Esc|WASD|Space|Drag|Enter)$/.test(part)
+      c.fillStyle = /^(?:[A-Z0-9?]|F\d+|Right click(?: \/ F10)?|Z \/ X|WASD|Space|Drag|Enter)$/.test(part)
         ? fg[FG.ACCENT_ALT]
         : fg[FG.BRIGHT];
       c.fillText(part, at, baseline);

@@ -1,29 +1,52 @@
 import { Mesh, M, Fx } from './mesh';
-import { random, type Vec, add, sub, unit, cross } from './space';
-const frame = 0x304341,
+import { random, type Vec, add, sub, unit, cross, pilot, blinds } from './space';
+const frame = 0x263336,
   base = 0x33302c;
 function bay(b: Mesh, w: number, count: number) {
   b.box(0, 0.253, 0, w, 0.506, 0.16, 0x948778, M.Wall);
   b.box(0, 3.151, 0, w, 0.377, 0.225, 0x64645b, M.Wall);
-  b.box(0, 0.519, 0.096, w, 0.102, 0.382, 0x895f43, M.Wood, 0.011);
+  b.box(0, 0.519, 0.096, w, 0.102, 0.382, 0x62412b, M.Wood, 0.008);
+  b.box(0, 0.472, 0.196, w, 0.014, 0.159, 0x493729, M.Wood, 0.004);
+  b.box(0, 0.056, 0.092, w, 0.112, 0.076, 0x4d3526, M.Wood, 0.008);
+  b.box(0, 0.111, 0.105, w, 0.012, 0.061, 0x806248, M.Wood);
   for (let i = 0; i <= count; i++) {
     const x = w * (i / count - 0.5);
     b.box(x, 1.796, 0, 0.074, 2.52, 0.184, frame, M.Steel, 0.005);
-    b.box(x, 1.798, 0.105, 0.038, 2.52, 0.037, 0x505751, M.Steel);
-    for (const y of [0.66, 2.453, 2.935]) b.rod([x, y, 0.11], [x, y, 0.133], 0.012, 0x999582);
+    b.box(x, 1.798, 0.105, 0.038, 2.52, 0.037, 0x414644, M.Steel);
+    for (const dir of [-1, 1]) {
+      b.box(x + dir * 0.021, 1.795, 0.104, 0.004, 2.48, 0.012, 0x9e7756, M.Steel);
+    }
+    for (const y of [0.66, 2.637, 2.935]) b.rod([x, y, 0.11], [x, y, 0.133], 0.012, 0x999582);
   }
-  for (const y of [0.604, 2.513, 2.975]) {
+  for (const y of [0.604, 2.858, 2.975]) {
     b.box(0, y, 0, w, 0.077, 0.139, frame, M.Steel);
     b.box(0, y + 0.016, 0.074, w, 0.012, 0.03, 0x606465, M.Steel);
   }
   b.box(0, 2.929, 0.154, w, 0.108, 0.142, 0x594e43, M.Steel);
-  for (let i = 0; i < 9; i++) {
-    const y = 2.856 - i * 0.045;
-    b.box(0, y, 0.163, w, 0.012, 0.071, 0x866f56, M.Wood, 0, Fx.Blind);
+  const group = count === 2 ? Fx.SideBlind : Fx.Blind;
+  for (let i = 0; i < blinds.count; i++) {
+    const y = blinds.top - i * blinds.spacing;
+    b.box(0, y, blinds.drop, w, 0.005, 0.096, i % 3 ? 0x624027 : 0x533627, M.Wood, 0, group);
   }
+  // The tapes span the first and last slats. Both ends are driven by
+  // the same transform as the wood, including in the shadow pass.
+  const length = (blinds.count - 1) * blinds.spacing;
   for (let i = 0; i < count; i++) {
-    const x = w * ((i + 0.52) / count - 0.5);
-    b.rod([x, 2.494, 0.19], [x, 2.931, 0.19], 0.004, 0xbbaf94);
+    for (const k of [0.17, 0.83]) {
+      const x = w * ((i + k) / count - 0.5);
+      b.box(
+        x,
+        blinds.top - length / 2,
+        blinds.drop + 0.048,
+        0.009,
+        length,
+        0.003,
+        0x746855,
+        M.Cloth,
+        0,
+        group,
+      );
+    }
   }
 }
 export function plant(b: Mesh, p: Vec, s: number) {
@@ -59,51 +82,83 @@ export function plant(b: Mesh, p: Vec, s: number) {
     M.Enamel,
     24,
   );
-  // Curled leaves, with an off-centre rib, a light edge and a few dry tips.
-  for (let i = 0; i < 19; i++) {
-    const a = i * 2.39,
-      h = 0.16 + rng() * 0.49,
-      x = Math.cos(a),
-      z = Math.sin(a),
-      l = (0.83 - h) * 0.56,
-      width = 0.018 + rng() * 0.033;
-    const tint = [0x43643c, 0x568040, 0x648741, 0x7d8c39][i % 4]!;
-    const spine = (t: number, k: number) => {
-      const d = l * (0.16 + 0.86 * t),
-        u =
-          0.023 * Math.sin(t * 5 + i) +
-          k * width * (1 + 0.126 * Math.sin(t * 21 + i + k)) * Math.abs(Math.sin(Math.PI * t)) ** 0.78;
-      return pt(
-        x * d + z * u,
-        0.2 +
-          h * (0.38 + 0.66 * Math.sin(t * 2.04)) -
-          0.21 * t * t * l -
-          (0.013 * Math.abs(k) + 0.012 * k * Math.sin(i + t * 6)) * Math.sin(t * 3.14),
-        z * d - x * u,
+  // Three canes branch towards the light. The sill plants have room
+  // to spread over the desk, the ones on the shelves grow more upright.
+  const window = p[2] < -2.5;
+  for (const side of window ? [-1, 0, 1, -0.58, 0.6] : [-1, 0, 1]) {
+    const count = side ? 5 : 7;
+    const rise = side ? 0.22 + 0.201 * rng() : 0.52;
+    const lean = side * (window ? 0.151 : 0.074) + 0.061 * (rng() - 0.5);
+    const cane = (t: number) =>
+      pt(
+        lean * (0.2 + 0.8 * t) + 0.021 * Math.sin(t * 4 + side),
+        0.19 + t * rise,
+        0.026 + (0.061 - 0.025 * side) * t + 0.015 * Math.sin(t * 7),
       );
-    };
-    b.rod(pt(x * 0.012, 0.187, z * 0.012), spine(0, 0), 0.0025 * s, 0x496138, M.Leaf, 4);
-    // A continuous surface on either side of the folded midrib. Give
-    // the whole blade a common UV for pigmentation and smaller veins.
-    const normal = (t: number, k: number) =>
-      unit(cross(sub(spine(t + 0.002, 0), spine(t - 0.002, 0)), sub(spine(t, k), spine(t, 0))));
-    for (let j = 0; j < 11; j++) {
-      const t = j / 11,
-        r = (j + 1) / 11;
-      for (const k of [-1, 1]) {
-        const left = normal(Math.max(0.004, t), k),
-          right = normal(Math.min(0.996, r), k);
-        b.quad(
-          spine(t, 0),
-          spine(r, 0),
-          spine(r, k),
-          spine(t, k),
-          tint,
-          M.Leaf,
-          Fx.None,
-          [t, 0, r, k],
-          [left, right, right, left],
+    b.wire(
+      Array.from({ length: 10 }, (_, j) => cane(j / 9)),
+      0.005 * s,
+      0x585232,
+      M.Leaf,
+      5,
+    );
+    const spin = rng() * Math.PI;
+    for (let i = 0; i < count; i++) {
+      const t0 = 0.28 + (0.72 * i) / (count - 1);
+      // The new growth at the tip reaches past the older pair.
+      const azimuth = !side && window && i >= count - 2 ? (i === count - 1 ? 0.8 : 2.74) : spin + i * 2.4;
+      const x = Math.cos(azimuth),
+        z = Math.sin(azimuth);
+      const length = (window ? 0.242 : 0.163) * (1.36 - 0.66 * t0 + rng() * 0.26);
+      const width = length * (0.213 + rng() * 0.15);
+      const lift = 0.071 + rng() * 0.073;
+      const fall = (window ? 0.154 : 0.097) * (1.2 - t0);
+      const tint = [0x365427, 0x4a692d, 0x284f33, 0x526427][Math.floor(rng() * 4)]!;
+      const joint = cane(t0);
+      // The centre fold, rippled margin and hooked tip share a continuous
+      // UV parameterisation so that each lateral vein follows the curl.
+      const blade = (t: number, k: number): Vec => {
+        const d = 0.045 + length * t;
+        const arc = Math.max(0, Math.sin(Math.PI * t));
+        const u = width * k * arc ** 0.71 * (1.21 - 0.42 * t + 0.062 * Math.sin(17 * t + i + k));
+        const y =
+          0.034 +
+          lift * Math.sin(t * 2.82) -
+          fall * t * t -
+          width * arc * (0.74 * Math.abs(k) + 0.61 * k * Math.sin(t * 4 + i));
+        const depth = z * d - x * u;
+        // Shoots by the corner bend towards the room, clear of the blinds.
+        const lateral = s * (x * d + z * u);
+        const clearance = 3.772 - joint[0];
+        const dx = window && lateral > 0 && p[0] > 0 ? clearance * Math.tanh(lateral / clearance) : lateral;
+        return add(joint, [dx, s * y, s * depth * (window ? (depth < 0 ? 0.23 : 0.64) : 1)]);
+      };
+      b.rod(joint, blade(0, 0), 0.0026 * s, 0x716537, M.Leaf, 4);
+      const normal = (t: number, k: number) => {
+        const v = Math.max(0.004, Math.min(0.996, t));
+        return unit(
+          cross(sub(blade(v + 0.002, k), blade(v - 0.002, k)), sub(blade(v, k + 0.002), blade(v, k - 0.002))),
         );
+      };
+      const cols = window ? 4 : 2;
+      for (let j = 0; j < 10; j++) {
+        const t = j / 10,
+          r = (j + 1) / 10;
+        for (let l = 0; l < cols; l++) {
+          const k = (2 * l) / cols - 1,
+            q = (2 * (l + 1)) / cols - 1;
+          b.quad(
+            blade(t, k),
+            blade(r, k),
+            blade(r, q),
+            blade(t, q),
+            tint,
+            M.Leaf,
+            Fx.None,
+            [t, k, r, q],
+            [normal(t, k), normal(r, k), normal(r, q), normal(t, q)],
+          );
+        }
       }
     }
   }
@@ -128,18 +183,61 @@ export function room(b: Mesh) {
     b.rod([-3.87, y, -2.98], [-3.87, y, 3], 0.043, 0x896046);
     b.rod([3.854, y, -1.161], [3.854, y, 3], 0.046, frame);
   }
-  for (let i = 0; i < 22; i++)
-    b.box(-2.123 + i * 0.073, 0.293, -2.73, 0.053, 0.432, 0.229, 0x867f70, M.Enamel, 0.021);
+  for (let i = 0; i < 22; i++) {
+    const x = -2.123 + i * 0.073;
+    b.box(x, 0.293, -2.73, 0.053, 0.432, 0.229, 0x655f50, M.Enamel, 0.021);
+    b.box(x, 0.293, -2.617, 0.028, 0.364, 0.022, 0x544e41, M.Steel, 0.01);
+  }
   for (const y of [0.12, 0.451]) b.rod([-2.29, y, -2.71], [-0.44, y, -2.71], 0.032, 0x918661);
   for (const x of [-2.215, -0.486]) {
     b.rod([x, 0.02, -2.709], [x, 0.196, -2.709], 0.023, 0x978774);
     b.rod([x, 0.016, -2.709], [x, 0.042, -2.709], 0.049, frame);
   }
   b.rod([-0.463, 0.45, -2.709], [-0.348, 0.45, -2.709], 0.043, frame);
-  b.rod([-0.373, 0.45, -2.708], [-0.373, 0.524, -2.708], 0.015, frame);
-  b.rod([-0.373, 0.499, -2.708], [-0.373, 0.52, -2.708], 0.051, 0x922b1e, M.Enamel, 9);
-  plant(b, [-1.85, 0.573, -2.79], 1.22);
-  plant(b, [3.64, 0.573, -2.79], 1.93);
+  b.rod([-0.373, 0.45, -2.627], [-0.373, 0.524, -2.627], 0.015, frame);
+  b.rod([-0.373, 0.45, -2.729], [-0.373, 0.45, -2.627], 0.038, 0x93633d, M.Steel, 8);
+  b.rod([-0.373, 0.485, -2.627], [-0.373, 0.501, -2.627], 0.024, 0xb18648, M.Steel, 6);
+  b.lathe(
+    [-0.373, 0.5, -2.627],
+    [-0.373, 0.53, -2.627],
+    [
+      [0, 0.031],
+      [0.12, 0.048],
+      [0.8, 0.052],
+      [1, 0.048],
+      [1, 0],
+    ],
+    0xa43122,
+    M.Enamel,
+    14,
+  );
+  b.rod([-0.373, 0.53, -2.627], [-0.373, 0.537, -2.627], 0.014, 0xc1aa84, M.Steel, 6);
+  for (let i = 0; i < 7; i++) {
+    const a = (2 * i * Math.PI) / 7;
+    const x = -0.373 + 0.048 * Math.cos(a),
+      z = -2.627 + 0.048 * Math.sin(a);
+    b.rod([x, 0.505, z], [x, 0.526, z], 0.009, 0x92281b, M.Enamel, 6);
+  }
+  // Radiator unions and a shielded amber pilot under the window return.
+  for (const x of [-2.215, -0.486]) {
+    for (const y of [0.054, 0.101, 0.184])
+      b.rod([x, y, -2.709], [x, y + 0.021, -2.709], 0.036, 0x997045, M.Steel, 6);
+  }
+  b.box(pilot[0], pilot[1] + 0.022, pilot[2], 0.203, 0.041, 0.066, 0x47372a, M.Steel, 0.006);
+  b.box(...pilot, 0.103, 0.009, 0.032, 0xff9842, M.Light, 0, Fx.String);
+  // Deeper ends of the window seat support the clay saucers.
+  for (const [x, width, scale] of [
+    [-2.047, 0.566, 1.58],
+    [3.376, 0.69, 2.08],
+  ] as const) {
+    b.box(x, 0.536, -2.493, width, 0.068, 0.45, 0x62412b, M.Wood, 0.008);
+    for (const dir of [-1, 1]) {
+      const cx = x + dir * width * 0.39;
+      b.box(cx, 0.489, -2.523, 0.028, 0.027, 0.452, 0x806248, M.Steel);
+      b.rod([cx, 0.185, -2.842], [cx, 0.48, -2.34], 0.014, 0x725335, M.Steel, 7);
+    }
+    plant(b, [x, 0.573, -2.572], scale);
+  }
   b.box(-2.89, 0.384, -2.14, 0.783, 0.274, 0.721, 0x68412a, M.Leather, 0.117);
   b.box(-2.89, 0.807, -2.447, 0.762, 0.674, 0.206, 0x643a2c, M.Leather, 0.091);
   b.box(-2.87, 0.543, -2.121, 0.565, 0.107, 0.547, 0x845431, M.Leather, 0.049);

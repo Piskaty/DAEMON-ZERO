@@ -21,6 +21,7 @@ export class GameDisplay {
   private escapeLocked = false;
   private exiting = false;
   private nativeExitAt = -Infinity;
+  private gameKeyAt = -Infinity;
   denied = false;
   message = '';
 
@@ -61,7 +62,11 @@ export class GameDisplay {
     this.held = this.locked;
     this.releasing = false;
     if (this.held) this.denied = false;
-    if (escaped) this.gameEscape(true);
+    if (escaped) {
+      // Pointer lock can drop either before or after a windowed keydown.
+      this.nativeExitAt = performance.now();
+      if (this.nativeExitAt - this.gameKeyAt >= 140) this.gameEscape(true);
+    }
   };
 
   private lockError = () => {
@@ -102,6 +107,7 @@ export class GameDisplay {
   // The keyboard, pointer lock and fullscreen listeners can all report one
   // physical Escape. If the browser owns the key, let its exit settle first.
   gameEscape(pointerLost = false) {
+    if (!pointerLost) this.gameKeyAt = performance.now();
     if ((!this.wasFull && !this.full) || (this.escapeLocked && !pointerLost)) {
       clearTimeout(this.pendingEscape);
       this.pendingEscape = undefined;

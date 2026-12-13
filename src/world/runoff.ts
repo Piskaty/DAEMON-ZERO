@@ -30,7 +30,7 @@ export class Runoff {
       i = this.count++ * 6;
     b[i] = 10 * r();
     b[i + 1] = large && r() < 0.32 ? 2.45 : 2.5 * r();
-    b[i + 2] = large ? 0.0064 + r() * 0.0041 : 0.0027 + r() * 0.0034;
+    b[i + 2] = large ? 0.0069 + r() * 0.0047 : 0.0033 + r() * 0.0029;
     b[i + 3] = 0;
     b[i + 4] = (r() - 0.5) * 0.084;
     b[i + 5] = large ? r() * 0.54 : 0.45 + r() * 5.4;
@@ -69,8 +69,8 @@ export class Runoff {
             this.tail = (this.tail + 1) % trails;
             t[pos] = x + 0.5 * dx;
             t[pos + 1] = y - 0.5 * dy;
-            t[pos + 2] = r * (0.32 + 0.25 * random());
-            t[pos + 3] = dy * 0.61 + 0.0035;
+            t[pos + 2] = r * (0.41 + 0.24 * random());
+            t[pos + 3] = dy * 0.77 + 0.004;
             t[pos + 4] = lean;
             t[pos + 5] = 0.47 + 0.53 * random();
           }
@@ -197,5 +197,5 @@ void main(){
  float cap=max(0.,1.-dot(d,d));
  float wake=max(-amount,0.)*cap;
  float bead=max(amount,0.)*sqrt(cap);
- water=vec4(bead+wake*.15,wake,bead*cap,0.);
+ water=vec4(bead+wake*.26,wake,bead*cap,0.);
 }`;

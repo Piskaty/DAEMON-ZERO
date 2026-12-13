@@ -1,4 +1,5 @@
 import type { NightShift } from '../game/night';
+import { home } from '../world/story';
 
 // Paint static layers once. Rain and passing light only touch the small scene canvas.
 export function createApartment(night: NightShift) {
@@ -136,7 +137,7 @@ export function createApartment(night: NightShift) {
       box(x, y, 1, 1 + Math.floor(rnd() * 3), '#89caff38');
     }
   }
-  function interior(up: boolean) {
+  function interior(up: boolean, brightness: number, blinds: number, lamp: boolean) {
     seed = 2743;
     g = room.getContext('2d')!;
     g.clearRect(0, 0, W, H);
@@ -154,10 +155,21 @@ export function createApartment(night: NightShift) {
     box(12, 0, 210, 4, dark);
     box(0, 84, 228, 3, '#182035');
     box(12, 84, 192, 1, '#607589');
-    for (let i = 0; i < 4; i++) {
-      box(7, 3 + i * 5, 210, 3, '#0a0c19e6');
+    for (let i = 0; i < 4 + Math.round(12 * blinds); i++) {
+      box(7, 3 + i * 5, 210, blinds === 1 ? 5 : 3, '#0a0c19e6');
       box(9, 5 + i * 5, 207, 1, '#243047');
     }
+    // The string lights and shelf share the 3D room's dimmer. Draw them
+    // on the cached room layer so neither the city nor the CRT is tinted.
+    g.globalAlpha = brightness;
+    for (let i = 0; i < 7; i++) {
+      const x = 20 + i * 31,
+        y = 11 + (i % 3);
+      glow(x, y, 14, '#ff782950');
+      box(x, y, 2, 3, '#ffb465');
+      box(x, y, 1, 2, '#fff2c7');
+    }
+    g.globalAlpha = 1;
     box(46, 8, 1, 39, '#080c18');
     box(45, 46, 3, 4, dark);
     box(8, 3, 11, 83, shadow);
@@ -183,6 +195,16 @@ export function createApartment(night: NightShift) {
       box(x, 16 - h, 4, h, ['#302132', '#211c31', '#412638', '#12121e'][Math.floor(rnd() * 4)]!);
       box(x, 14, 4, 1, '#664051');
     }
+    box(228, 0, 132, 85, 'rgba(3,6,14,' + 0.73 * (1 - brightness) + ')');
+    glow(
+      312,
+      18,
+      46,
+      '#ff7829' +
+        Math.round(47 * brightness)
+          .toString(16)
+          .padStart(2, '0'),
+    );
     for (let i = 0; i < 12; i++) {
       let x = 18 + Math.floor(rnd() * 37),
         y = 43 + Math.floor(rnd() * 25);
@@ -265,9 +287,11 @@ export function createApartment(night: NightShift) {
       ],
       dark,
     );
-    box(301, 37, 19, 2, '#ff915d');
-    glow(310, 44, 40, '#ff652254');
-    box(305, 39, 11, 1, '#ffd68a');
+    if (lamp) {
+      box(301, 37, 19, 2, '#ff915d');
+      glow(310, 44, 40, '#ff652254');
+      box(305, 39, 11, 1, '#ffd68a');
+    }
     box(332, 60, 21, 23, dark);
     box(333, 62, 18, 1, '#302439');
     box(335, 65, 4, 1, '#ee6732');
@@ -393,9 +417,16 @@ export function createApartment(night: NightShift) {
   }));
   let last = -100;
   const up = !night.offline && ![12, 17].includes(night.op);
-  interior(up);
+  let previous = '';
   function draw(t: number) {
-    if (t - last >= 55 || t < last) {
+    const { roomLight, blinds, lamp } = home(night);
+    const key = [roomLight, blinds, lamp].join();
+    const changed = key !== previous;
+    if (changed) {
+      previous = key;
+      interior(up, roomLight / 100, blinds, lamp);
+    }
+    if (changed || t - last >= 55 || t < last) {
       last = t;
       g = ctx;
       ctx.drawImage(town, 0, 0);

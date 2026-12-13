@@ -203,6 +203,16 @@ describe('Night scenes in the terminal framebuffer', () => {
     expect(text()).toContain('Reconstruct timeline');
   });
 
+  it('operates the blinds and dimmer from the illustrated room without moving to the desk', () => {
+    const { g, n, key, click } = stage();
+    key('q');
+    key('z');
+    expect(g.save.apartment).toMatchObject({ blinds: 0.5, roomLight: 90 });
+    click('blinds');
+    click('brighten');
+    expect(g.save.apartment).toMatchObject({ blinds: 1, roomLight: 100 });
+    expect(n.view).toBe('room');
+  });
   it('fits a compact desktop window without panning', () => {
     const metrics = computeGridMetrics(800, 550, 1);
     const { locate } = stage('m01-shift-zero', metrics.cols, metrics.rows);
@@ -216,7 +226,7 @@ describe('Night scenes in the terminal framebuffer', () => {
     expect(locate('desk')).toBeUndefined();
     click('pan-right');
     click('pan-right');
-    expect(text()).toContain('Esc Terminal');
+    expect(text()).toContain('F3 Terminal');
     click('pan-down');
     expect(locate('lead')).toBeDefined();
     click('lead');

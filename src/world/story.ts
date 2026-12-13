@@ -156,7 +156,7 @@ export function coda(n: NightShift): [string, string] {
           o +
             ' first. ' +
             (s.order === 'homes' ? 'The last train will wait.' : 'Families will wait in the dark.'),
-          'Enter  Commit on handset     Esc  Cancel',
+          'Enter  Commit on handset     F10  Cancel',
         ];
       case 'wave':
         return [

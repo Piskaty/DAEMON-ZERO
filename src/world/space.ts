@@ -27,9 +27,22 @@ export const origin: Vec = [1.83, 0, -1.84];
 export const desk = (x: number, y: number, z: number) => add(origin, rotate([x, y, z], deskAngle));
 export const tv = desk(0, 1.165, 0);
 export const lantern: Vec = [-1.78, 1.84, 2.52];
-export const lamp = desk(-0.67, 1.367, 0.17);
+export const lamp = desk(-0.608, 1.376, 0.253);
+// Sleeper and rail height from the viaduct to the carriage wheels.
+export const trackHeight = 0.32;
+export const pilot: Vec = [-0.197, 0.432, -2.79];
+// The lamp cord dips between mullions. Sample the two sockets per bay
+// at their mean height for the diffuse and specular light estimates.
+export const filament = { first: -3.648, step: 0.8, height: 2.608, z: -2.685 };
+export const blinds = { top: 2.89, spacing: 0.0195, extended: 0.114, count: 20, drop: 0.165 };
 export type Pose = { eye: Vec; yaw: number; pitch: number };
-export const start = (): Pose => ({ eye: [-0.961, 1.52, 0.68], yaw: 0.417, pitch: -0.082 });
+// Keep the full service board between the two middle mullions at spawn.
+// In portrait the lamp and the live CRT fit within the narrow view.
+export const start = (aspect = 16 / 9): Pose => ({
+  eye: [-0.695, 1.52, 0.607],
+  yaw: mix(0.744, 0.41, range(aspect, 0.57, 1.35)),
+  pitch: -0.055,
+});
 // Points in the same coordinates as the city meshes. The network view uses
 // these for sight lines only. A host need not live in a particular building.
 export const bearings: { name: string; point: Vec; detail: string }[] = [
@@ -61,6 +74,10 @@ export function direction(p: Pose, point: Vec) {
   }
   return [turn, tilt].filter(Boolean).join(' · ');
 }
+export const chairPivot = desk(0, 0.42, 0.915);
+export const chairAngle = -0.61;
+export const restingChair = (x: number, y: number, z: number) =>
+  add(chairPivot, rotate([x, y - 0.42, z - 0.915], deskAngle + chairAngle));
 export const chair = (): Pose => ({ eye: desk(-0.44, 1.58, 1.37), yaw: deskAngle + 0.19, pitch: -0.26 });
 export const seat = (): Pose => ({ eye: desk(0, 1.235, 0.803), yaw: deskAngle, pitch: -0.135 });
 export const focus = (): Pose => ({ eye: desk(0, 1.165, 0.366), yaw: deskAngle, pitch: 0 });
@@ -119,13 +136,15 @@ export const bounds = (center: Vec, size: Vec, angle = 0): Bounds => ({ center, 
 export const blockers = [
   // The picking ray must pass above the tabletop to reach the side jack.
   bounds(desk(0.13, 0.4, 0.014), [2.62, 0.8, 0.95], deskAngle),
-  bounds(desk(0, 0.5, 0.91), [0.55, 1, 0.57], deskAngle),
+  bounds(restingChair(0, 0.5, 0.948), [0.588, 1, 0.61], deskAngle + chairAngle),
   bounds([-3.64, 0.52, 0.52], [0.76, 1.04, 3.35]),
   bounds([-2.63, 0.37, 2.24], [2.43, 0.74, 1.41]),
   bounds([-1.26, 0.55, 2.39], [0.31, 1.1, 1.21]),
   bounds([3.68, 0.56, 0.47], [0.64, 1.12, 2.55]),
   bounds([-2.89, 0.63, -2.14], [0.84, 1.26, 0.81]),
   bounds([1.62, 1, 2.66], [0.65, 2, 0.7]),
+  bounds([-2.047, 0.99, -2.58], [0.46, 1.7, 0.43]),
+  bounds([3.376, 1.09, -2.57], [0.63, 2.13, 0.62]),
   bounds([-1.3, 0.4, -2.78], [1.84, 0.8, 0.39]),
 ];
 export function collide(pos: Vec) {

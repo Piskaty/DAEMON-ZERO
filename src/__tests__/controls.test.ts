@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GameEngine } from '../game/store';
 import { GameDisplay } from '../ui/display';
-import { menuItems } from '../ui/gameMenu';
-import { menuLayout } from '../ui/menuArt';
+import { computeGridMetrics } from '../tui/grid';
+import { GameMenu, menuItems } from '../ui/gameMenu';
+import { lightTrack, menuLayout } from '../ui/menuArt';
 import { WalkMotion, type Movement } from '../world/motion';
 import type { Pose } from '../world/space';
-import { normalizeFlat } from '../world/state';
+import { adjustBlinds, adjustLight, lights, normalizeFlat } from '../world/state';
 import { home } from '../world/story';
 
 const idle: Movement = { forward: 0, strafe: 0, turn: 0, tilt: 0, hurry: false };
@@ -162,6 +163,29 @@ describe('browser display controls', () => {
       vi.useRealTimers();
     }
   });
+  it('coalesces a windowed interaction key and the browser dropping pointer lock', () => {
+    vi.useFakeTimers();
+    const { display, escape, canvas, lock } = browser();
+    try {
+      display.capture(canvas);
+      lock(canvas);
+      // The detail consumes Escape first. Unlock must not open settings as well.
+      display.gameEscape();
+      lock(null);
+      expect(escape.mock.calls).toEqual([['pointer']]);
+      expect(display.justExited).toBe(true);
+      vi.advanceTimersByTime(180);
+      expect(display.justExited).toBe(false);
+      display.capture(canvas);
+      lock(canvas);
+      lock(null);
+      expect(display.justExited).toBe(true);
+      expect(escape).toHaveBeenCalledTimes(2);
+    } finally {
+      display.dispose();
+      vi.useRealTimers();
+    }
+  });
   it('only captures Escape during fullscreen and releases it on exit', async () => {
     const { display, doc, escape } = browser();
     const keyboard = { lock: vi.fn(async () => {}), unlock: vi.fn() };
@@ -256,19 +280,110 @@ describe('canvas menus', () => {
     [390, 844],
     [568, 320],
     [844, 390],
+    [460, 320],
+    [1024, 600],
+    [1366, 768],
     [1280, 720],
   ])('keeps controls separate and reachable at %ix%i', (w, h) => {
-    for (const title of [true, false]) {
-      const { buttons } = menuLayout(w, h, menuItems(game, display, title, false, true));
-      for (const [i, b] of buttons.entries()) {
-        expect(b.x).toBeGreaterThanOrEqual(0);
-        expect(b.y).toBeGreaterThanOrEqual(0);
-        expect(b.x + b.w).toBeLessThanOrEqual(w);
-        expect(b.y + b.h).toBeLessThanOrEqual(h);
-        expect(b.h).toBeGreaterThanOrEqual(44);
-        for (const other of buttons.slice(i + 1))
-          expect(b.y + b.h <= other.y || b.x + b.w <= other.x).toBe(true);
+    for (const title of [true, false])
+      for (const touch of [true, false]) {
+        const { buttons } = menuLayout(w, h, menuItems(game, display, title, false, touch));
+        for (const [i, b] of buttons.entries()) {
+          expect(b.x).toBeGreaterThanOrEqual(0);
+          expect(b.y).toBeGreaterThanOrEqual(0);
+          expect(b.x + b.w).toBeLessThanOrEqual(w);
+          expect(b.y + b.h).toBeLessThanOrEqual(h);
+          expect(b.h).toBeGreaterThanOrEqual(44);
+          for (const other of buttons.slice(i + 1))
+            expect(b.y + b.h <= other.y || b.x + b.w <= other.x).toBe(true);
+        }
       }
+  });
+  it('adjusts light and blinds without switching the task lamp or changing power allocation', () => {
+    const s = normalizeFlat({ lamp: false, phase: 'dark' });
+    expect(s).toMatchObject({ antialias: 'fxaa', roomLight: 100 });
+    expect([adjustBlinds(s), adjustBlinds(s), adjustBlinds(s)]).toEqual(['HALF', 'CLOSED', 'OPEN']);
+    expect(adjustBlinds(s, -1)).toBe('CLOSED');
+    for (let i = 0; i < 12; i++) adjustLight(s, -1);
+    expect(s.roomLight).toBe(0);
+    for (let i = 0; i < 12; i++) adjustLight(s, 1);
+    expect(s.roomLight).toBe(100);
+    expect(s.lamp).toBe(false);
+    expect(lights(s)).toEqual([0, 0, 0, 0]);
+    expect(normalizeFlat({ antialias: 'unknown', roomLight: NaN })).toMatchObject({
+      antialias: 'fxaa',
+      roomLight: 100,
+    });
+    expect(normalizeFlat({ roomLight: -33 }).roomLight).toBe(0);
+    expect(normalizeFlat({ roomLight: 288 }).roomLight).toBe(100);
+    for (const mode of ['off', 'fxaa', 'high'])
+      expect(normalizeFlat({ antialias: mode, roomLight: 40 })).toMatchObject({
+        antialias: mode,
+        roomLight: 40,
+      });
+  });
+  it('uses the same settings for mouse drag, hotkeys and keyboard selection on the live canvas menu', () => {
+    const g = new GameEngine({ persist: false, skipBoot: true });
+    const flat = home(g.night);
+    const stage = Object.assign(new EventTarget(), {
+      style: {},
+      setPointerCapture: vi.fn(),
+      getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    });
+    const ctx = new Proxy({}, { get: () => () => {} });
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+    try {
+      const menu = new GameMenu(g, display, stage as unknown as HTMLElement, vi.fn());
+      const detach = menu.attach();
+      menu.settings();
+      const metrics = computeGridMetrics(1280, 720, 1);
+      const frame = () => menu.frame(metrics, false, true, 0);
+      const key = (key: string) =>
+        menu.key({
+          key,
+          preventDefault: vi.fn(),
+          stopImmediatePropagation: vi.fn(),
+        } as unknown as KeyboardEvent);
+      frame();
+      key('q');
+      key('z');
+      expect(flat).toMatchObject({ blinds: 0.5, roomLight: 90 });
+      key('ArrowUp');
+      key('ArrowRight');
+      expect(flat.antialias).toBe('high');
+      key('ArrowRight');
+      expect(flat.antialias).toBe('off');
+      key('ArrowLeft');
+      expect(flat.antialias).toBe('high');
+      const b = menuLayout(1280, 720, menuItems(g, display, false, false, false)).buttons.find(
+        (b) => b.id === 'roomLight',
+      )!;
+      const track = lightTrack(b);
+      const drag = (type: string, fraction: number) =>
+        stage.dispatchEvent(
+          Object.assign(new Event(type), {
+            pointerId: 23,
+            button: 0,
+            isPrimary: true,
+            clientY: b.y + b.h / 2,
+            clientX: track.x + fraction * track.w,
+          }),
+        );
+      drag('pointerdown', 0.6);
+      expect(flat.roomLight).toBe(60);
+      drag('pointermove', 0.21);
+      expect(flat.roomLight).toBe(20);
+      drag('pointerup', 0.3);
+      expect(flat.roomLight).toBe(30);
+      key('x');
+      expect(flat.roomLight).toBe(40);
+      expect(frame()?.changed).toBe(true);
+      expect(frame()?.changed).toBe(false);
+      key('Escape');
+      expect(menu.screen).toBe(null);
+      detach();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
   it('preserves preferences and safely upgrades old saves', () => {

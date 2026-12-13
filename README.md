@@ -2,7 +2,7 @@
 
 > **A neo-noir programming thriller set in a rain-soaked apartment above a laundromat.**
 
-![Apartment 4B above Metro East, just after two in the morning](docs/screenshots/4b/night.jpg)
+![Apartment 4B above Metro East, just after two in the morning](docs/screenshots/4b/after-hours.jpg)
 
 [Apartment 4B controls, in-game gallery and playtest results](docs/apartment-4b.md)
 
@@ -16,9 +16,11 @@ The WebGL2 apartment and the workstation share a canvas and one game session. Th
 
 ## Your first night
 
-Choose **Start game** or **Continue** to enter 4B. Choose **Fullscreen** on either menu or press **Alt+Enter**. **Esc** backs out of the current interaction or opens settings when you’re free. **F10** does the same thing in the game and keeps fullscreen active on browsers that reserve Esc.
+Choose **Start game** or **Continue** to enter 4B. Choose **Fullscreen** on either menu or press **Alt+Enter**. **Right-click** or press **F10** to go back or open settings. Both work in fullscreen, even when the browser reserves Escape.
 
 Walk with **WASD** and move the mouse to look around. The apartment captures the mouse on desktop and releases it at the terminal. If your browser blocks capture, drag to look or use the arrow keys. Press **E** to use an object, **J** to answer Maya or **F3** to go straight to the computer. Watch the train and the platform sign. **?** shows room controls. **F9** displays frame times and **G** switches to economy graphics while keeping terminal text sharp.
+
+Try **Z** to dim the room and **X** to brighten it. **L** switches the desk lamp independently. **Q** cycles the window blinds through open, half and closed. You can also drag the dimmer and adjust the blinds in **Settings**. For smoother edges, try **Anti-aliasing → High**. The default is **FXAA**.
 
 Open the case board with **F6** and inspect the alert log. Select two exhibits, test a theory and repair the filter in the editor. Both the evidence and the code matter. Step away with **F3** without losing a draft. After verification, watch the street before opening the debrief.
 
@@ -128,7 +130,9 @@ bun run dev
 | `M` | Open the campaign from a scene |
 | `1` / `2` / `3` | Choose a reply, route or finding |
 | `A` / `S` / `D` and `C` | Play notes and pull the cable during the sound check |
-| `Esc` / `F10` | Back out of an interaction or open settings. Use F10 if the browser reserves Esc. |
+| Right-click / `F10` / `Ctrl+[` | Go back or open settings. `Esc` also works when the browser passes it through. |
+| `Q` / `L` in 4B | Cycle the blinds / switch the desk lamp |
+| `Z` / `X` in 4B | Dim / brighten the room in 10% steps |
 | `Tab` / `Shift+Tab` | Cycle active pane (`Explorer` / `Editor` / `Shell` / `Context`) |
 | `Ctrl+Enter` | Compile, run, and verify current TypeScript / `SIEVE` buffer |
 | `Ctrl+Space` | TypeScript autocomplete popup |

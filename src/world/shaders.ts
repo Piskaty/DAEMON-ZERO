@@ -1,9 +1,11 @@
 import { practicalProjection, practicalShadows } from './practicalShadows';
 import { behindLens, stairLight } from './peephole';
+import { Fx, M } from './mesh';
+import { carriageInterior } from './carriage';
 import { streets } from './streets';
 import { rain } from './rain';
 import { lighting } from './lighting';
-import { lantern, speakerTravel } from './space';
+import { blinds, chairAngle, chairPivot, filament, lantern, speakerTravel } from './space';
 // Shared by the depth, reflection and visible passes. Space is right handed, Y up.
 const common = `
 precision highp float;
@@ -11,7 +13,7 @@ uniform vec3 eye,front,rightV,upV,lamp,tube;
 uniform vec2 lens,view;
 uniform vec2 tubeRect;
 uniform float detail,carafe,stream,brewing,tip,cord,calm;
-uniform float time,focus,slide,train,bus,slats,drawer,cable,blanket,switched,alert,heat;
+uniform float time,focus,slide,swivel,train,railTime,bus,slats,drawer,cable,blanket,switched,roomLight,alert,heat;
 uniform vec4 power,weather; // rail, homes, crown, block / rain, smog, wind, wetness
 uniform float dawn,lease,fixedSign,ringing,off,op,wipe,night,office,bulletin,watch;
 uniform highp int pass;
@@ -25,6 +27,10 @@ uniform highp sampler3D lightField,bounceField;
 uniform highp sampler2DArray materials;
 uniform bool refractGlass,floorReflection,deskReflection;
 uniform sampler2D lacquer;
+const vec3 bulbOrigin=vec3(${filament.first},${filament.height},${filament.z});
+vec3 nearestBulb(float x){
+ return bulbOrigin+vec3(${filament.step}*clamp(round((x-bulbOrigin.x)/${filament.step}),0.,9.),0.,0.);
+}
 ${practicalProjection}
 vec4 windowPosition(vec3 p){
  float d=p.z+3.012;
@@ -86,11 +92,31 @@ void main(){
    P.y+=bend*.005*sin(time*2.3);
    P.z+=bend*.028*sin(time*.8);
  }
- if(fx==1)P+=vec3(-.488,0,.873)*slide;
+ if(fx==1){
+   // Only the seat and the headset pivot. The rollers translate with
+   // the chair in every camera and shadow pass.
+   vec3 hub=vec3(${chairPivot.join(',')});
+   float a=${chairAngle}*(1.-swivel);
+   mat2 rot=mat2(cos(a),sin(a),-sin(a),cos(a));
+   P.xz=hub.xz+rot*(P.xz-hub.xz);
+   N.xz=rot*N.xz;
+ }
+ if(fx==${Fx.Chair}||fx==${Fx.ChairBase})P+=vec3(-.488,0,.873)*slide;
  if(fx==2)P.x+=train;
- if(fx==3){
- if(P.z< -10.){P.y-=(25.72-P.y)*office*2.2;}
- else P.y-=(2.91-P.y)*slats*4.2;
+ if(fx==3 && P.z< -10.)P.y-=(25.72-P.y)*office*2.2;
+ else if(fx==${Fx.Blind} || fx==${Fx.SideBlind}){
+   // Lower the Venetian blinds without stretching the individual slats.
+   // Their pitch progressively closes off the sky in the shadow camera.
+   float row=round((${blinds.top}-P.y)/${blinds.spacing});
+   float y=${blinds.top}-row*${blinds.spacing};
+   float angle=mix(.28,1.21,slats);
+   mat2 rot=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+   float plane=fx==3?-3.:4.;
+   float z=fx==3?P.z-plane:plane-P.x;
+   vec2 local=rot*vec2(P.y-y,z-${blinds.drop});
+   P.y=${blinds.top}-row*mix(${blinds.spacing},${blinds.extended},slats)+local.x;
+   if(fx==3){P.z=plane+${blinds.drop}+local.y;N.yz=rot*N.yz;}
+   else{P.x=plane-${blinds.drop}-local.y;N.xy=rot*N.xy;}
  }
  if(fx==6)P.x+=cord*(2.91-P.y);
  if(fx==50||fx==57||fx==64){
@@ -273,11 +299,13 @@ float powerFor(int f){
  if(f==33)return .06+.94*ringing;
  if(f==44)return .12+watch;
  if(f==54)return power.w*(.14+.86*brewing);
- if(f==42)return power.w*(P.z<0.?1.:.9+.1*sin(time*1.1));
+ if(f==${Fx.Bedside}||f==${Fx.String})return roomLight;
+ if(f==${Fx.Kitchen} && mat==5)return roomLight*(P.z<0.?1.:.9+.1*sin(time*1.1));
  if(f==41)return .26+ringing;
  return power.w;
 }
 ${streets}
+${carriageInterior}
 ${rain}
 void main(){
 
@@ -313,9 +341,10 @@ void main(){
  float lampImage=length((curveUV-vec2(.114,.921))*vec2(1.,.67));
  room+=vec3(.18,.072,.019)*exp(-lampImage*16.)*switched*power.w;
  room*=.63+.83*grime;
- frag=vec4(mix(pix*1.32*(1.-edge*.46)+room+.015,terminal,focus),1.);return;
+ frag=vec4(mix(pix*1.51*(1.-edge*.33)+room*.77+.011,terminal,focus),1.);return;
  }
- if(mat==12){frag=vec4(texture(scope,vec2(uv.x,1.-uv.y)).rgb*(1.-off),1.);return;}
+ if(mat==12){vec3 trace=texture(scope,vec2(uv.x,1.-uv.y)).rgb;
+ frag=vec4(trace*vec3(1.05,1.24,1.05)*(1.-off),1.);return;}
  if(mat==26){
    float spot=1.-smoothstep(.06,.49,distance(uv,vec2(.5)));
    float scatter=pow(sat(1.-length(P.xz-lamp.xz)*3.1),2.);
@@ -331,10 +360,18 @@ void main(){
    float drift=noise(vec2(uv.x*2.4,h*4.-t*.72))-.5;
    float dx=uv.x-.5+drift*.36+.09*sin(h*7.-t*1.72);
    float mist=noise(vec2(dx*13.,h*6.-t*1.5));
-   alpha=(1.-smoothstep(.0,.245+.12*h,abs(dx)))*smoothstep(.06,.22,h)*(1.-h)*mist*.85;
+   float plume=1.-smoothstep(.0,.19+.12*h,abs(dx));
+   float curl=exp(-square((dx+.095*sin(h*10.+t*1.1))*23.));
+   alpha=(plume+curl*.83)*smoothstep(.06,.22,h)*(1.-h)*mist;
+   frag=vec4(mix(C,vec3(1.,.823,.614),switched*power.w),heat*alpha*.56);return;
  }
- if(fx==45)alpha*=1.-fixedSign;
- frag=vec4(C,alpha*(mat==20?.85:mat==16?heat*.36:lit*.46));return;
+ if(fx==61){
+   // Compact amber halation around each socket, occluded by the room.
+   float halo=exp(-5.3*r)*(1.-smoothstep(.72,1.,r));
+   // Leave the filament core white.
+   frag=vec4(C,halo*(.86-.65*(1.-smoothstep(.0,.11,r)))*lit);return;
+ }
+ frag=vec4(C,alpha*(mat==20?.85:lit*.46));return;
  }
  vec3 albedo=C*C;
  if(mat==17&&fx==4){
@@ -362,7 +399,9 @@ void main(){
  if(peek>=${behindLens}){frag=vec4(curve(corridor(albedo,n,v)),1.);return;}
  bool outside=(P.z< -3.09||P.x>4.18||P.y<-.3);
  vec3 l=vec3(0);
- if(mat==25){
+ if(mat==${M.Cabin}){
+   l=carriageGlass(v,lit);
+ }else if(mat==25){
    float filament=1.-abs(uv.y-.5)*1.7;
    float washi=.77+.31*texture(materials,vec3(uv*vec2(4.,1.),3.)).b;
    l=vec3(1.,.352,.068)*washi*(.011+lit*(.73+3.32*filament*filament));
@@ -386,29 +425,28 @@ void main(){
  float colon=1.-smoothstep(.032,.069,length(vec2(cell.x-2.,abs(cell.y-.5)-.213)));
  albedo=vec3(.98,.27,.045)*(float((seg[code]>>bit)&1)+colon);
  }
- if(fx==61)glow*=1.33;
+ if(fx==61){
+   float filament=1.-smoothstep(.0,.42,abs(uv.y-.44));
+   albedo*=vec3(1.,1.16,.93);
+   // Hot centre of the filament seen through the tinted glass.
+   float wire=pow(sat(dot(v,n)),8.)*filament;
+   albedo+=vec3(.17,.24,.21)*wire;
+   glow*=1.33+6.04*filament;
+ }
  if(fx==35)glow*=1.-dark;
- if(fx==2||fx==14||fx==49){
-   float px=P.x-train;
-   float windowY=clamp((P.y+1.36)*1.19,.0,1.);
-   glow*=.19+.57*windowY+.52*smoothstep(.78,.97,windowY);
-   glow*=.74+.26*hash(vec2(floor(px+.5),9.));
-   // The interior tubes recede behind wet, streaked glass. Track the
-   // carriage, including when the power freezes it over the crossing.
-   vec2 glass=vec2(px,P.y);
-   float residue=noise(glass*vec2(57.,3.1))*.64+.36*noise(glass*24.);
-   float strip=exp(-abs(P.y+.563-.036*v.x)*112.);
-   glow*=(.73+.3*residue)+.14*strip;
-   albedo+=vec3(.17,.33,.31)*strip;
-   glow*=.67+.33*smoothstep(-1.248,-1.157,P.y+.027*residue);
-
+ if(outside){
+   if(fx==36||fx==22||fx==23||fx==24||fx==37||fx==44)glow*=.13;
+   if(fx==22 && mat==11 && P.y>15.)glow*=3.4;
+   if(fx==35)glow*=3.2;
+   if(fx==20)glow*=mat==11?.052:2.1;
+   if(fx==21||fx==25||fx==26)glow*=.37;
  }
  if(mat==11&&outside){
    float mask=texture(materials,vec3(P.xy*vec2(.14,.41),2.)).b;
    glow*=1.23+.24*mask;
    // Recessed diode matrix on the old signs. Resolve the individual
    // emitters only where the eye can separate them.
-   if(fx==45||fx==23||fx==20){
+   if(fx==23||fx==20){
      vec2 grid=P.xy*vec2(32.,29.);
      vec2 gap=abs(fract(grid)-.5);
      float fade=1.-smoothstep(.22,1.,max(fwidth(grid.x),fwidth(grid.y)));
@@ -416,42 +454,67 @@ void main(){
      glow*=.86+.25*hash(floor(P.xy*vec2(1.25,4.23)));
    }
  }
+ if(fx==45){
+   // The old dot matrix board uses amber diodes with dark interstices.
+   // Match the emitter lattice to the 5x7 artwork in the atlas. The
+   // repaired board has a separate, denser two-line display.
+   vec2 tile=fract(uv*vec2(8.,16.))*vec2(256.,128.)-4.;
+   vec2 px=fixedSign<=.7?(tile-vec2(13.,29.))/vec2(2.2,9.):P.xy*vec2(36.,23.);
+   vec2 q=fract(px)-.5;
+   float aa=clamp(max(fwidth(px.x),fwidth(px.y)),.08,1.);
+   float diode=1.-smoothstep(.23-.18*aa,.39+.21*aa,length(q));
+   float cover=mix(diode,.41,smoothstep(.4,.96,aa));
+   glow*=(.15+1.47*cover)*(.94+.12*hash(floor(px)));
+   if(fixedSign<=.7)albedo*=vec3(4.38,3.55,.47);
+ }
  if(fx==44)glow+=recorded*.33;
+ if(fx==${Fx.Train}){
+   // The door markers warn of departure, with a solid light in reduced motion.
+   float warning=smoothstep(11.45,11.67,railTime)*(1.-smoothstep(13.13,13.43,railTime));
+   glow*=.1+doors*.21+warning*(1.+(1.-calm)*.74*sin(railTime*10.));
+ }
  if(fx==48)glow*=1.-office*.83;
  if(fx==30){
    if(alert>0.)albedo.gb*=.21;
    float d=distance(P.xz,lamp.xz);
    // Light falls across the porcelain reflector. Only the bulb clips.
-   glow*=mix(2.24,.23,smoothstep(.03,.143,d));
+   glow*=mix(2.9,.45,smoothstep(.04,.185,d));
    albedo+=vec3(.18,.098,.049)*pow(1.-abs(n.y),2.);
  }
- l=albedo*(.013+glow*2.55);
+ l=albedo*(.009+glow*2.55);
  }else if(outside){
- l=albedo*(.06+.24*max(n.y,0.))*(.043+lit+dawn);
+ l=albedo*(.023+.085*max(n.y,0.))*(.043+lit+2.7*dawn);
  if(mat==6)l=windows(n,lit,v);
  else{
    float damp=noise(P.xy*vec2(2.,.19));
    l*=.51+.65*damp+.26*noise(P.xz*4.8);
-   l+=vec3(.034,.12,.17)*lit*weather.w*max(n.y,0.)*(.22+.61*damp);
+   l+=vec3(.008,.028,.034)*lit*weather.w*max(n.y,0.)*(.22+.61*damp);
    if(fx==2 && mat==2 && n.y>.55){
      // Broken reflections of the station canopy on wet carriage roofs.
      vec2 roof=vec2(P.x-train,P.z);
-     float puddle=noise(roof*vec2(2.4,6.1));
-     float speck=noise(roof*37.+time*3.1);
-     float rib=abs(fract(.83*roof.x)-.5);
-     float streak=abs(P.z+11.47+.48*v.z+.31*(puddle-.5));
-     float water=weather.w*(.14+.7*puddle+.18*speck);
-     l*=.67+.33*smoothstep(.01,.03,rib);
-     l+=lit*water*(vec3(.068,.27,.39)*exp(-streak*2.7)+
-         vec3(.55,.134,.039)*exp(-abs(P.x-1.82)*.57-abs(streak-.55)*4.3)*(1.-fixedSign));
-     l+=lit*weather.x*vec3(.28,.39,.45)*smoothstep(.825,.99,speck);
+     vec2 waterUV=roof*vec2(.81,3.8);
+     float puddle=noise(waterUV);
+     float speck=noise(roof*vec2(37.,94.)+vec2(.0,time*9.));
+     float seam=smoothstep(.44,.49,abs(fract(.83*roof.x)-.5));
+     float reflectX=P.x-v.x*2.7+(puddle-.5)*.59;
+     float fixture=abs(mod(reflectX,4.)-2.);
+     float board=exp(-abs(reflectX-1.84)*.92);
+     float water=weather.w*(.34+.67*puddle);
+     float ripple=noise(roof*vec2(4.2,54.)+time*.51);
+     float line=exp(-abs(P.z+11.46-.61*(puddle-.5))*1.89);
+     float gloss=smoothstep(.46,.93,ripple+.55*(speck-.5));
+     vec3 cold=vec3(.12,.59,.65)*exp(-fixture*2.2);
+     vec3 warm=mix(vec3(1.,.257,.018),vec3(.14,.77,.81),fixedSign)*board;
+     l*=.31+.22*puddle-.17*seam;
+     l+=lit*water*(cold+warm)*(.032+gloss*2.31)*(.21+.79*line);
+     l+=lit*weather.x*vec3(.18,.31,.32)*smoothstep(.865,.99,speck);
    }
    if(fx==20) l=station(l,n,v,lit);
-   if(fx==2&&n.z>.13&&mat!=3) l=trainShell(l,n,v,lit);
+   if((fx==2||fx==14||fx==49)&&n.z>.13&&mat!=3) l=trainShell(l,n,v,lit);
    if(fx==2||fx==14||fx==49||fx==20){
      float strip=exp(-abs(P.y-1.43)*1.59);
-     l+=lit*vec3(.033,.143,.193)*strip;
-     l+=lit*vec3(.087,.012,.003)*exp(-abs(P.x-1.84)*.87)*max(.0,n.y+.18);
+     l+=lit*vec3(.011,.036,.043)*strip;
+     l+=lit*vec3(.044,.014,.002)*exp(-abs(P.x-1.84)*.87)*max(.0,n.y+.18);
    }
  }
  if(mat==7){
@@ -519,11 +582,16 @@ void main(){
  vec3 ray=normalize(direction);
  float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
  float yard=dot(power,vec4(.34,.18,.27,.21));
- vec3 blue=mix(vec3(.26,.65,.97)*yard,vec3(1.,.72,.46),dawn);
+ vec3 blue=mix(vec3(.26,.64,.76)*yard,vec3(1.,.72,.46),dawn);
  vec3 reading=mix(vec3(1.,.49,.18),vec3(1.,.16,.031),alert)*switched*power.w;
  float phase=max(.0,dot(ray,vec3(.35,.43,-.831)));
- float dust=(.037+.071*phase*phase)*(.74+weather.y*.46);
+ float dust=(.009+.016*phase*phase)*(.74+weather.y*.46);
  vec3 radiance=vec3(0.);
+ // Forward scatter from the bulb, clipped by the actual scene depth.
+ vec3 toBulb=lamp+vec3(-.004,.042,.0)-eye;
+ float along=clamp(dot(toBulb,ray),.0,extent);
+ vec3 deltaBulb=toBulb-along*ray;
+ float aura=exp(-length(deltaBulb)*10.7);
  float stepLength=extent/12.;
  for(int i=0;i<12;i++){
    vec3 p=eye+ray*((float(i)+jitter)*stepLength);
@@ -532,7 +600,7 @@ void main(){
      float visibility=texture(sunMap,st);
      float beam=visibility/(1.+.51*(p.z+3.012)*(p.z+3.012));
      float carriage=exp(-abs(p.x-train*.37)*.68)*power.x;
-     radiance+=dust*beam*(blue+vec3(.87,.488,.176)*carriage);
+     radiance+=dust*beam*(blue+vec3(.59,.294,.096)*carriage);
    }
    vec3 delta=lamp-p;
    if(delta.y>.035 && delta.y<1.38 && switched>0.){
@@ -540,12 +608,12 @@ void main(){
      float cone=smoothstep(.64,.935,delta.y/len);
      vec4 q=shadowPosition(p);
      float lampVis=texture(depthMap,q.xyz/q.w*.5+.5);
-     radiance+=reading*lampVis*cone*.072/(.045+len*len);
+     radiance+=reading*lampVis*cone*.045/(.045+len*len);
    }
    vec3 paper=p-vec3(${lantern.join(',')});
-   radiance+=vec3(.094,.042,.016)*power.w*exp(-dot(paper,paper)*4.1);
+   radiance+=vec3(.094,.042,.016)*roomLight*exp(-dot(paper,paper)*4.1);
  }
- frag=vec4(radiance*stepLength,extent*.122);
+ frag=vec4(radiance*stepLength+reading*aura*.28,extent*.122);
 }`;
 // Extract highlights before filtering. This keeps small emitters alive in
 // the coarser levels, even beside much darker materials.
@@ -589,8 +657,8 @@ void main(){
  vec3 b=textureLod(scene,uv-d,0.).rgb;
  vec3 c=textureLod(scene,uv+vec2(d.x,-d.y),0.).rgb;
  vec3 e=textureLod(scene,uv+vec2(-d.x,d.y),0.).rgb;
- vec3 bright=max(a-.42,0.)+max(b-.42,0.)+max(c-.42,0.)+max(e-.42,0.);
- frag=vec4(bright*.435,obscurance());
+ vec3 bright=max(a-.55,0.)+max(b-.55,0.)+max(c-.55,0.)+max(e-.55,0.);
+ frag=vec4(bright*.51,obscurance());
 }`;
 export const post = `#version 300 es
 precision highp float;
@@ -599,23 +667,61 @@ uniform sampler2D scene,hud,glow,shafts;
 uniform highp sampler2D depth;
 uniform float diopters;
 uniform bool shaftsOn;
+uniform int aaLevel;
 uniform float focus,grain,pullIn,peek;
 uniform vec2 size;
 out vec4 frag;
 float luma(vec3 x){return dot(x,vec3(.27,.58,.15));}
-// Filter along high-contrast edges. The live terminal returns to exact
-// pixel sampling as focus reaches one and the HUD bypasses all lens effects.
-vec3 antialias(vec3 c,vec2 stepUV){
- vec3 a=textureLod(scene,uv+stepUV*vec2(-.5,.5),0.).rgb;
- vec3 b=textureLod(scene,uv+stepUV*vec2(.5,.5),0.).rgb;
- vec3 d=textureLod(scene,uv+stepUV*vec2(-.5,-.5),0.).rgb;
- vec3 e=textureLod(scene,uv+stepUV*vec2(.5,-.5),0.).rgb;
- vec2 dir=vec2(luma(a+b-d-e),luma(a+d-b-e));
- float span=max(abs(dir.x),abs(dir.y));
- if(span<.094)return c;
- dir=stepUV*dir/max(.073,min(abs(dir.x),abs(dir.y))+.048);
- dir=clamp(dir,-3.3*stepUV,3.3*stepUV)*.284;
- return .36*c+.32*(textureLod(scene,uv+dir,0.).rgb+textureLod(scene,uv-dir,0.).rgb);
+// FXAA on the scene only. Trace the two ends of a staircase along its
+// tangent and resample across it by the estimated fractional coverage.
+float luminanceAt(vec2 st){return luma(textureLod(scene,st,0.).rgb);}
+vec2 edgeOffset(vec2 st,vec3 color){
+ if(aaLevel==0||focus>=1.)return vec2(0.);
+ vec2 texel=1./vec2(textureSize(scene,0));
+ vec2 dx=vec2(texel.x,0.),dy=vec2(0.,texel.y);
+ float c=luma(color),n=luminanceAt(st+dy),s=luminanceAt(st-dy);
+ float e=luminanceAt(st+dx),w=luminanceAt(st-dx);
+ float hi=max(c,max(max(n,s),max(e,w)));
+ float lo=min(c,min(min(n,s),min(e,w)));
+ float span=hi-lo;
+ if(span<max(.037,hi*.119))return vec2(0.);
+ float ne=luminanceAt(st+dx+dy),nw=luminanceAt(st-dx+dy);
+ float se=luminanceAt(st+dx-dy),sw=luminanceAt(st-dx-dy);
+ float acrossY=abs(nw+sw-2.*w)+2.*abs(n+s-2.*c)+abs(ne+se-2.*e);
+ float acrossX=abs(nw+ne-2.*n)+2.*abs(w+e-2.*c)+abs(sw+se-2.*s);
+ bool horizontal=acrossY>=acrossX;
+ vec2 gradient=(horizontal?vec2(n,s):vec2(e,w))-c;
+ bool positive=abs(gradient.x)>abs(gradient.y);
+ float jump=positive?gradient.x:gradient.y;
+ vec2 normal=(positive?1.:-1.)*(horizontal?dy:dx);
+ vec2 tangent=horizontal?dx:dy;
+ vec2 mid=st+.5*normal;
+ float target=c+.5*jump;
+ float threshold=.25*abs(jump);
+ vec2 endDelta=vec2(0.),dist=vec2(1.);
+ // Spend extra taps on long contours in High even when the canvas is
+ // too large to supersample. Flat pixels bypass both searches.
+ int limit=aaLevel>1?6:4;
+ for(int i=0;i<limit;i++){
+   bool left=abs(endDelta.x)<threshold, right=abs(endDelta.y)<threshold;
+   if(!left && !right)break;
+   float stepSize=1.+float(i*(i+1))*.5;
+   if(left){
+     endDelta.x=luminanceAt(mid-stepSize*tangent)-target;
+     dist.x=stepSize;
+   }
+   if(right){
+     endDelta.y=luminanceAt(mid+stepSize*tangent)-target;
+     dist.y=stepSize;
+   }
+ }
+ float nearest=dist.x<dist.y?endDelta.x:endDelta.y;
+ float cover=nearest*jump>0.?.5-min(dist.x,dist.y)/(dist.x+dist.y):0.;
+ // Unresolved one-pixel slats and wires can have no clear endpoint.
+ float avg=(2.*(w+e+n+s)+nw+ne+sw+se)/12.;
+ float subpixel=smoothstep(.04,1.,abs(avg-c)/span);
+ float offset=max(cover,.58*subpixel*subpixel);
+ return normal*offset;
 }
 // A small aperture rack only while inspecting a close prop. Defocus
 // grows in reciprocal distance and only behind the subject. Reject taps
@@ -652,6 +758,7 @@ void main(){
    if(r<1.){
      vec2 radial=xy*tan(1.091*r)/max(.0001,r)*.26;
      vec2 sampleUV=.5+radial;
+     sampleUV+=edgeOffset(sampleUV,textureLod(scene,sampleUV,0.).rgb);
      vec2 offset=radial*r*r*.011;
      vec3 light=vec3(textureLod(scene,sampleUV+offset,0.).r,
        textureLod(scene,sampleUV,0.).g,textureLod(scene,sampleUV-offset,0.).b);
@@ -664,23 +771,26 @@ void main(){
    return;
  }
  vec3 raw=textureLod(scene,uv,0.).rgb;
- vec3 c=lensBlur(antialias(raw,1./vec2(textureSize(scene,0))));
+ vec2 offset=edgeOffset(uv,raw);
+ vec3 c=lensBlur(offset==vec2(0.)?raw:textureLod(scene,uv+offset,0.).rgb);
  c*=1.-textureLod(glow,uv,0.).a;
  vec3 halo=.34*textureLod(glow,uv,1.42).rgb+.41*textureLod(glow,uv,3.).rgb+
    .61*textureLod(glow,uv,4.8).rgb+.68*textureLod(glow,uv,6.48).rgb;
  // Colour density in the midtones, cooler toe and soft highlight rolloff.
- c=mix(vec3(luma(c)),c,1.067);
- c=(c-.184)*1.109+.186;
- c+=vec3(.004,.012,.025)*(1.-smoothstep(.0,.44,luma(c)));
- c=max(vec3(.006,.011,.017),c);
- c+=halo*(1.-c*.77);
+ c=mix(vec3(luma(c)),c,1.049);
+ c=(c-.213)*1.117+.206;
+ c+=vec3(.011,.017,.022)*(1.-smoothstep(.0,.35,luma(c)));
+ c=max(vec3(.013,.018,.021),c);
+ // Dense whites bleed in the direction of their dominant channel. Keep
+ // weak midtones out of the bloom chain so lettering stays crisp.
+ c+=halo*vec3(1.24,1.11,1.04)*(1.-c*.88);
  if(shaftsOn){
    vec3 light=textureLod(shafts,uv,1.14).rgb;
    c+=(1.-c)*light;
  }
  float n=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
  float v=dot(uv-.5,uv-.5);
- c=c*(1.-v*(.25+.81*v))+grain*n;
+ c=c*(1.-v*(.28+.86*v))+grain*n;
  if(pullIn>0.){
    vec2 ray=uv-.5;
    vec2 d=ray*pullIn*(.015+.172*dot(ray,ray));

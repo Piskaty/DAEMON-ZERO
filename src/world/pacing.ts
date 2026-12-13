@@ -1,3 +1,22 @@
+import type { Antialias } from './state';
+
+// High spends spare frame time sampling thin silhouettes above native
+// resolution. Back off as pacing drops and respect the Eco ceiling.
+// Limit the extra memory on large canvases and never resize terminal text.
+export function sceneScale(
+  mode: Antialias,
+  scale: number,
+  focus: number,
+  w: number,
+  h: number,
+  maxSize: number,
+) {
+  if (focus > 0) return 1;
+  if (mode !== 'high' || scale <= 0.78) return scale;
+  const budget = Math.min(Math.sqrt(3_800_000 / (w * h)), maxSize / Math.max(w, h));
+  return Math.max(scale, Math.min(budget, scale + (scale - 0.78) * 1.5));
+}
+
 // Use entire sampling windows to avoid chasing individual dropped frames.
 // A manual economy cap stays in effect across changes in scene complexity.
 export class FramePacing {

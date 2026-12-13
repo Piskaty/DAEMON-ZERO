@@ -10,11 +10,11 @@ vec4 rivulets(vec2 p,out float wake){
  float dx=textureOffset(runoff,st,ivec2(-1,0)).r-textureOffset(runoff,st,ivec2(1,0)).r;
  float dy=textureOffset(runoff,st,ivec2(0,-1)).r-textureOffset(runoff,st,ivec2(0,1)).r;
  vec2 slope=vec2(dx,dy);
- float cap=smoothstep(.04,.37,h.r);
- float rim=smoothstep(.21,.89,length(slope))*cap;
+ float cap=smoothstep(.014,.275,h.r);
+ float rim=smoothstep(.084,.59,length(slope))*cap;
  float caustic=rim*max(0.,dot(slope,vec2(.31,-.88)));
  float gleam=(1.-smoothstep(.0,.42,length(slope-vec2(-.34,.44))))*cap;
- return vec4(slope*(.61+cap),cap+.23*wake,caustic*.76+gleam*.95+h.b*.037);
+ return vec4(slope*(.61+cap),cap+.31*wake,caustic*.94+gleam+h.b*.09+wake*.076);
 }
 vec4 beads(vec2 p,float t,float slide){
  float lane=floor(p.x);
@@ -29,11 +29,11 @@ vec4 beads(vec2 p,float t,float slide){
  q.x+=(hash(id+7.)-.5)*.57+slide*(sin(p.y*8.+seed*83.)*.045+sin(p.y*19.+h)*.019);
  q.y+=(hash(id-3.)-.5)*.36;
  q.y*=1.+slide*3.86;
- float size=.018+.115*h*h;
+ float size=.033+.137*h*h;
  // Capillary beads flatten against the pane. Running drops neck towards
  // the trail and shed small, irregular satellites as they accelerate.
  q.x+=q.y*(h-.52)*.28;
- q.y*=.87+.37*hash(id+11.);
+ q.y*=.7+.39*hash(id+11.);
 
  vec2 k=q/size;
  float tail=slide*(1.-smoothstep(.056,.41,abs(k.x)))*smoothstep(.0,.84,k.y)*(1.-smoothstep(2.,11.,k.y));
@@ -46,7 +46,7 @@ vec4 beads(vec2 p,float t,float slide){
  float mask=(1.-smoothstep(1.-aa,1.+aa,d))*step(.26,h);
  float rim=smoothstep(.57,.98,d)*mask;
  float glint=1.-smoothstep(.031,.236+aa*.4,length(k-vec2(.31-.7*seed,.48)));
- float sparkle=glint*mask*smoothstep(.33,.9,h);
+ float sparkle=glint*mask*smoothstep(.28,.76,h);
  float caustic=rim*sat(-k.y+.52*k.x)*(.28+.56*seed);
  return vec4(k*mask*(.46+.57*d)+vec2(k.x*tail,.0),mask+.44*tail,sparkle+caustic);
 }
@@ -64,8 +64,8 @@ float falling(vec2 p,float layer,float t){
  vec2 q=fract(p)-.5;
  q.x+=(hash(cell+7.)-.5)*.69;
  q.y+=(hash(cell+3.)-.5)*.42;
- float lengthY=.051+id*id*.262;
- float widthX=.007+.025*column;
+ float lengthY=.093+id*id*.202;
+ float widthX=.014+.026*column;
  float px=clamp(fwidth(p.x)*.58,.009,.29);
  float stripe=(1.-smoothstep(max(.0,widthX-px),widthX+px,abs(q.x)))*min(1.,widthX/px);
  stripe*=1.-smoothstep(.0,lengthY,abs(q.y));
@@ -75,7 +75,8 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
  bool frontPane=abs(N.z)>.5;
  vec2 p=vec2(frontPane?P.x:P.z,P.y);
  float clear=1.-wipe*(1.-smoothstep(.19,.325,length(P-clearSpot)));
- float wet=weather.x*clear;
+ float focus=smoothstep(.33,1.31,length(eye-P));
+ float wet=sqrt(weather.x)*clear*(.61+.39*focus);
  vec2 wetUV=p+vec2(.0031,-.0056)*(noise(p*29.)-.5);
  float wake=0.;
  vec4 drop;
@@ -84,27 +85,38 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
    // Sub-millimetre beads pinned to dust fade where a run has cleaned
    // the pane. Their contrast drops off below a pixel, preventing shimmer.
    float clearPath=1.-smoothstep(.0,.41,wake);
-   float far=1.-smoothstep(.0012,.0061,length(fwidth(p)));
-   drop+=clearPath*(beads(wetUV*32.4,time,0.)*.83+
-      beads(wetUV*64.2+41.,time,.0)*.62+(detail>=.8?beads(p*107.+4.,time,.0)*.39:vec4(0.)))*(.32+.68*far);
+   float footprint=length(fwidth(p));
+   float near=1.-smoothstep(.0012,.011,footprint);
+   float clustered= .38+.62*smoothstep(.19,.62,noise(p*vec2(4.5,2.1)));
+   // The coarse layer is resolved even from the far side of the room.
+   // Condensation between the large drops resolves as you approach.
+   vec4 layer=beads(wetUV*vec2(23.4,19.5),time,0.);
+   layer+=beads(wetUV*vec2(42.,35.2)+41.,time,.0)*(.46+.38*near);
+   if(detail>=.8)layer+=beads(p*87.+4.,time,.0)*.43*near;
+   drop+=clearPath*layer*clustered*(.56+.79*focus);
  }else{
    drop=beads(wetUV*vec2(13.1,2.7),time,1.);
-   drop+=beads(wetUV*35.4,time,0.)*.7;
+   drop+=beads(wetUV*vec2(24.6,20.8),time,0.)*.87;
  }
  float seam=frontPane?abs(fract(p.x/1.6)-.5)*1.6:abs(fract((p.x+2.515)/.95)-.5)*.95;
  float dust=noise(p*vec2(51.,3.))*noise(p*6.);
- float edge=exp(-max(0.,min(seam,min(abs(p.y-2.51),p.y-.56)))*11.);
+ float edge=exp(-max(0.,min(seam,min(abs(p.y-2.68),p.y-.56)))*11.);
  float micro=noise(p*vec2(222.,42.));
  float mist=smoothstep(.36,.82,noise(p*vec2(3.2,1.4))+.24*dust+.19*micro);
- float fog=clear*(.004+dust*.071+.043*mist+edge*(.087+.268*dust+.049*micro))*
+ float fog=clear*(.002+dust*.027+.013*mist+edge*(.028+.099*dust+.023*micro))*
       (weather.y+weather.x*.4)*(1.-smoothstep(.0,.49,wake));
  // The long traces behind old drops have a narrower specular edge.
- vec2 flow=p*vec2(37.,.93);
- flow.x+=.12*sin(flow.y*9.+floor(flow.x)*6.)+.075*sin(flow.y*31.);
- float trail=smoothstep(.43,.88,noise(vec2(floor(flow.x),flow.y+time*.115)))*
-   (1.-smoothstep(.019,.084,abs(fract(flow.x)-.5)));
- drop.x+=trail*.18;
- drop.w+=trail*.056;
+ vec2 flow=p*vec2(21.3,.83);
+ float column=floor(flow.x);
+ float h=hash(vec2(column,147.));
+ float wander=flow.y*11.+h*31.;
+ float side=fract(flow.x)-.5+.064*sin(wander)+.029*sin(wander*2.35)+.022*(micro-.5);
+ float track=smoothstep(.29,.73,noise(vec2(column,flow.y+time*.074)));
+ float channel=track*(.19+.81*h)*(1.-smoothstep(.0,.069,abs(side)));
+ drop.x+=sign(side)*channel*.38;
+ drop.w+=channel*(.041+.19*micro);
+ // A moving highlight runs along the thinning edges of older tracks.
+ drop.w+=wake*smoothstep(.37,.84,noise(p*vec2(111.,6.)+vec2(.0,time*.39)))*.163;
  float fres=square(1.-abs(dot(n,v)));
  float streak=0.;
  vec2 dir=vec2(frontPane?v.x:v.z,v.y)/max(.21,abs(dot(n,v)));
@@ -117,24 +129,31 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
  // Keep both samples inside the padding used in windowRects.
  vec2 bend=clamp(drop.xy*wet,vec2(-1.),vec2(1.))*vec2(.009,.013);
  vec3 ref=texture(mirror,st+bend).rgb;
- float k=(.152+.34*fres+.53*(1.-yard))*(1.-.52*max(v.y,0.)*yard)*float(frontPane)*(1.-dawn*.67);
- vec3 water=vec3(.49,.74,.92)*(.16+yard*.84);
+ float k=(.119+.37*fres+.568*(1.-yard))*(1.-.52*max(v.y,0.)*yard)*float(frontPane)*(1.-dawn*.67);
+ vec3 water=vec3(.41,.65,.74)*(.16+yard*.84);
  // Streaks are brightest across the lit platform fascia. Keep them out
  // in the street, so wiping the window only changes the surface water.
  if(frontPane){
-   vec2 station=p-dir*8.6;
+   vec2 station=p-dir*9.95;
    float strip=exp(-abs(station.y-1.42)*.77);
    float sign=exp(-length((station-vec2(1.84,2.1))*vec2(.26,.64)));
-   water+=power.x*(vec3(.12,.25,.32)*strip+vec3(.75,.16,.031)*sign*(1.-fixedSign));
+   water+=power.x*(vec3(.115,.34,.41)*strip+vec3(.69,.2,.031)*sign*(1.-fixedSign));
  }
- vec3 additive=ref*k+water*(fog+streak*.74*weather.x);
- vec3 highlights=water*.89+vec3(.38,.143,.044)*switched*power.w;
- additive+=wet*(drop.w*highlights*.67+.22*drop.z*ref);
- float alpha=clamp(k+fog+(.22*drop.z+.19*max(0.,drop.y))*wet,.01,.9);
+ vec3 additive=ref*k+water*(fog+streak*.79*weather.x);
+ // Drops reflect both the platform and the nearest filament on the cord.
+ float filament=abs(p.x-nearestBulb(p.x).x);
+ float nearBulb=exp(-3.2*filament-1.78*abs(p.y-bulbOrigin.y))*float(frontPane);
+ vec3 highlights=water*.75+vec3(1.,.498,.159)*(.022*switched*power.w+nearBulb*1.52*roomLight);
+ // Tiny drops focus a copy of the light. The elongated glow is strongest
+ // underneath the bulb, never in front of the blind or frame.
+ float columnLight=exp(-filament*14.2-abs(p.y-bulbOrigin.y)*2.65)*float(frontPane);
+ additive+=wet*roomLight*vec3(1.,.364,.086)*columnLight*(.048+mist*.063+drop.w*.89);
+ additive+=wet*(drop.w*highlights*1.08+.23*drop.z*ref);
+ float alpha=clamp(k+fog+(.39*drop.z+.31*max(0.,drop.y))*wet,.01,.9);
  if(refractGlass){
    vec3 through=texture(backdrop,st-bend).rgb;
    vec3 glint=texture(backdrop,st+bend*2.1).rgb;
-   additive+=wet*(glint*glint*(.68*drop.w+.192*drop.z)+through*streak*.87);
+   additive+=wet*(glint*glint*(.68*drop.w+.192*drop.z)+through*streak*.72);
    // Diffuse bright shapes in the condensation around the gasket.
    if(fog>.028){
      vec2 offset=vec2(.004,.006)*min(1.,fog*8.);

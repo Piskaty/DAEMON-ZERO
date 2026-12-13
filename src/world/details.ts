@@ -33,6 +33,20 @@ function tickets(b: Mesh) {
   );
   for (let i = 0; i < 28; i++)
     b.box(-0.017 + 0.003 * i, 0.0029, 0.003, 0.001 + 0.0015 * Math.sin(i * 9) ** 2, 0.0002, 0.011, rubber);
+  // Folded night service leaflet on top of a yellow carbon copy.
+  b.at(desk(-0.706, 0.8, 0.357), deskAngle + 0.105);
+  b.box(-0.004, 0.0007, 0.008, 0.158, 0.0014, 0.194, 0xc29557, M.Cloth);
+  const [u0, v0, u1, v1] = b.atlas.tile('@NIGHTMAP') as [number, number, number, number];
+  for (let i = 0; i < 4; i++) {
+    const fold = (j: number, side: number): Vec => [-0.08 + j * 0.04, 0.002 + (j % 2) * 0.003, side * 0.089];
+    const du = (u1 - u0) / 4;
+    b.quad(fold(i, 1), fold(i + 1, 1), fold(i + 1, -1), fold(i, -1), 0xf6eac9, M.Print, Fx.None, [
+      u0 + du * i,
+      v0,
+      u0 + du * (i + 1),
+      v1,
+    ]);
+  }
   b.at(origin, deskAngle);
   // A spring clip and a brass propelling pencil.
   b.wire(
@@ -235,8 +249,8 @@ function fittings(b: Mesh) {
   for (let i = 0; i < 5; i++) {
     const x = (i - 2) * 1.6;
     for (const s of [-1, 1]) {
-      b.box(x + 0.758 * s, 1.586, 0.023, 0.013, 1.893, 0.035, rubber, M.Leather);
-      b.box(x + 0.743 * s, 1.586, 0.013, 0.017, 1.893, 0.033, alloy, M.Steel);
+      b.box(x + 0.758 * s, 1.672, 0.023, 0.013, 2.065, 0.035, rubber, M.Leather);
+      b.box(x + 0.743 * s, 1.672, 0.013, 0.017, 2.065, 0.033, alloy, M.Steel);
     }
     const a = x + 0.21;
     b.box(a, 0.618, 0.099, 0.211, 0.059, 0.028, paint, M.Steel, 0.005);

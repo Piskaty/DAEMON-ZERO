@@ -91,9 +91,9 @@ export class TuiCompositor {
     this.skipTitle = !!opts?.skipBoot;
     this.world = new Walk(this.game);
     this.display = new GameDisplay(stageEl, (reason) => {
-      if (this.menu.screen || reason === 'fullscreen') return;
-      if (this.canPause()) this.menu.settings(true);
-      else if (this.world.canCapture) this.game.night.bearing = -1;
+      if (reason === 'fullscreen') return;
+      if (!this.menu.screen && this.canPause()) this.menu.settings(true);
+      else this.input.press('Escape');
     });
     this.menu = new GameMenu(this.game, this.display, stageEl, this.menuChanged);
     this.scenes = new NightCanvas(this.game.night);
@@ -241,8 +241,9 @@ export class TuiCompositor {
 
   private beforeKey = (event: KeyboardEvent): boolean => {
     const { key, repeat } = event;
-    // A separate physical key also works on browsers that reserve Escape.
-    if (key === 'F10' && !event.shiftKey && !event.isComposing) {
+    // These are game commands. Never dispatch a physical Escape to the browser.
+    const back = key === 'F10' || (event.ctrlKey && key === '[');
+    if (back && !event.shiftKey && !event.altKey && !event.metaKey && !event.isComposing) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!repeat) this.input.press('Escape');
@@ -253,9 +254,13 @@ export class TuiCompositor {
       if (!repeat) void this.display.toggleFull();
       return true;
     }
-    if (key === 'Escape' && event.isTrusted && this.display.justExited) {
+    if (key === 'Escape' && event.isTrusted && !event.isComposing &&
+        (this.display.full || this.display.locked || this.display.justExited)) {
+      // Wait for a possible native exit even inside an interaction. Otherwise
+      // one physical key can dismiss the detail AND open the pause screen.
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (!repeat && !this.display.justExited) this.display.gameEscape();
       return true;
     }
     if (this.menu.key(event)) return true;
@@ -263,10 +268,7 @@ export class TuiCompositor {
     if ((key === 'Escape' && this.canPause()) || key === 'Pause' || (key === 'F1' && this.world.active)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!repeat) {
-        if (key === 'Escape' && event.isTrusted && this.display.full) this.display.gameEscape();
-        else this.menu.settings();
-      }
+      if (!repeat) this.menu.settings();
       return true;
     }
     if (key.toLowerCase() === 'p' && this.world.canCapture && !event.ctrlKey && !event.altKey && !event.metaKey) {
@@ -337,6 +339,18 @@ export class TuiCompositor {
       return clientToCell(this.metrics, ev.clientX - rect.left, ev.clientY - rect.top);
     };
 
+    // Capture before the canvas menu consumes pointerdown. Use the same
+    // path for a held mouse, a terminal popup and a keyboard-only player.
+    const onBack = (e: PointerEvent) => {
+      if (this.touch.enabled || e.pointerType !== 'mouse' || e.button !== 2 || e.shiftKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.input.press('Escape');
+    };
+    const onContextMenu = (e: MouseEvent) => {
+      if (!this.touch.enabled && !e.shiftKey) e.preventDefault();
+    };
+
     const onMouseDown = (e: MouseEvent) => {
       if (this.touch.enabled || this.menu.screen || e.button !== 0) return;
       if (this.captureWanted && !this.display.locked && !this.display.denied) {
@@ -398,12 +412,16 @@ export class TuiCompositor {
       }
     };
 
+    this.stageEl.addEventListener('pointerdown', onBack, true);
+    this.stageEl.addEventListener('contextmenu', onContextMenu);
     this.stageEl.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
     this.stageEl.addEventListener('wheel', onWheel, { passive: false });
 
     return () => {
+      this.stageEl.removeEventListener('pointerdown', onBack, true);
+      this.stageEl.removeEventListener('contextmenu', onContextMenu);
       this.stageEl.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);

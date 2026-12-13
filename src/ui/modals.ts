@@ -526,7 +526,7 @@ function renderPaletteModal(
     drawScrollbar(fb, col + w - 2, listTop, listH, scrollStart, listH, items.length, BG.SURFACE);
   }
 
-  if (h >= 10) fb.drawText(col + 2, row + h - 2, '↑/↓ Navigate   Enter Select   Esc Cancel   Type to filter themes & ops', FG.MUTED, BG.SURFACE, ATTR_DIM, w - 4);
+  if (h >= 10) fb.drawText(col + 2, row + h - 2, '↑/↓ Navigate   Enter Select   F10 Cancel   Type to filter themes & ops', FG.MUTED, BG.SURFACE, ATTR_DIM, w - 4);
 }
 
 function renderCrtModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
@@ -622,7 +622,7 @@ function renderCrtModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameE
     game.onBackendRequested?.(next);
   });
 
-  fb.drawText(col + 3, row + h - 3, '↑/↓ Select  ←/→ Slide  Enter Toggle  Esc Close', FG.MUTED, BG.SURFACE, ATTR_DIM, w - 6);
+  fb.drawText(col + 3, row + h - 3, '↑/↓ Select  ←/→ Slide  Enter Toggle  F10 Close', FG.MUTED, BG.SURFACE, ATTR_DIM, w - 6);
   const closeBtn = ' [CLOSE] ';
   fb.drawText(col + w - closeBtn.length - 3, row + h - 2, closeBtn, FG.INVERT_FG, BG.ACCENT, ATTR_BOLD);
   hits.register({
@@ -828,7 +828,7 @@ function renderMusicModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Gam
   fb.drawText(
     col + 3,
     row + h - 2,
-    '1/2/3 Style  ↑/↓ Row  ←/→ Slide  Space Play  Esc Close',
+    '1/2/3 Style  ↑/↓ Row  ←/→ Slide  Space Play  F10 Close',
     FG.MUTED,
     BG.SURFACE,
     ATTR_DIM,
@@ -982,7 +982,7 @@ function renderMissionsModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: 
   });
 
   if (col + w - 28 > sbCol + sandboxBtn.length + 1) {
-    fb.drawText(col + w - 28, footRow, 'Enter: Launch   Esc: Close', FG.MUTED, BG.SURFACE, ATTR_DIM);
+    fb.drawText(col + w - 28, footRow, 'Enter: Launch   F10: Close', FG.MUTED, BG.SURFACE, ATTR_DIM);
   }
 }
 
@@ -1040,7 +1040,7 @@ function renderContractsModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game:
     }
   });
 
-  fb.drawText(col + 3, row + h - 2, '↑/↓ Select   Enter Launch Contract   Esc Close', FG.MUTED, BG.SURFACE, ATTR_DIM);
+  fb.drawText(col + 3, row + h - 2, '↑/↓ Select   Enter Launch Contract   F10 Close', FG.MUTED, BG.SURFACE, ATTR_DIM);
 }
 
 function renderHelpModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: GameEngine): void {
@@ -1101,7 +1101,7 @@ function renderHelpModal(fb: AsciiFramebuffer, hits: HitTestRegistry, game: Game
   });
   if (maxScroll > 0) fb.drawText(col + 3, row + h - 2, '↑/↓ Scroll', FG.MUTED, BG.SURFACE);
 
-  const closeBtn = ' [CLOSE (Esc)] ';
+  const closeBtn = ' [CLOSE (F10)] ';
   fb.drawText(col + w - closeBtn.length - 3, row + h - 2, closeBtn, FG.INVERT_FG, BG.ACCENT, ATTR_BOLD);
   hits.register({
     id: 'help:close',

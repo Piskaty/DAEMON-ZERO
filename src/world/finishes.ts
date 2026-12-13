@@ -33,16 +33,46 @@ void grain(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPo
  base*=vec3(1.01,1.,.98);
  base+=vec3(.11,.061,.024)*scratch;
  slope+=(pores.rg-.5)*.39+(dust.rg-.5)*.13;
- slope.y+=sign(heart)*split*.24;
+ slope.y+=sign(heart)*split*.106*(1.-smoothstep(.001,.005,aa));
  rough+=.19*(dust.b-.51)+.22*(scuff.a-.32)+.28*scratch+.17*split;
  if(top){
    // Wrists polish a shallow arc at the front of the desk. A missing
    // strip of finish near the mouse exposes paler, less reflective wood.
    float rubbed=smoothstep(.276,.495,a.y+.081*wave)*(1.-smoothstep(.59,.87,abs(a.x)));
    float wear=(1.-smoothstep(.003,.023,.497-a.y+.012*wave))*smoothstep(.34,.62,scuff.a+pores.b*.43);
-   base*=vec3(.69,.77,.83);
+   base*=vec3(.91,.934,.95);
    base+=vec3(.096,.056,.021)*wear;
-   rough=mix(rough,.185+.24*scuff.a+.11*wave,.45+.44*rubbed)+.31*wear;
+   rough=mix(rough,.167+.24*scuff.a+.101*wave,.45+.44*rubbed)+.31*wear;
+ }
+ // Clouding in the shellac, dry fibres and scratches cut across lamellae
+ // at three scales. Break the specular lobe up with the grain, not the
+ // pixel grid. Keep the worktop slightly more polished than the sill.
+ if(mat==13||top||P.z< -2.59){
+   vec4 fibres=texture(materials,vec3(a*vec2(.73,7.9),1.));
+   float patchy=texture(materials,vec3(a*vec2(.82,2.1)+id,4.)).b;
+   float cut=texture(materials,vec3(a*vec2(1.38,4.93),2.)).b;
+   float wear=smoothstep(.55,.661,cut+.27*(fibres.b-.5));
+   float dry=smoothstep(.412,.588,patchy+.32*(grainMap.b-.5));
+   float pores=smoothstep(.48,.65,fibres.b);
+   // Tool marks on old boards are broader than the grain, with short
+   // torn sections and abrupt changes of depth where the lacquer wore off.
+   float relief=noise(a*vec2(23.,147.)+id)-.5;
+   float chip=noise(a*vec2(91.,126.)-.5)-.5;
+   float coverage=1.-smoothstep(.007,.023,fwidth(a.y));
+   rough+=.21*chip*coverage;
+   slope+=vec2(.073*chip,.152*relief)*coverage;
+   float dark=mat==13?.59:.91;
+   base*=dark*(.69+.38*dry+.42*pores+(.39*relief+.4*chip)*coverage);
+   base+=vec3(.104,.063,.027)*wear;
+   // Long grooves survive even where individual pores disappear.
+   slope+=vec2(.31,.71)*(fibres.rg-.5)+vec2(.031,.122)*wave;
+   rough=mix(rough,.135+.16*dry+.11*pores+.13*wear,.83);
+ }else if(abs(P.y-.76)<.04 && abs(deskPos.y-.5)<.016){
+   float edge=abs(P.y-.76);
+   float wear=smoothstep(.02,.038,edge+.016*(dust.b-.51))*smoothstep(.44,.67,scuff.b);
+   float dent=smoothstep(.668,.741,noise(a*vec2(74.,114.)))*smoothstep(.5,.71,scuff.a+pores.b*.21);
+   base=mix(base,vec3(.68,.35,.148),max(wear,.68*dent));
+   rough+=.18*wear;
  }
 }
 void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 paint){
@@ -104,6 +134,14 @@ void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 pa
  }else{
    // Orange peel on powder coating and moulded ABS.
    base*=vec3(1.,.98,.93)+.17*(sand.b-.5);
+   // Speckled oxidation on the old monitor housing and radiator enamel.
+   if(C.r>.34){
+     float pores=texture(materials,vec3(a*3.1,4.)).b;
+     float pit=smoothstep(.55,.681,pores+.53*(sand.b-.5)+.19*(paint.a-.31));
+     float smudge=smoothstep(.38,.62,paint.b+.62*(grease-.5));
+     base*=vec3(1.,.962,.893)*(.82+.25*smudge-.69*pit);
+     rough+=.23*pit+.14*(smudge-.5);
+   }
    slope*=.69;
  }
 }
@@ -145,7 +183,7 @@ void woven(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPo
    float path=exp(-square((rug.y-.61)*5.));
    float worn=.59*nap+.22*fibre.b+.23*path;
    base=mix(dye*dye,base,.16+.55*smoothstep(.57,.84,worn));
-   base*=.69+.69*nap+.64*(fibre.b-.5);
+   base*=vec3(1.16,.83,.68)*(.62+.76*nap+.93*(fibre.b-.5));
    rough-=.14*path;
  }
 }

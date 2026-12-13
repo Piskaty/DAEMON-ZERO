@@ -1,5 +1,5 @@
 import { Mesh, M, Fx } from './mesh';
-import { type Vec, random, add, lantern } from './space';
+import { type Vec, random, add, lantern, filament } from './space';
 
 const brass = 0xb48142,
   ink = 0x1d2829,
@@ -41,30 +41,38 @@ function bedside(b: Mesh) {
 
 // A length of salvage bulbs clipped under the top rail. Cables are anchored
 // to the mullions. Leave the story windows and blind control unobstructed.
-function tungsten(b: Mesh) {
+export function tungsten(b: Mesh, halos = false) {
   const point = (x: number, t: number): Vec => [
     x + t * 1.6,
-    2.562 - 0.167 * 4 * t * (1 - t),
+    2.795 - 0.149 * 4 * t * (1 - t),
     -2.721 + 0.046 * Math.sin(Math.PI * t),
   ];
   for (let i = 0; i < 5; i++) {
     const x = -4 + i * 1.6;
-    b.curve(point(x, 0), [x + 0.8, 2.228, -2.628], point(x, 1), 0.0052, ink, M.Leather, 12);
-    b.rod([x, 2.56, -2.914], [x, 2.56, -2.7], 0.009, brass, M.Steel, 6);
-    for (const t of [0.22, 0.74]) {
+    if (!halos) {
+      b.curve(point(x, 0), [x + 0.8, 2.497, -2.628], point(x, 1), 0.0052, ink, M.Leather, 12);
+      b.rod([x, 2.795, -2.914], [x, 2.795, -2.7], 0.009, brass, M.Steel, 6);
+    }
+    for (const socket of [0, 1]) {
+      const t = (filament.first + (i * 2 + socket) * filament.step - x) / 1.6;
       const [x0, y, z] = point(x, t);
+      if (halos) {
+        b.plate([x0, y - 0.077, z + 0.032], 0.55, 0.55, 0xff8631, M.Halo, Fx.String);
+        continue;
+      }
       b.rod([x0, y + 0.004, z], [x0, y - 0.048, z], 0.012, ink, M.Enamel, 8);
       b.rod([x0, y - 0.032, z], [x0, y - 0.049, z], 0.014, brass, M.Steel, 8);
       b.lathe(
-        [x0, y - 0.091, z],
+        [x0, y - 0.103, z],
         [x0, y - 0.046, z],
         [
           [0, 0.003],
-          [0.15, 0.016],
-          [0.48, 0.018],
+          [0.12, 0.015],
+          [0.33, 0.021],
+          [0.55, 0.021],
           [1, 0.009],
         ],
-        0xffb35d,
+        0xff9c42,
         M.Light,
         12,
         Fx.String,

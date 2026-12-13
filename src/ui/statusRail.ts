@@ -22,7 +22,7 @@ export function renderStatusRail(
       const cCol = Math.min(col + w - 2, col + 2 + game.exInput.length);
       fb.setCell(cCol, exRow, 0x2588, FG.ACCENT, BG.ELEVATED, ATTR_NONE, true);
     }
-    const hint = 'Enter: run  Esc: cancel  (:music :theme :crt :missions :contracts :vim :hint)';
+    const hint = 'Enter: run  F10: cancel  (:music :theme :crt :missions :contracts :vim :hint)';
     if (w > game.exInput.length + hint.length + 6) {
       fb.drawText(col + w - hint.length - 1, exRow, hint, FG.MUTED, BG.ELEVATED);
     }

@@ -141,7 +141,13 @@ export class NightCanvas {
       u.button('audio', w - 26, 0, g.save.soundMuted ? 'SFX OFF' : '♪ Sound', () => g.toggleSound(), {
         fg: g.save.soundMuted ? FG.MUTED : FG.CYAN,
       });
-      u.button('desk', w - 16, 0, 'Esc Terminal', () => n.open('desk'), { width: 15 });
+      const desk =
+        n.view === 'room'
+          ? 'F3 Terminal'
+          : n.view === 'signal' || n.view === 'handset'
+            ? 'Terminal'
+            : 'F10 Terminal';
+      u.button('desk', w - 16, 0, desk, () => n.open('desk'), { width: 15 });
     } else u.text(2, 0, 'DAEMON://ZERO   /   TRANSMISSION RECEIVED', FG.GREEN);
     fb.drawRule(0, 1, w, FG.BORDER);
     const op = `${n.story ? 'ACT ' + g.mission.act + ' / ' + pad(n.op) : 'EXTRA'}  ${g.mission.codeName}`;
@@ -167,7 +173,7 @@ export class NightCanvas {
     fb.drawRule(0, h - 2, w, FG.BORDER);
     fb.fillRect(0, h - 1, w, 1, BG.STATUS_BG);
     const keys = n.resolution
-      ? 'Enter Next operation    Esc Stay in terminal'
+      ? 'Enter Next operation    F10 Stay in terminal'
       : 'Tab / arrows Select   Enter Use   M Campaign';
     u.text(2, h - 1, keys, FG.MUTED);
     const rightLabel = n.resolution

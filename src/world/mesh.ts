@@ -30,6 +30,7 @@ export const enum M {
   Sky,
   Shade,
   Motes,
+  Cabin,
 }
 export const enum Fx {
   None,
@@ -94,6 +95,8 @@ export const enum Fx {
   Visitor,
   Sleeve,
   PourSleeve,
+  SideBlind,
+  ChairBase,
 }
 export const stride = 13;
 // CPU and GPU agree on these dimensions for every quality tier.
@@ -260,20 +263,35 @@ export class Mesh {
     }
   }
   rod(a: Vec, b: Vec, r: number, c: number, m = M.Steel, n = 10, f = this.fx) {
-    this.lathe(
-      a,
-      b,
-      [
-        [0, 0],
-        [0, r],
-        [1, r],
-        [1, 0],
-      ],
-      c,
-      m,
-      n,
-      f,
+    // Tessellate each convex end from its rim. Revolving two zero-radius
+    // rings used to allocate two extra quads per side, half degenerate.
+    const axis = unit(sub(b, a));
+    const u = unit(cross(axis, Math.abs(axis[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+    const v = cross(axis, u);
+    const normal = Array.from({ length: n }, (_, i) =>
+      add(scale(u, Math.cos((tau * i) / n)), scale(v, Math.sin((tau * i) / n))),
     );
+    const lo = normal.map((p) => add(a, scale(p, r)));
+    const hi = normal.map((p) => add(b, scale(p, r)));
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      this.quad(
+        lo[i]!,
+        lo[j]!,
+        hi[j]!,
+        hi[i]!,
+        c,
+        m,
+        f,
+        [i / n, 0, (i + 1) / n, 1],
+        [normal[i]!, normal[j]!, normal[j]!, normal[i]!],
+      );
+    }
+    for (let i = 1; i < n - 1; i += 2) {
+      const j = Math.min(i + 2, n - 1);
+      this.quad(lo[0]!, lo[j]!, lo[i + 1]!, lo[i]!, c, m, f);
+      this.quad(hi[0]!, hi[i]!, hi[i + 1]!, hi[j]!, c, m, f);
+    }
   }
   wire(points: Vec[], r: number, c: number, m = M.Steel, n = 7) {
     // Transport a ring along the centreline. Adjacent spans share the
@@ -379,6 +397,31 @@ export class Atlas {
     const poster = id.startsWith('@');
     ctx.fillStyle = poster ? '#d9c9a2' : '#10181b';
     ctx.fillRect(0, 0, 248, 120);
+    if (title === 'SERVICE SUSPENDED') {
+      // A single line of 5 by 7 amber cells. Paint the gaps into the
+      // atlas so its mip chain integrates them cleanly at a distance.
+      const cells: Record<string, number[]> = {
+        S: [14, 17, 16, 14, 1, 17, 14],
+        E: [31, 16, 16, 30, 16, 16, 31],
+        R: [30, 17, 17, 30, 20, 18, 17],
+        V: [17, 17, 17, 17, 10, 10, 4],
+        I: [14, 4, 4, 4, 4, 4, 14],
+        C: [14, 17, 16, 16, 16, 17, 14],
+        U: [17, 17, 17, 17, 17, 17, 14],
+        P: [30, 17, 17, 30, 16, 16, 16],
+        N: [17, 25, 25, 21, 19, 19, 17],
+        D: [30, 17, 17, 17, 17, 17, 30],
+      };
+      ctx.fillStyle = '#fff';
+      Array.from(title).forEach((letter, i) => {
+        cells[letter]?.forEach((row, j) => {
+          for (let k = 0; k < 5; k++)
+            if (row & (16 >> k)) ctx.fillRect(13 + (i * 6 + k) * 2.2, 29 + j * 9, 2, 7.4);
+        });
+      });
+      ctx.restore();
+      return uv;
+    }
     if (poster) {
       ctx.fillStyle = '#bd5033';
       ctx.beginPath();

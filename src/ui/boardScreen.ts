@@ -277,7 +277,7 @@ export class BoardScreen {
         done ? FG.GREEN : FG.BODY,
       );
     }
-    u.button('return', x, end - 3, 'Esc  Back to terminal', () => n.open('desk'), {
+    u.button('return', x, end - 3, 'F10  Back to terminal', () => n.open('desk'), {
       width: rw,
       primary: true,
     });

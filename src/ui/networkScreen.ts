@@ -401,7 +401,7 @@ export class NetworkScreen {
         u.text(p.x + 17, y, readings[i]!, FG.YELLOW);
         u.para(p.x + 28, y, p.w - 28, 2, site.detail);
       }
-      u.text(p.x, p.y + 19, '1–5  Return to 4B     Esc  Back to routes', FG.MUTED);
+      u.text(p.x, p.y + 19, '1–5  Return to 4B     F10  Back to routes', FG.MUTED);
     }
     if (this.history) {
       const p = u.popup(58, hist.length + 6, 'REVISIT  /  ' + selected, () => (this.history = false));

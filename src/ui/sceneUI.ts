@@ -214,7 +214,7 @@ export class SceneUI {
     this.fb.scene = null;
     this.fb.fillRect(x - 1, y - 1, w + 2, h + 2, BG.VOID);
     this.box(x, y, w, h, title, FG.ACCENT, FG.ACCENT);
-    this.button('close', x + w - 10, y, 'Esc ×', back);
+    this.button('close', x + w - 10, y, 'F10 ×', back);
     return { x: x + 2, y: y + 2, w: w - 4, h: h - 4 };
   }
   edit(id: string) {

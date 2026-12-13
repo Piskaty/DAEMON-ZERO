@@ -1,12 +1,30 @@
 import { describe, it, expect, vi } from 'vitest';
 import { buffers, buildScene } from '../world/build';
+import { blocks } from '../world/district';
+import { room } from '../world/room';
 import { speakerReturn } from '../world/desk';
 import { Atlas, Mesh, M, Fx, stride, tileSize, layers, voxels } from '../world/mesh';
 import { bakeVolume } from '../world/irradiance';
 import { makeMaterials } from '../world/materials';
 import { Preparation } from '../world/prepare';
-import { FramePacing } from '../world/pacing';
-import { start, desk, deskAngle, range, rotate, speakerTravel } from '../world/space';
+import { FramePacing, sceneScale } from '../world/pacing';
+import {
+  type Vec,
+  bearings,
+  blinds,
+  bounds,
+  cross,
+  desk,
+  deskAngle,
+  lamp,
+  range,
+  ray,
+  rotate,
+  speakerTravel,
+  start,
+  sub,
+  tv,
+} from '../world/space';
 import { pixels, windowRects } from '../world/visibility';
 
 describe('4B graphics preparation', () => {
@@ -42,6 +60,26 @@ describe('4B graphics preparation', () => {
     expect(pin).toBeGreaterThan(1.0135);
     expect(loosePin).toBeLessThan(1.006);
     expect(far).toBeCloseTo(1.177, 4);
+  });
+  it.each([5, 6, 11, 24])('closes both ends of a %i-sided rod with the right area and winding', (n) => {
+    const mesh = new Mesh(new Atlas(false));
+    mesh.rod([0, 0, 0], [0, 1, 0], 1, 0, M.Steel, n);
+    const area = [0, 0];
+    const quad = 4 * stride;
+    expect(mesh.data.length / quad).toBe(n + 2 * Math.ceil((n - 2) / 2));
+    for (let i = n * quad; i < mesh.data.length; i += quad) {
+      const p = (j: number) => mesh.data.slice(i + j * stride, i + j * stride + 3) as Vec;
+      const side = p(0)[1];
+      const normal = side === 1 ? 1 : -1;
+      expect(mesh.data[i + 4]).toBeCloseTo(normal);
+      for (const j of [1, 2]) {
+        const signed = cross(sub(p(j), p(0)), sub(p(j + 1), p(0)))[1] * normal;
+        expect(signed).toBeGreaterThanOrEqual(0);
+        area[side] = area[side]! + signed / 2;
+      }
+    }
+    const expected = (n * Math.sin((2 * Math.PI) / n)) / 2;
+    for (const cap of area) expect(cap).toBeCloseTo(expected, 7);
   });
   it('joins the surface and normals across a pipe elbow without internal caps', () => {
     const b = new Mesh(new Atlas(false));
@@ -89,18 +127,41 @@ describe('4B graphics preparation', () => {
     const max = scene.indices.reduce((m, n) => Math.max(m, n), 0);
     expect((max + 1) * 28).toBe(scene.vertices.byteLength);
     const packed = new Uint8Array(scene.vertices);
+    const xyz = new Float32Array(scene.vertices);
+    const display: Vec[] = [];
     let firstVisitor = Infinity,
       lastVisitor = -1;
+    const cabins = new Map<number, number>();
     let tube = 0,
       live = 0;
     for (let i = 0; i < packed.length; i += 28) {
       if (packed[i + 15] === M.Tube && packed[i + 27] === Fx.Computer) tube++;
       if (packed[i + 15] === M.Graph) live++;
+      if (packed[i + 15] === M.Cabin) {
+        const fx = packed[i + 27]!;
+        cabins.set(fx, (cabins.get(fx) ?? 0) + 1);
+      }
+      if (packed[i + 27] === Fx.SignB) display.push(Array.from(xyz.subarray(i / 4, i / 4 + 3)) as Vec);
       if (packed[i + 27] === Fx.Visitor) {
         firstVisitor = Math.min(firstVisitor, i / 28);
         lastVisitor = i / 28;
       }
     }
+    // Project the four corners of the real sign onto the window. Leave
+    // room for the rubber gasket along each side of the centre pane.
+    const eye = start().eye;
+    expect(display).toHaveLength(4);
+    for (const p of display) {
+      const [x, y, z] = sub(p, eye);
+      const t = (-3.012 - eye[2]) / z;
+      expect(Math.abs(eye[0] + x * t)).toBeLessThan(0.74);
+      expect(eye[1] + y * t).toBeLessThan(blinds.top - blinds.spacing * (blinds.count - 1));
+    }
+    // Four cars with five windows and two vestibules each. The doors
+    // have independent panes that reveal the stationary openings.
+    expect(cabins.get(Fx.Train)).toBe(4 * 7 * 4);
+    expect(cabins.get(Fx.Doors)).toBe(4 * 2 * 4);
+    expect(cabins.get(Fx.LeftDoor)).toBe(4 * 2 * 4);
     expect(tube).toBe(32 * 20 * 4);
     expect(live).toBe(4);
     expect(lastVisitor).toBeGreaterThan(firstVisitor);
@@ -169,6 +230,40 @@ describe('4B graphics preparation', () => {
 });
 
 describe('4B rendering budget', () => {
+  it('keeps the story sight lines above or beside the new roof parapets', () => {
+    const eye: Vec = [0.1, 1.52, -2.67];
+    for (const [x, z, width, top, depth] of blocks) {
+      const house = bounds([x, (top - 13) / 2, z - depth / 2], [width + 0.19, top + 13.24, depth + 0.25]);
+      for (const { point, name } of bearings)
+        expect(ray(eye, sub(point, eye), house), name).toBeGreaterThan(1);
+    }
+  });
+  it('keeps the sill plants off both sets of moving blinds', () => {
+    const mesh = new Mesh(new Atlas(false));
+    room(mesh);
+    let far = 0,
+      right = 0,
+      leaves = 0;
+    for (let i = 0; i < mesh.data.length; i += stride) {
+      if (mesh.data[i + 11] !== M.Leaf) continue;
+      leaves++;
+      right = Math.max(right, mesh.data[i]!);
+      far = Math.max(far, -mesh.data[i + 2]!);
+    }
+    expect(leaves).toBeGreaterThan(0);
+    expect(far).toBeLessThan(3 - blinds.drop - 0.051);
+    expect(right).toBeLessThan(4 - blinds.drop - 0.051);
+  });
+  it('frames both the tube and lamp on a portrait phone without moving the player', () => {
+    const aspect = 390 / 844;
+    const pose = start(aspect);
+    expect(pose.eye).toEqual(start().eye);
+    const halfAngle = Math.atan(aspect * Math.tan(Math.PI / 6));
+    for (const point of [tv, lamp]) {
+      const [x, , z] = sub(point, pose.eye);
+      expect(Math.abs(Math.atan2(x, -z) - pose.yaw)).toBeLessThan(halfAngle);
+    }
+  });
   it('sees both panes at spawn, only the wrap from its side and neither behind the camera', () => {
     const pose = start();
     const opening = windowRects(pose, 1.6, 16 / 9);
@@ -193,6 +288,20 @@ describe('4B rendering budget', () => {
       }
     }
     expect(pixels([0.125, 0.125, 0.875, 0.875], 10, 10)).toEqual([1, 1, 8, 8]);
+  });
+  it('bounds extra samples and preserves economy, adaptive fallback and native CRT pixels', () => {
+    const scale = (quality: 'off' | 'fxaa' | 'high', base = 1, focus = 0) =>
+      sceneScale(quality, base, focus, 1920, 1080, 4096);
+    expect(scale('off')).toBe(1);
+    expect(scale('fxaa')).toBe(1);
+    expect(scale('high')).toBeCloseTo(1.33);
+    expect(scale('high', 0.89)).toBeGreaterThan(1);
+    expect(scale('high', 0.7)).toBe(0.7);
+    expect(scale('high', 0.56)).toBe(0.56);
+    expect(scale('high', 0.89, 0.1)).toBe(1);
+    expect(scale('high', 1, 1)).toBe(1);
+    expect(sceneScale('high', 1, 0, 3840, 2160, 8192)).toBe(1);
+    expect(sceneScale('high', 1, 0, 1920, 1080, 2048) * 1920).toBeLessThanOrEqual(2048);
   });
   it('ignores a single hitch, scales back on sustained load and recovers within the manual cap', () => {
     const pace = new FramePacing();

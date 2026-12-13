@@ -2,6 +2,7 @@ import { sink, stoveDetails } from './galley';
 import { hand } from './hands';
 import { Mesh, M, Fx } from './mesh';
 import { plant } from './room';
+import { tungsten } from './practicals';
 import { type Vec, random, desk, unit, sub, cross } from './space';
 
 const wood = 0x77482e,
@@ -580,6 +581,7 @@ export function furnishings(b: Mesh) {
   hand(b, false);
 }
 export function translucent(b: Mesh) {
+  tungsten(b, true);
   const dust = random(0xd057);
   for (let i = 0; i < 88; i++) {
     const r = 0.0027 + dust() * 0.0021;
@@ -608,5 +610,5 @@ export function translucent(b: Mesh) {
   b.plate([0, 0.0013, 0], 0.121, 0.121, 0x54311b, M.Shadow, Fx.Slip, [0, 0, 1, 1], [1, 0, 0], [0, 0, -1]);
   b.plate([0, 0.0014, 0], 0.114, 0.114, 0x432217, M.Shadow, Fx.Glow, [0, 0, 1, 1], [1, 0, 0], [0, 0, -1]);
   for (let i = -5; i < 8; i++) b.plate([i * 7, -8.7, -4.59], 3.24, 3.24, 0xff9f65, M.Halo, Fx.Street);
-  b.plate([2.3, 2.284, -12.68], 9.26, 3.129, 0xff5933, M.Halo, Fx.SignB);
+
 }

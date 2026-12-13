@@ -11,12 +11,28 @@ export type Order = 'homes' | 'rail';
 export type Phase =
   'idle' | 'compare' | 'armed' | 'wave' | 'dark' | 'recover' | 'held' | 'restored' | 'retained';
 export const stations = ['Deck  /  Night tapes', 'WNY  /  Upstairs', 'Metro East  /  Dispatch', 'Off'];
+export const antialiasModes = ['off', 'fxaa', 'high'] as const;
+export type Antialias = (typeof antialiasModes)[number];
+export const blindPositions = ['OPEN', 'HALF', 'CLOSED'] as const;
+
+export function adjustBlinds(s: Flat, direction = 1) {
+  const index = (Math.round(s.blinds * 2) + direction + blindPositions.length) % blindPositions.length;
+  s.blinds = index / 2;
+  return blindPositions[index]!;
+}
+
+export function adjustLight(s: Flat, direction: number) {
+  s.roomLight = clamp(s.roomLight + direction * 10, 0, 100);
+}
+
 export function apartment() {
   return {
     time: 0,
-    rail: 0,
+    // The first service is already rolling into Metro East at 02:14.
+    rail: 4.8,
     seed: 417,
     lamp: true,
+    roomLight: 100,
     blinds: 0,
     radio: 0,
     phones: false,
@@ -37,6 +53,7 @@ export function apartment() {
     dot: true,
     capture: true,
     economy: false,
+    antialias: 'fxaa' as Antialias,
     sensitivity: 1,
     fov: 60,
     instant: false,
@@ -78,6 +95,8 @@ export function normalizeFlat(raw: unknown) {
   s.time = Math.max(0, s.time);
   s.rail = num('rail', 0, 63) % 63;
   s.seed = Math.floor(num('seed', 1, 99999));
+  s.roomLight = Math.round(num('roomLight', 0, 100));
+  if (antialiasModes.some((mode) => mode === r.antialias)) s.antialias = r.antialias as Antialias;
   s.blinds = num('blinds', 0, 1);
   s.radio = Math.floor(num('radio', 0, 3));
   s.sips = Math.floor(num('sips', 0, 4));
@@ -107,7 +126,7 @@ export function climate(seed: number, t: number) {
     const rng = random(seed + Math.imul(k, 2874931)),
       v = rng();
     return [
-      v < 0.09 ? 0.035 : v > 0.93 ? 1 : 0.53 + rng() * 0.426,
+      v < 0.09 ? 0.035 : v > 0.93 ? 1 : 0.73 + rng() * 0.24,
       0.47 + rng() * 0.513,
       (rng() - 0.5) * 0.49,
     ] as Vec;

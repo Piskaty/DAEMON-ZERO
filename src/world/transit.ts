@@ -39,7 +39,7 @@ export function eastLine(b: Mesh) {
     const x = i * 4 - 10;
     b.box(x, 1.715, -13.216, 3.72, 0.083, 0.452, silver, M.Steel);
     b.box(x, 1.443, -13.063, 3.52, 0.234, 0.204, coal, M.Steel);
-    b.box(x, 1.36, -12.95, 2.96, 0.053, 0.061, 0xa2f9fa, M.Light);
+    b.box(x, 1.36, -12.95, 2.62, 0.079, 0.061, 0x74f4f4, M.Light);
     b.box(x, -1.778, -13.24, 4, 0.037, 0.24, brass, M.Enamel);
     b.box(x, -0.048, -14.85, 0.337, 3.1, 0.307, steel, M.Steel);
     for (const d of [-1, 1]) {
@@ -151,116 +151,5 @@ export function carriage(b: Mesh, x: number, i: number) {
   for (const j of [-3, -1, 0, 1, 3]) {
     b.box(x + j, -0.622, -10.316, 0.806, 0.026, 0.043, coal);
     b.box(x + j + 0.28, -0.85, -10.314, 0.024, 0.748, 0.038, steel);
-    if ((i + j) % 3 === 0) {
-      // A hanging strap silhouetted in the empty windows.
-      const rail = x + j - 0.239;
-      b.wire(
-        [
-          [rail, -0.51, -10.297],
-          [rail, -0.755, -10.297],
-          [rail - 0.047, -0.813, -10.297],
-          [rail - 0.04, -0.83, -10.297],
-          [rail + 0.04, -0.83, -10.297],
-          [rail + 0.047, -0.813, -10.297],
-          [rail, -0.755, -10.297],
-        ],
-        0.009,
-        steel,
-        M.Leather,
-        5,
-      );
-    }
-    if ((i * 3 + j + 6) % 4 === 0) continue;
-    const variant = Math.cos(76 * i + 13 * j);
-    const px = x + j + 0.159 * Math.sin(j + 12 * i),
-      y = -0.91 + variant * 0.073;
-    const lean = variant * 0.055;
-    if (variant > 0.72) continue;
-    const face = px + lean;
-    const direction = (i + j) % 2 === 0 ? 1 : -1;
-    // Collar and hair change the silhouettes against the interior strip.
-    b.lathe(
-      [px, -1.23, -10.294],
-      [face, y + 0.036, -10.294],
-      [
-        [0, 0.184],
-        [0.38, 0.191],
-        [0.69, 0.176],
-        [0.8, 0.127],
-        [0.86, 0.107],
-        [1, 0.09],
-      ],
-      coal,
-      M.Cloth,
-      8,
-    );
-    if (variant > 0.38) {
-      b.lathe(
-        [face - 0.041, y - 0.112, -10.305],
-        [face - 0.023, y + 0.227, -10.305],
-        [
-          [0, 0.126],
-          [0.72, 0.133],
-          [0.91, 0.094],
-          [1, 0.014],
-        ],
-        0x101419,
-        M.Cloth,
-        9,
-      );
-    } else if (variant > -0.47) {
-      const x0 = face + direction * 0.108;
-      b.wire(
-        [
-          [x0, y - 0.078, -10.219],
-          [x0 + 0.071 * direction, y - 0.112, -10.211],
-          [x0 + 0.109 * direction, y - 0.045, -10.218],
-        ],
-        0.035,
-        coal,
-        M.Cloth,
-        6,
-      );
-      b.box(x0 + 0.108 * direction, y - 0.007, -10.229, 0.063, 0.12, 0.028, coal, M.Enamel);
-      b.box(x0 + 0.079 * direction, y + 0.012, -10.222, 0.009, 0.071, 0.02, 0x469092, M.Light);
-    }
-    if (variant < -0.62) {
-      b.rod(
-        [px + lean - 0.023, y + 0.156, -10.31],
-        [px + lean - 0.023, y + 0.203, -10.31],
-        0.133,
-        coal,
-        M.Cloth,
-        10,
-      );
-    }
-    b.lathe(
-      [px, -1.253, -10.31],
-      [px + lean, y + 0.093, -10.31],
-      [
-        [0, 0.163],
-        [0.49, 0.14],
-        [0.68, 0.112],
-        [0.81, 0.049],
-        [1, 0.044],
-      ],
-      coal,
-      M.Cloth,
-      7,
-    );
-    b.lathe(
-      [px + lean, y - 0.028, -10.308],
-      [px + lean - 0.018, y + 0.206, -10.308],
-      [
-        [0, 0.038],
-        [0.23, 0.085],
-        [0.6, 0.105],
-        [0.83, 0.083],
-        [1, 0.035],
-      ],
-      coal,
-      M.Cloth,
-      7,
-    );
   }
 }

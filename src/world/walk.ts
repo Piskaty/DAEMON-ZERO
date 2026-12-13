@@ -16,6 +16,8 @@ import {
   clamp,
   range,
   chair,
+  chairAngle,
+  restingChair,
   approach,
   tubePull,
   start,
@@ -32,7 +34,17 @@ import {
 import { Soundscape } from './sound';
 import { pin, missing, delivery, civic, hasCoda, coda, codaKey, coffee, sip, clock, witness } from './story';
 import { nightLines } from '../game/investigation';
-import { advance, apartment, stations, locations, lights, trains, type Place } from './state';
+import {
+  adjustBlinds,
+  adjustLight,
+  advance,
+  apartment,
+  stations,
+  locations,
+  lights,
+  trains,
+  type Place,
+} from './state';
 import { BG, FG } from '../tui/palette';
 import { caption, font, panel } from '../ui/hud';
 import type { HudFrame } from '../render/types';
@@ -57,11 +69,11 @@ export const targets = [
   target('drawer', desk(0.98, 0.31, 0.464), [0.514, 0.562, 0.169], 1.86, deskAngle),
   target('plug', desk(1.048, 0.94, 0.012), [0.222, 0.285, 0.19], 1.79, deskAngle),
   target('feed', desk(0.749, 1.246, -0.079), [0.479, 0.615, 0.169], 1.88, deskAngle),
-  target('phones', desk(-0.238, 0.963, 1.218), [0.269, 0.439, 0.239], 1.46, deskAngle),
+  target('phones', restingChair(-0.238, 0.963, 1.218), [0.269, 0.439, 0.239], 1.46, deskAngle + chairAngle),
   target('lamp', desk(-0.787, 1.18, 0.08), [0.48, 0.88, 0.42], 1.68, deskAngle),
   target('phone', desk(-0.556, 0.864, 0.367), [0.25, 0.17, 0.29], 1.57, deskAngle),
   target('sit', desk(0, 0.935, 0.01), [0.86, 0.97, 0.51], 1.92, deskAngle),
-  target('sit', desk(0, 0.529, 0.932), [0.66, 1.096, 0.63], 1.7, deskAngle),
+  target('sit', restingChair(0, 0.529, 0.932), [0.66, 1.096, 0.63], 1.7, deskAngle + chairAngle),
   target('blinds', [0.89, 1.99, -2.712], [0.19, 1.23, 0.19]),
   target('window', [0, 1.79, -2.978], [8, 2.52, 0.092], 1.48),
   target('rest', [-2.89, 0.59, -2.14], [0.84, 1.27, 0.81]),
@@ -151,7 +163,7 @@ export class Walk {
   gesture() {
     this.roomSound.unlock();
   }
-  private show(text: string, choice = 'Esc   Close', action: Walk['action'] = 'close') {
+  private show(text: string, choice = 'Right click / F10   Close', action: Walk['action'] = 'close') {
     this.action = action;
     this.panel = text;
     this.choice = choice;
@@ -198,7 +210,7 @@ export class Walk {
     if (!site || this.epilogue || this.dir || this.panel) return '';
     const turn = direction(this.pose, site.point);
 
-    return site.name + '   /   ' + (turn || 'Straight ahead') + '    ·    Esc   Clear';
+    return site.name + '   /   ' + (turn || 'Straight ahead') + '    ·    F10   Clear';
   }
   private perf = '';
   private carryMotion = new CarryMotion();
@@ -221,10 +233,12 @@ export class Walk {
     pose: this.pose,
     focus: 0,
     slide: 0,
+    swivel: 0,
     drawer: 0,
     plug: 0,
     slats: 0,
     lamp: 1,
+    roomLight: 1,
     alert: 0,
     patch: [0, 0, 0],
     wipe: 0,
@@ -263,9 +277,9 @@ export class Walk {
     return (
       (this.active || this.loading) &&
       !this.paused &&
-      !this.panel &&
+      // Reading a note, resting and the peephole use in-world controls.
+      // Keep mouse capture through them. look() already guards the camera.
       !this.loopback &&
-      !this.before &&
       !this.pulling &&
       this.dir <= 0 &&
       !this.epilogue
@@ -273,6 +287,7 @@ export class Walk {
   }
   get escapeInUse() {
     return !!(
+      this.paused ||
       this.panel ||
       this.dir ||
       this.loopback ||
@@ -523,7 +538,7 @@ export class Walk {
           n.game.mission.codeName +
           '    ' +
           (n.lead ?? nightLines[n.op] ?? ''),
-        'WASD Move   ·   Mouse or arrows Look   ·   E Use   ·   F3 Desk   ·   Esc Settings   ·   G Quality   ·   P Capture mouse   ·   [ ] Speed   ·   + − FOV   ·   I Instant sit   ·   . Dot   ·   J Call   ·   U Handset   ·   C Sip   ·   B Bed   ·   Q Blinds   ·   L Light   ·   R Radio   ·   H HUD   ·   V Sound   ·   M Campaign',
+        'WASD Move   ·   Mouse or arrows Look   ·   E Use   ·   F3 Desk   ·   Right click or F10 Back / Settings   ·   G Quality   ·   P Capture mouse   ·   [ ] Speed   ·   + − FOV   ·   I Instant sit   ·   . Dot   ·   J Call   ·   U Handset   ·   C Sip   ·   B Bed   ·   Q Blinds   ·   Z / X Dim / brighten   ·   L Desk lamp   ·   R Radio   ·   H HUD   ·   V Sound   ·   M Campaign',
       );
       return true;
     }
@@ -550,6 +565,12 @@ export class Walk {
     }
     if (k === 'j') {
       this.use('phone');
+      return true;
+    }
+    if (k === 'z' || k === 'x') {
+      adjustLight(s, k === 'z' ? -1 : 1);
+      this.notice('Room light   ' + s.roomLight + '%', 1.65);
+      this.persist();
       return true;
     }
     if (k === 'q') {
@@ -649,7 +670,7 @@ export class Walk {
         if (msg)
           this.show(
             msg.sender + '    ' + msg.timestamp + '   /   ' + msg.text,
-            'N   Next message     K   Pin     Esc   Close',
+            'N   Next message     K   Pin     F10   Close',
             'inbox',
           );
         break;
@@ -673,7 +694,7 @@ export class Walk {
         this.approach();
         break;
       case 'blinds':
-        s.blinds = (s.blinds + 0.5) % 1.5;
+        this.notice('Window blinds   ' + adjustBlinds(s), 1.65);
         this.delay = s.time + 0.87;
         this.roomSound.play('tap', [0.9, 1.5, -2.7]);
         break;
@@ -743,7 +764,7 @@ export class Walk {
         if (n.op === 12 && this.drawerOpen && !this.epilogue) {
           this.show(
             n.notice + '   /   The file on the label is ~/ops/echo.ts.',
-            'X   Inspect copy      Esc   Close',
+            'X   Inspect copy      F10   Close',
             'drawer',
           );
         }
@@ -884,7 +905,7 @@ export class Walk {
       n.bearing = -1;
       this.wasDesk = false;
       this.t = this.dir = 0;
-      this.pose = start();
+      this.pose = start(gl ? gl.drawingBufferWidth / gl.drawingBufferHeight : undefined);
       this.seated = false;
       this.before = undefined;
       this.elapsed = 0;
@@ -904,15 +925,24 @@ export class Walk {
       this.f.visitor = this.f.peek = this.f.pullIn = 0;
       this.f.pose = this.pose;
       this.sipAt = -5;
-      this.f.focus = 0;
+      this.f.focus = this.f.swivel = this.f.slide = 0;
       this.f.grip = s.cup === 'hand' ? 1 : 0;
       this.f.tip = 0;
       Object.assign(this.f, carry(this.pose, s, this.f.grip, 0, 0, 0, true));
       this.f.lamp = Number(s.lamp);
+      this.f.roomLight = s.roomLight / 100;
       this.f.slats = s.blinds;
     }
+    // Preview the slats while paused without advancing story or weather.
+    const blend = menu || g.crtSettings.reducedMotion ? 1 : Math.min(1, ms * 0.007);
+    this.f.slats += (s.blinds - this.f.slats) * blend;
+    this.f.roomLight += (s.roomLight / 100 - this.f.roomLight) * blend;
     this.pace.setEconomy(s.economy);
     if (menu) {
+      // A phone can rotate before Start. Keep the chosen shot as the
+      // playable camera and leave a returning player's view untouched.
+      if (gl && menu === 'title' && !s.used && s.time === 0)
+        this.pose = this.f.pose = start(gl.drawingBufferWidth / gl.drawingBufferHeight);
       // Only weather and passing trains move under the title. No rescue
       // timers, calls, brewing or saved story state advance behind a menu.
       if (menu === 'title' && this.active && !document.hidden && !g.crtSettings.reducedMotion) {
@@ -929,6 +959,9 @@ export class Walk {
       );
       return this.active;
     }
+    // Carry the arriving service through Start without changing the
+    // mission clock or moving the train on a restored save.
+    if (s.time === 0 && s.phase === 'idle' && this.previewTime) s.rail = (s.rail + this.previewTime) % 63;
     this.previewTime = 0;
     if (n.view !== 'room' || c) n.bearing = -1;
     const dt = document.hidden || this.paused ? 0 : Math.min(0.08, ms / 1000);
@@ -1016,7 +1049,7 @@ export class Walk {
     this.elapsed += dt;
     const timing = document.hidden ? undefined : this.pace.observe(ms, !!this.dir);
     if (timing)
-      this.perf = `${timing}   ${gl.drawingBufferWidth}×${gl.drawingBufferHeight}  ${Math.round(this.pace.scale * 100)}%   ${this.gpu!.prepared}`;
+      this.perf = `${timing}   ${gl.drawingBufferWidth}×${gl.drawingBufferHeight}  ${Math.round(this.gpu!.sceneScale * 100)}% ${s.antialias.toUpperCase()}   ${this.gpu!.prepared}`;
     const previous = this.pose;
     let lens: Pose | undefined;
     if (this.viewer) {
@@ -1110,13 +1143,13 @@ export class Walk {
     f.pullIn = g.crtSettings.reducedMotion ? 0 : tubePull(this.t);
     f.focus = range(this.t, 1.68, 2.05);
     f.slide = 0.092 * range(this.t, 0, 0.4) - 0.067 * range(this.t, 0.45, 1.04);
+    f.swivel = range(this.t, 0.21, 0.92);
     f.wipe = Math.max(0, f.wipe - dt / 36);
     const sway = s.time - this.delay + 0.87;
     f.cord =
       this.delay && sway >= 0 && !g.crtSettings.reducedMotion
         ? 0.077 * Math.sin(sway * 9) * Math.exp(-1.9 * sway)
         : 0;
-    f.slats += (s.blinds - f.slats) * Math.min(1, dt * 7);
     f.lamp += (Number(s.lamp) - f.lamp) * Math.min(1, dt * 12);
     f.fixed = s.platform ? (c && n.op === 1 ? range(this.since, 1.8, 4.7) : 1) : 0;
     f.dawn =
@@ -1174,22 +1207,25 @@ export class Walk {
       : this.seated
         ? 'E   Lean in     Space   Stand'
         : this.before
-          ? 'Esc   Get up'
+          ? 'Right click / F10   Get up'
           : hit
             ? 'E    ' + hit
             : held
               ? 'C   Sip'
               : this.elapsed < 22
-                ? 'WASD   Move     E   Use     F3   Desk     Esc / F10   Settings'
+                ? 'WASD   Move     E   Use     F3   Desk     Right click   Settings'
                 : '';
-    if (call && !hit && !this.dir) hint = 'J   Answer      F3   Desk      Esc / F10   Settings';
+    if (call && !hit && !this.dir) hint = 'J   Answer     F3   Desk     Right click   Settings';
     if (this.canCapture && !this.touchMode && !this.dir) {
       if (this.mouseLook === 'pending')
         hint =
-          'Click   Capture mouse' +
-          (hit || call ? '     ' + hint : '     WASD   Move     Esc / F10   Settings');
+          'Click   Capture mouse' + (hit || call ? '     ' + hint : '     WASD   Move     F10   Settings');
       else if (this.mouseLook === 'drag' && !hit && !call && this.elapsed < 22)
-        hint = 'Drag   Look     WASD   Move     F3   Desk     Esc / F10   Settings';
+        hint = 'Drag   Look     WASD   Move     F3   Desk     F10   Settings';
+    }
+    if (!this.dir && !this.seated && !this.before && !this.panel && !this.loopback && !ending) {
+      if (name === 'window' || name === 'blinds' || (!hit && this.elapsed < 22))
+        hint += '     Q   Blinds     Z / X   Room light';
     }
     let title = this.stats
       ? this.perf
@@ -1230,10 +1266,10 @@ export class Walk {
       hint = this.pulling
         ? ''
         : n.signalSolved
-          ? 'Enter   Reconstruct timeline     Esc   Room'
+          ? 'Enter   Reconstruct timeline     F10   Room'
           : n.offline && notes
             ? '1   Tell Maya       2   Keep quiet'
-            : 'A   S   D    Play    ' + (!n.offline && notes ? 'C   Pull cable     ' : '') + 'Esc   Room';
+            : 'A   S   D    Play    ' + (!n.offline && notes ? 'C   Pull cable     ' : '') + 'F10   Room';
     }
     if (this.panel) {
       header = this.panel;
@@ -1281,7 +1317,7 @@ export class Walk {
       c.fillStyle = bg[BG.VOID] + '88';
       c.fillRect(0, 0, w, h);
       caption(c, '4B   /   ' + clock(n) + '   /   PAUSED', w / 2, h / 2 - 43, width, 'title', theme);
-      if (!this.touchMode) caption(c, 'Esc    Resume', w / 2, h / 2 + 41, width, 'keys', theme);
+      if (!this.touchMode) caption(c, 'F10    Resume', w / 2, h / 2 + 41, width, 'keys', theme);
       return true;
     }
     if (this.loopback && !this.dir && !this.pulling) {
@@ -1337,8 +1373,13 @@ export class Walk {
   }
   renderMenu(hud: HudFrame) {
     const s = this.s;
+    // A blackout in a saved game also freezes the preview train.
     const preview = this.previewTime
-      ? { ...s, time: s.time + this.previewTime, rail: (s.rail + this.previewTime) % 63 }
+      ? {
+          ...s,
+          time: s.time + this.previewTime,
+          rail: lights(s)[0] ? (s.rail + this.previewTime) % 63 : s.rail,
+        }
       : s;
     this.gpu!.draw(this.g.night, preview, { ...this.f, scale: this.pace.scale }, hud);
   }

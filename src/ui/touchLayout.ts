@@ -96,8 +96,8 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
     if (state.direction > 0) primary(['Stay seated', ' ']);
     return deck;
   }
-  deck.title = state.title.replace(/\s*·\s*Esc\s+Clear/, '');
-  deck.message = state.header.replace(/\s*·\s*Esc\s+Clear/, '').replace(/\s*\[ O  Switch CRT \]/, '');
+  deck.title = state.title.replace(/\s*·\s*(?:Esc|F10)\s+Clear/, '');
+  deck.message = state.header.replace(/\s*·\s*(?:Esc|F10)\s+Clear/, '').replace(/\s*\[ O  Switch CRT \]/, '');
   if (deck.message === deck.title) deck.title = '';
   if (state.panel) {
     deck.look = state.panel === 'door' || state.panel === 'peek';

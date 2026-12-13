@@ -1,4 +1,5 @@
 import { BG, FG, type TuiTheme } from '../tui/palette';
+import { random } from '../world/space';
 import { font, panel } from './hud';
 
 type Pen = CanvasRenderingContext2D;
@@ -14,9 +15,21 @@ export type MenuId =
   | 'motion'
   | 'dot'
   | 'quality'
+  | 'antialias'
+  | 'roomLight'
+  | 'blinds'
   | 'instant';
 export type MenuItem = { id: MenuId; label: string; value?: string; disabled?: boolean };
 export type MenuButton = MenuItem & { x: number; y: number; w: number; h: number };
+
+export const menuFieldWidth = (width: number) => Math.min(128, width * 0.4);
+const buttonInset = (width: number) => (width < 260 ? 12 : 17);
+
+// Use the painted endpoints for both mouse dragging and touch.
+export function lightTrack(b: MenuButton) {
+  const inset = buttonInset(b.w);
+  return { x: b.x + inset, w: b.w - inset - menuFieldWidth(b.w) - 12 };
+}
 
 // A cut metal wordmark. Geometry stays sharp at a fractional device scale,
 // and does not change while the body font is loading.
@@ -33,10 +46,12 @@ const paths: Record<string, string> = {
   '/': 'M0 100L41 0H68L27 100Z',
 };
 
-function wordmark(c: Pen, x: number, y: number, width: number, color: string, accent: string) {
+function wordmark(c: Pen, x: number, y: number, width: number, color: string, accent: string, tall: boolean) {
   c.save();
   c.translate(x, y);
-  c.scale(width / 582, width / 582);
+  c.scale(width / 582, width / (tall ? 458 : 582));
+  const fleck = random(0x4b);
+  const mark = new Path2D();
   for (const [text, top] of [
     ['DAEMON', 0],
     ['://ZERO', 113],
@@ -46,34 +61,50 @@ function wordmark(c: Pen, x: number, y: number, width: number, color: string, ac
       c.save();
       c.translate(at, top);
       c.fillStyle = letter === ':' || letter === '/' ? accent : color;
-      c.fill(new Path2D(paths[letter]!), 'evenodd');
+      const outline = new Path2D(paths[letter]!);
+      c.fill(outline, 'evenodd');
+      mark.addPath(outline, { e: at, f: top });
       c.restore();
       at += letter === ':' ? 32 : letter === '/' ? 85 : letter === 'M' ? 104 : 98;
     }
+  }
+  // Dry ink breaks up the large shapes. Painted only on a menu redraw,
+  // with stable positions as the selection and background change.
+  c.clip(mark, 'evenodd');
+  c.fillStyle = '#211909';
+  for (let i = 0; i < 6900; i++) {
+    c.globalAlpha = 0.045 + 0.25 * fleck() ** 3;
+    c.fillRect(fleck() * 582, fleck() * 213, 0.55 + fleck() * 1.8, 0.4 + fleck() * 1.5);
   }
   c.restore();
 }
 
 export function menuLayout(w: number, h: number, items: MenuItem[]) {
   const title = items[0]?.id === 'play';
-  const compact = h < 548;
-  const cols = !title && compact && w >= 460 ? 2 : 1;
-  const rows = title ? items.length : Math.ceil((items.length - 1) / cols) + 1;
-  const head = compact ? 48 : 68;
-  const gap = title ? 6 : 3;
+  const cols = !title && w >= 460 && h < items.length * 47 + 110 ? 2 : 1;
+  const rows = Math.ceil(items.length / cols);
+  const compact = title ? h < 548 : h < rows * 47 + 110;
+  // Reserve at least 44 pixels per row on small phones before allocating
+  // the remaining space to the title strip and the gaps between controls.
+  const spare = h - rows * 44;
+  const head = compact ? Math.min(48, Math.max(34, spare - 14)) : 68;
+  const margin = compact ? Math.min(16, Math.max(4, spare - head)) : 42;
   const height = title
     ? Math.min(54, Math.floor(h * 0.157))
-    : Math.floor(Math.min(51, (h - head - (compact ? 20 : 48)) / rows));
+    : Math.min(51, Math.floor((h - head - margin) / rows));
+  const gap = title ? 6 : Math.min(3, Math.max(0, height - 44));
   const width = Math.round(
     title ? Math.min(338, w * (w >= 720 ? 0.39 : 0.82)) : Math.min(cols === 2 ? 760 : 466, w - 44),
   );
-  const left = Math.round(title ? Math.min(w * 0.084, 132) : (w - width) / 2);
+  const left = Math.round(title ? Math.min(w * 0.049, 126) : (w - width) / 2);
   const stack = rows * height;
   const first = Math.round(
-    title ? Math.min(h - stack - 16, compact ? h * 0.55 : h * 0.545) : (h + head - stack) / 2,
+    title
+      ? Math.min(h - stack - (compact ? 16 : 68), compact ? h * 0.55 : w < h ? h * 0.715 : h * 0.629)
+      : (h + head - stack) / 2,
   );
   const buttons = items.map((item, i) => {
-    const wide = !title && i === items.length - 1;
+    const wide = !title && items.length % cols !== 0 && i === items.length - 1;
     const bw = wide ? width : Math.floor((width - (cols - 1) * 9) / cols);
     const x = left + (wide ? 0 : (i % cols) * (bw + 9));
     const y = first + (wide ? rows - 1 : Math.floor(i / cols)) * height;
@@ -136,27 +167,35 @@ export function drawMenu(
   c.textAlign = 'left';
   c.textBaseline = 'middle';
   if (title) {
-    const shade = c.createLinearGradient(0, 0, w, 0);
-    shade.addColorStop(0, ink + 'fc');
-    shade.addColorStop(0.26, ink + 'cb');
-    shade.addColorStop(0.67, ink + '26');
-    shade.addColorStop(1, ink + '08');
+    const wide = w >= 640 && w / h >= 1.24;
+    const portrait = h > w && !compact;
+    const shade = portrait ? c.createLinearGradient(0, h, 0, h * 0.44) : c.createLinearGradient(0, 0, w, 0);
+    shade.addColorStop(0, ink + 'ef');
+    shade.addColorStop(wide ? 0.17 : 0.26, ink + (wide ? 'af' : 'cb'));
+    shade.addColorStop(wide ? 0.355 : 0.67, ink + (wide ? '05' : portrait ? '54' : '26'));
+    shade.addColorStop(1, ink + '00');
     c.fillStyle = shade;
     c.fillRect(0, 0, w, h);
     const foot = c.createLinearGradient(0, 0, 0, h);
-    foot.addColorStop(0, ink + '82');
-    foot.addColorStop(0.45, ink + '00');
-    foot.addColorStop(1, ink + 'd6');
+    foot.addColorStop(0, ink + '54');
+    foot.addColorStop(0.25, ink + '00');
+    foot.addColorStop(0.79, ink + '00');
+    foot.addColorStop(1, ink + '83');
     c.fillStyle = foot;
     c.fillRect(0, 0, w, h);
-    const markW = Math.min(560, w * (w < 650 ? 0.82 : 0.399), h * (compact ? 0.87 : 0.69));
-    const markY = Math.max(37, Math.round(first - markW * 0.37 - (compact ? 23 : Math.min(74, h * 0.087))));
+    const markW = wide
+      ? Math.min(w * 0.256, h * (compact ? 0.47 : 0.49))
+      : Math.min(560, w * (w < 650 ? 0.82 : 0.399), h * (compact ? 0.87 : 0.69));
+    const markY =
+      wide || portrait
+        ? Math.max(compact ? 35 : 50, Math.round(h * 0.085))
+        : Math.max(37, Math.round(first - markW * 0.37 - (compact ? 23 : Math.min(74, h * 0.087))));
     c.fillStyle = accent;
     for (let i = 0; i < 3; i++) c.fillRect(left + i * 6, markY - 27, 3, 11);
     c.font = font(12);
     c.fillStyle = white;
     c.fillText('APARTMENT 4B    /    METRO EAST', left + 27, markY - 21, w - left - 39);
-    wordmark(c, left, markY, markW, white, accent);
+    wordmark(c, left, markY, markW, white, accent, wide);
     if (!compact) {
       c.font = font(12, false);
       c.fillStyle = white;
@@ -177,7 +216,8 @@ export function drawMenu(
       c.textAlign = 'left';
     }
   } else {
-    c.fillStyle = ink + 'a0';
+    const preview = ['roomLight', 'blinds', 'antialias'].includes(buttons[selected]?.id ?? '');
+    c.fillStyle = ink + (preview ? '26' : 'a0');
     c.fillRect(0, 0, w, h);
     const pad = compact ? 8 : 14;
     panel(
@@ -235,7 +275,7 @@ export function drawMenu(
     }
     c.fillStyle = color;
     c.font = font(action ? (compact ? 13 : 15) : bw < 260 ? 12 : 13, action || chosen);
-    const inset = bw < 260 ? 12 : 17;
+    const inset = buttonInset(bw);
     if (action) {
       icon(c, id, x + inset + 6, mid);
       c.fillText(label.toUpperCase(), x + inset + 27, mid, bw - 2 * inset - 34);
@@ -246,12 +286,22 @@ export function drawMenu(
         c.textAlign = 'left';
       }
     } else {
-      const field = Math.min(128, bw * 0.4);
-      c.fillText(label, x + inset, mid, bw - inset - field - 6);
+      const field = menuFieldWidth(bw);
+      c.fillText(label, x + inset, mid - (id === 'roomLight' ? 3 : 0), bw - inset - field - 6);
       c.textAlign = 'center';
       c.fillStyle = hot || disabled ? color : chosen ? fg[FG.ACCENT_ALT] : fg[FG.BODY];
       c.font = font(12);
       c.fillText(value, x + bw - field / 2, mid, field - 38);
+      if (id === 'roomLight') {
+        const track = lightTrack(b);
+        const fill = Math.round((track.w * parseFloat(value)) / 100);
+        c.fillStyle = fg[FG.BORDER];
+        c.fillRect(track.x, y + bh - 9, track.w, 2);
+        c.fillStyle = hot ? ink : chosen ? accent : fg[FG.BODY];
+        c.fillRect(track.x, y + bh - 9, fill, 2);
+        c.fillRect(track.x + fill - 2, y + bh - 12, 4, 8);
+        c.fillStyle = hot || disabled ? color : chosen ? fg[FG.ACCENT_ALT] : fg[FG.BODY];
+      }
       if (!disabled) {
         c.font = font(17);
         c.fillText('‹', x + bw - field + 10, mid);

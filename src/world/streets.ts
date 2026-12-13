@@ -1,4 +1,5 @@
 import { vents } from './district';
+import { trackHeight } from './space';
 // A room behind each lit bay. Use a short ray into the facade instead of a
 // painted rectangle. The silhouettes shift against the frames on a walk past.
 export const streets = `
@@ -6,10 +7,10 @@ vec3 skyline(vec3 ray,float yard){
  vec2 p=ray.xz/max(.125,ray.y+.09)+time*vec2(.004,.001);
  float cloud=noise(p*1.23)*.53+noise(p*2.7)*.29+noise(p*6.6)*.14+noise(p*13.4)*.04;
  float low=exp(-max(0.,ray.y)*3.3);
- vec3 night=mix(vec3(.002,.009,.021),vec3(.01,.108,.174),low);
+ vec3 night=mix(vec3(.001,.005,.012),vec3(.022,.078,.099),low);
  night*=.36+1.15*cloud;
  // Reflected glow on the bottom of the low cloud deck.
- night+=vec3(.161,.021,.015)*low*power.z*smoothstep(.35,.8,cloud)*exp(-abs(ray.x+.12)*3.6);
+ night+=vec3(.058,.024,.009)*low*power.z*smoothstep(.35,.8,cloud)*exp(-abs(ray.x+.12)*3.6);
  vec3 sunrise=mix(vec3(.099,.205,.28),vec3(1.,.612,.331),low)*(.55+.97*cloud);
  return mix(night*(.21+yard),sunrise,dawn);
 }
@@ -22,12 +23,14 @@ vec3 windows(vec3 n,float lit,vec3 v){
  vec2 room=floor(id)+floor(P.xz*abs(n.xz))*.31;
  float h=hash(room),seed=hash(room+5.);
  float row=hash(vec2(floor(id.y),floor(P.x*.045+P.z*.077)));
- float occupied=step(.51,h);
+ float occupied=step(.59,h);
+ // Warm, shorter windows in the low walk-ups under the roof antennas.
+ bool walkup=fx==21 && (P.z> -19.8 || (P.z> -22.6 && P.x> -7.5 && P.x<1.));
  if(fx==37&&op==10.&&P.x>22.)occupied=step(.53,fract(floor(id.y)*.17+floor(mod(time*.7,6.))*.17));
- vec2 size=vec2(.376,.285);
+ vec2 size=walkup?vec2(.283,.172):vec2(.316,.218);
  if(fx==36){
-   size=mix(size,vec2(.463,.34),step(.31,row));
-   occupied=mix(occupied,step(.6,row),.42);
+   size=mix(size,vec2(.406,.276),step(.62,row));
+   occupied*=.23+.77*step(.29,row);
  }
  if(fx==37&&op==16.)occupied=mix(occupied,step(.44,sin(time*3.+mod(floor(id.x),3.)*(1.-beat)*2.1)),.86);
  if(fx==21&&id.x< -6.&&id.x> -9.&&floor(id.y)==0.)occupied=1.-abs(step(-8.,id.x)-step(.5,fract(time*.017)));
@@ -74,9 +77,11 @@ vec3 windows(vec3 n,float lit,vec3 v){
    float shape=min(length(person*vec2(.52,1.))-.039,length((person+vec2(0.,.133))*vec2(.79,.49))-.088);
    shade*=.13+.87*smoothstep(-.014,.009,shape);
  }
- vec3 tint=mix(vec3(.128,.638,.983),vec3(1.,.494,.178),step(.717,h));
- if(seed<.19)tint=mix(vec3(.49,1.,.91),vec3(1.,.188,.044),step(.94,h));
- vec3 light=tint*lit*occupied*(.22+1.72*pow(h,6.))*shade*frame;
+ vec3 tint=mix(vec3(.28,.557,.636),vec3(1.,.482,.142),step(.72,h));
+ if(seed<.17)tint=mix(vec3(.55,.85,.82),vec3(1.,.27,.063),step(.94,h));
+ if(walkup)tint=mix(vec3(.26,.65,.76),vec3(1.,.47,.125),step(.27,seed));
+ vec3 light=tint*lit*occupied*(.139+1.38*pow(h,8.))*shade*frame;
+ if(walkup)light*=1.86;
  light+=vec3(.039,.24,.31)*screen*lit*occupied*blinds*frame*.61;
  float lintel=exp(-19.*abs(q.y-size.y-.011))*smoothstep(-.03,.01,size.x-abs(q.x));
  wall+=tint*lit*occupied*lintel*.049;
@@ -85,8 +90,8 @@ vec3 windows(vec3 n,float lit,vec3 v){
  // moves. Broad fascia seams and uneven dirt distinguish the upper floors.
  vec2 refl=reflect(-v,n).xy;
  float strip=pow(max(0.,cos(refl.x*12.+refl.y*.4)),18.);
- glazing+=vec3(.049,.123,.15)*strip*lit*frame*(.13+.48*seed);
- wall+=vec3(.046,.085,.097)*lit*weather.w*(.14+.38*seed)*smoothstep(.29,.47,q.y)*stain;
+ glazing+=vec3(.015,.048,.067)*strip*lit*frame*(.13+.48*seed);
+ wall+=vec3(.018,.034,.047)*lit*weather.w*(.14+.38*seed)*smoothstep(.29,.47,q.y)*stain;
  wall*=.64+.36*smoothstep(.0,.055,abs(q.x+.492));
  light*=.42+.58*smoothstep(.0,.065,-opening);
  if(detail>=.8){
@@ -110,8 +115,8 @@ vec3 station(vec3 base,vec3 n,vec3 v,float lit){
     float bay=mod(P.x,4.)-2.;
     float overhead=(.21+.79*exp(-bay*bay*.37))/(1.+.21*square(P.z+13.05));
     float flood=exp(-abs(P.y-1.33)*.81);
-    vec3 cyan=vec3(.094,.246,.314)*lit;
-    base+=cyan*(.079+flood)*overhead;
+    vec3 cyan=vec3(.063,.26,.29)*lit;
+    base+=cyan*(.013+flood*.3)*overhead*smoothstep(.0,.54,1.58-P.y);
     if(n.y>.9 && P.y< -1.87 && P.y> -1.92){
       vec2 tile=P.xz*vec2(1.72,2.13);
       vec2 seam=smoothstep(vec2(.437),vec2(.499),abs(fract(tile)-.5));
@@ -137,18 +142,25 @@ vec3 station(vec3 base,vec3 n,vec3 v,float lit){
  return base;
 }
 vec3 trainShell(vec3 base,vec3 n,vec3 v,float lit){
- vec2 face=vec2(P.x-train,P.y);
+ float height=P.y-${trackHeight};
+ vec2 face=vec2(P.x-train,height);
  float streak=noise(face*vec2(23.,.86));
  float seam=smoothstep(.4,.487,abs(fract(face.x)-.5));
  float grime=noise(face*vec2(3.1,5.6));
  float coat=weather.w*(.14+.79*streak)*sat(n.z);
- float seal=exp(-abs(P.y+1.363)*35.);
- float reflection=exp(-abs(P.y+.374-.157*v.y)*7.31);
+ float seal=exp(-abs(height+1.363)*35.);
+ float reflection=exp(-abs(height+.374-.157*v.y)*7.31);
  vec3 sign=mix(vec3(.65,.053,.009),vec3(.04,.48,.54),fixedSign);
- float signal=exp(-abs(P.x+v.x*5.7-1.84)*.44-abs(P.y+1.72)*2.9);
+ float signal=exp(-abs(P.x+v.x*5.7-1.84)*.44-abs(height+1.72)*2.9);
  base*=.79+.41*grime-.16*seam-.36*seal;
- base+=lit*coat*(vec3(.15,.359,.444)*reflection+sign*signal*.69);
- base+=lit*vec3(.058,.093,.092)*exp(-abs(P.y+1.69)*62.)*streak;
+ base+=lit*vec3(.22,.021,.004)*sat(C.r-C.b)*smoothstep(.0,.04,height+1.576);
+ base+=lit*coat*(vec3(.053,.184,.198)*reflection+sign*signal*.26);
+ // Fine cold reflections along the rolled steel edge, with the station
+ // luminaires reflected in the shoulders between the doors.
+ float rim=exp(-abs(height+.324)*52.)+.55*exp(-abs(height+1.396)*95.);
+ float bay=abs(mod(P.x-v.x*.9,4.)-2.);
+ base+=lit*coat*vec3(.36,.73,.77)*(.07+rim)*(.26+.74*exp(-bay*4.3));
+ base+=lit*vec3(.058,.093,.092)*exp(-abs(height+1.69)*62.)*streak;
  return base;
 
 }
@@ -178,19 +190,24 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  float drift=.57*noise(q)+.29*noise(q*2.28)+.14*noise(q*5.2);
  float belt=exp(-abs(medium.y+1.5)*.136);
  float bank=smoothstep(.28,.92,weather.y)*smoothstep(12.,61.,dist)*belt;
- float density=.004+weather.y*.015;
- float haze=1.-exp(-dist*density*(.67+low*(.67+.78*drift)+bank*(.48+drift*2.26)));
- vec3 fog=mix(vec3(.006,.035,.086),vec3(.039,.156,.207),sat(drift*1.16+.2*belt-.13));
+ // Cold, dark air in the gap between the glass and station. Most of the
+ // light carried by suspended water comes from the river behind the line.
+ float density=.003+weather.y*.012;
+ float depthToBank=max(.0,dist-9.);
+ float haze=1.-exp(-density*(.24*dist+depthToBank*(.37+low*(.42+.84*drift)+bank*(.43+drift*1.71))));
+ float deep=smoothstep(22.,67.,dist);
+ vec3 fog=mix(vec3(.002,.017,.031),vec3(.018,.091,.119),sat(drift*1.41+.22*belt-.29));
+ fog+=vec3(.006,.061,.084)*deep*(.45+drift)*smoothstep(.0,.23,-v.y);
  fog*=.093+.94*yard;
  float glow=exp(-.073*length(P.xy-vec2(-6.,21.)));
- fog+=vec3(.174,.032,.014)*power.z*glow;
+ fog+=vec3(.032,.01,.006)*power.z*glow;
  float scatter=.0;
  if(detail>=.72 && v.z>.12 && dist>18.){
  ${vents.map((v) => 'scatter+=exhaust(vec3(' + v.map((x) => x.toFixed(3)).join(',') + '),v,dist);').join('\n')}
  }
- vec3 exhaustTint=vec3(.093,.167,.187)*(.25+.76*yard)+vec3(.138,.024,.01)*power.z;
- fog=mix(fog,exhaustTint,sat(scatter*1.18));
- haze=mix(haze,.992,sat(scatter));
+ vec3 exhaustTint=vec3(.042,.095,.105)*(.25+.76*yard)+vec3(.027,.011,.003)*power.z;
+ fog=mix(fog,exhaustTint,sat(scatter));
+ haze=mix(haze,.89,sat(scatter*.82));
  // Searchlight cutting through the clouds above the viaduct. Occlude it
  // with closer silhouettes and keep its pivot on the roof of the plant.
  vec2 nearRay=eye.xy-v.xy*(eye.z+29.)/max(.18,v.z);
@@ -199,17 +216,17 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  float angle=.76*sin(time*.18*(1.-calm))-.41;
  float shaft=abs(beam.x-along*angle)/(.13+.098*max(.0,along));
  float cone=(1.-smoothstep(.0,1.24,shaft))*smoothstep(.0,.7,along)*(1.-smoothstep(3.,19.,along));
- fog+=vec3(.22,.417,.499)*cone*drift*power.z*smoothstep(29.,34.,dist);
+ fog+=vec3(.062,.161,.173)*cone*drift*power.z*smoothstep(29.,34.,dist);
  // Light scattered around platform strips, the red letter board and Mercy.
  vec2 street=eye.xy-v.xy*(eye.z+13.)/max(.12,v.z);
  float line=exp(-abs(street.y-1.42)*2.14)*smoothstep(15.,17.,dist)*(1.-smoothstep(10.,14.,abs(street.x-2.)));
- fog+=vec3(.011,.38,.53)*line*power.x;
+ fog+=vec3(.006,.104,.126)*line*power.x;
  float sign=length((street-vec2(1.84,2.1))*vec2(.39,.91));
- fog+=vec3(.66,.039,.006)*exp(-sign*1.72)*power.x*(1.-fixedSign);
+ fog+=vec3(.17,.043,.005)*exp(-sign*2.46)*power.x*(1.-fixedSign);
  fog+=vec3(.012,.148,.165)*exp(-length(street-vec2(16.7,4.52))*.53)*power.z;
  vec2 alertPoint=eye.xy-v.xy*(eye.z+18.4)/max(.1,v.z);
  float led=exp(-abs(alertPoint.x-19.14)*.72-abs(alertPoint.y-1.)*.14);
- fog+=vec3(.47,.043,.005)*led*power.z*smoothstep(20.,27.,dist);
+ fog+=vec3(.115,.023,.006)*led*power.z*smoothstep(20.,27.,dist);
  // Headlamps tint the low mist between the concrete arches.
  float cab=48.-mod(time*5.2,96.);
  float head=exp(-length((P.xz-vec2(cab-3.1,-8.13))*vec2(.47,.81)));
@@ -221,16 +238,33 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
    float t=(eye.z+12.97)/v.z;
    vec2 near=eye.xy-v.xy*t;
    float depth=1.36-near.y;
-   float gate=smoothstep(t-1.,t+.04,dist)*smoothstep(0.,.26,depth)*(1.-smoothstep(1.6,3.8,depth));
+   float gate=smoothstep(t-1.,t+.04,dist)*smoothstep(-.037,.14,depth)*(1.-smoothstep(1.6,3.8,depth));
    float width=1.32+.14*depth;
    float apron=1.-smoothstep(width-.49,width+.46,abs(mod(near.x,4.)-2.));
    vec2 spray=near*vec2(2.4,.88)+time*vec2(.16,.61);
    float rain=noise(spray)*.37+noise(spray*2.7)*.14+.12;
    float cone=gate*apron*(1.-smoothstep(11.,14.,abs(near.x-2.)))*rain;
-   light+=power.x*vec3(.049,.167,.222)*cone*(weather.x+weather.y)*exp(-.51*max(0.,depth));
+   light+=power.x*vec3(.012,.148,.156)*cone*(weather.x+weather.y)*exp(-1.51*max(0.,depth));
+   // Light the wet air in front of the fixture as well as the surfaces
+   // behind it. Clip the glow against the moving car and overhead cables.
+   float span=abs(mod(near.x,4.)-2.);
+   float bulb=smoothstep(t-.48,t-.04,dist)*(1.-smoothstep(1.02,1.66,span));
+   bulb*=1.-smoothstep(12.,14.,abs(near.x-2.));
+   light+=vec3(.031,.37,.391)*power.x*bulb*exp(-abs(depth)*10.6)*rain;
+   // Light scattered by mist directly in front of the departure board.
+   // The letters extinguish briefly when the line comes back online.
+   vec2 panel=max(abs(near-vec2(1.84,2.112))-vec2(1.74,.19),vec2(0.));
+   float veil=exp(-length(panel*vec2(1.7,2.63)))*smoothstep(t-.59,t-.06,dist);
+   float reboot=1.-smoothstep(.02,.08,fixedSign)+smoothstep(.72,.93,fixedSign);
+   vec3 tint=mix(vec3(.109,.019,.0009),vec3(.002,.059,.071),fixedSign);
+   light+=tint*power.x*reboot*veil*(.12+.32*weather.x+.54*rain);
  }
+ // Extinction must also dim the distant neon behind a bank of smog.
+ // The local beacons stay hot but the surrounding advertising recedes.
+ if(fx!=35 && fx!=48 && fx!=25 && fx!=26)
+   light*=1.-deep*(.41+.31*weather.y)*(1.-dawn);
  float strength=max(light.x,max(light.y,light.z));
- float litFog=min(.135,strength*.051);
+ float litFog=min(.135,strength*.051)*(1.-deep);
  return mix(light,fog,sat(haze*.966-litFog*min(1.,haze*2.)));
 }
 `;

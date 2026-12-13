@@ -1,11 +1,12 @@
 import type { GameEngine } from '../game/store';
 import type { HudFrame } from '../render/types';
 import type { GridMetrics } from '../tui/grid';
+import { adjustBlinds, adjustLight, antialiasModes, blindPositions } from '../world/state';
 import { clamp } from '../world/space';
 import { clock, home } from '../world/story';
 import { createApartment } from './apartment';
 import type { GameDisplay } from './display';
-import { drawMenu, menuLayout, type MenuButton, type MenuItem } from './menuArt';
+import { drawMenu, menuFieldWidth, lightTrack, menuLayout, type MenuButton, type MenuItem } from './menuArt';
 
 type Screen = 'title' | 'settings' | null;
 const toggle = (on: boolean) => (on ? 'ON' : 'OFF');
@@ -39,6 +40,13 @@ export function menuItems(
       disabled: !supported,
     },
     { id: 'quality', label: 'Graphics', value: s.economy ? 'ECO' : 'AUTO' },
+    { id: 'antialias', label: 'Anti-aliasing', value: s.antialias.toUpperCase() },
+    { id: 'roomLight', label: touch ? 'Room light' : 'Room light   Z / X', value: s.roomLight + '%' },
+    {
+      id: 'blinds',
+      label: touch ? 'Window blinds' : 'Window blinds   Q',
+      value: blindPositions[Math.round(s.blinds * 2)],
+    },
     { id: 'look', label: 'Look sensitivity', value: Math.round(s.sensitivity * 100) + '%' },
     { id: 'fov', label: 'Field of view', value: s.fov + '°' },
     touch
@@ -61,6 +69,7 @@ export class GameMenu {
   private selected = 0;
   private pressed = -1;
   private contact?: number;
+  private draggingLight = false;
   private buttons: MenuButton[] = [];
   private pixels = document.createElement('canvas');
   private fallback?: ReturnType<typeof createApartment>;
@@ -80,6 +89,7 @@ export class GameMenu {
     this.selected = next === 'settings' ? -1 : next === 'title' && this.fromTitle ? 1 : 0;
     this.pressed = -1;
     this.contact = undefined;
+    this.draggingLight = false;
     this.buttons = [];
     this.stamp = '';
     this.changed();
@@ -122,6 +132,17 @@ export class GameMenu {
       case 'quality':
         s.economy = !s.economy;
         break;
+      case 'antialias': {
+        const modes = antialiasModes;
+        s.antialias = modes[(modes.indexOf(s.antialias) + dir + modes.length) % modes.length]!;
+        break;
+      }
+      case 'roomLight':
+        adjustLight(s, dir);
+        break;
+      case 'blinds':
+        adjustBlinds(s, dir);
+        break;
       case 'sound':
         g.toggleSound();
         return;
@@ -150,9 +171,15 @@ export class GameMenu {
     e.stopImmediatePropagation();
     if (key === 'Escape') {
       // Some engines send both the browser's unlock event and a keydown.
-      if (e.repeat || performance.now() - this.lastEscape < 180) return true;
+      if (e.repeat || (e.isTrusted && performance.now() - this.lastEscape < 180)) return true;
       if (this.screen === 'title') this.settings();
       else this.close();
+    } else if (this.screen === 'settings' && /^(q|z|x)$/i.test(key)) {
+      if (!e.repeat) {
+        const id = key.toLowerCase() === 'q' ? 'blinds' : 'roomLight';
+        this.selected = this.buttons.findIndex((b) => b.id === id);
+        this.apply(this.selected, key.toLowerCase() === 'z' ? -1 : 1);
+      }
     } else if (this.buttons.length) {
       const n = this.buttons.length;
       const prev = key === 'ArrowUp' || (key === 'Tab' && e.shiftKey);
@@ -161,10 +188,15 @@ export class GameMenu {
           this.selected = (this.selected + (prev ? -1 : 1) + n) % n;
         } while (this.buttons[this.selected]?.disabled);
       } else if (key === 'Enter' || key === ' ') {
-        if (!e.repeat) this.apply(this.selected);
+        if (!e.repeat) {
+          // Enter steps down the dimmer, wrapping back to full at zero.
+          if (this.buttons[this.selected]?.id === 'roomLight')
+            this.apply(this.selected, home(this.game.night).roomLight ? -1 : 10);
+          else this.apply(this.selected);
+        }
       } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
         const b = this.buttons[this.selected];
-        if (b?.value && (!e.repeat || b.id === 'look' || b.id === 'fov'))
+        if (b?.value && (!e.repeat || b.id === 'look' || b.id === 'fov' || b.id === 'roomLight'))
           this.apply(this.selected, key === 'ArrowLeft' ? -1 : 1);
       }
     }
@@ -189,12 +221,35 @@ export class GameMenu {
       this.stage.setPointerCapture(e.pointerId);
       this.contact = e.pointerId;
       this.pressed = at;
-    } else if (e.type !== 'pointermove' && this.contact === e.pointerId) {
+      const b = this.buttons[at];
+      this.draggingLight = b?.id === 'roomLight' && x < b.x + b.w - menuFieldWidth(b.w);
+    }
+    if (this.contact !== e.pointerId) return;
+    if (this.draggingLight) {
+      this.selected = this.pressed;
+      const b = this.buttons[this.pressed]!;
+      const track = lightTrack(b);
+      if (e.type !== 'pointercancel' && e.type !== 'lostpointercapture') {
+        home(this.game.night).roomLight = Math.round(clamp((x - track.x) / track.w) * 10) * 10;
+      }
+      if (e.type !== 'pointerdown' && e.type !== 'pointermove') {
+        this.draggingLight = false;
+        this.contact = undefined;
+        this.pressed = -1;
+        this.game.persistSave();
+        this.game.markDirty();
+      }
+    } else if (e.type !== 'pointermove' && e.type !== 'pointerdown') {
       const button = this.buttons[at];
       const activate = e.type === 'pointerup' && at === this.pressed && button;
       this.contact = undefined;
       this.pressed = -1;
-      if (activate) this.apply(at, x < button.x + button.w - Math.min(128, button.w * 0.4) / 2 ? -1 : 1);
+      if (activate) {
+        const field = menuFieldWidth(button.w);
+        const dx = x - (button.x + button.w - field);
+        const cycle = button.id === 'antialias' || button.id === 'blinds';
+        this.apply(at, dx < field / 2 && (!cycle || dx >= 0) ? -1 : 1);
+      }
     }
   };
   attach() {
@@ -264,8 +319,8 @@ export class GameMenu {
       ? clock(g.night) + '    /    ' + g.mission.codeName
       : this.fromTitle
         ? '4B   /   SYSTEM'
-        : this.display.full && !touch
-          ? 'PAUSED   /   F10 BACK'
+        : !touch
+          ? 'RIGHT CLICK / F10   BACK'
           : '4B   /   PAUSED';
     drawMenu(c, w, h, layout, theme, this.selected, this.pressed, touch, detail, this.display.message);
     return { pixels, changed: true };

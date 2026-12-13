@@ -1,7 +1,7 @@
 import { district } from './district';
 import { carriage, eastLine } from './transit';
 import { Mesh, M, Fx } from './mesh';
-import { bearings, random } from './space';
+import { bearings, random, trackHeight } from './space';
 
 export function city(b: Mesh) {
   const [laundry, east, west, mercy, helion] = bearings.map((site) => site.point);
@@ -159,28 +159,59 @@ export function city(b: Mesh) {
     Fx.SignB,
   );
   b.label([-3, 0.42, -14.5], 3.53, 0.91, '04    METRO EAST', 0x7ae4ed, M.Sign, Fx.East);
+  // Bring the carriage threshold level with the platform edge.
+  const deck = -2.795;
+  const sleeper = 0.095;
+  for (const z of [-11.66, -10.67]) {
+    b.box(
+      0,
+      deck + (trackHeight + sleeper - 0.09) / 2,
+      z,
+      132,
+      trackHeight + sleeper - 0.09,
+      0.29,
+      steel,
+      M.Steel,
+      0,
+      Fx.East,
+    );
+    b.box(0, deck + sleeper + trackHeight - 0.045, z, 132, 0.09, 0.14, 0x7d8480, M.Steel, 0, Fx.East);
+  }
+  b.at([0, trackHeight, 0]);
   b.fx = Fx.Train;
   for (let i = 0; i < 4; i++) {
     const x = (i - 1.5) * 7.96;
     b.box(x, -1.286, -11.57, 7.76, 2.29, 2.36, 0x96a6a4, M.Steel, 0.21);
     carriage(b, x, i);
-    b.box(x, -1.751, -10.387, 7.48, 0.154, 0.03, 0xdd4a2b);
+    b.box(x, -1.482, -10.347, 7.48, 0.169, 0.03, 0xe04525);
     b.box(x, -0.87, -10.39, 7.38, 1.04, 0.043, steel);
-    for (let j = -3; j <= 3; j++) {
-      b.box(x + j, -0.87, -10.35, 0.8, 0.748, 0.037, 0xffdea1, M.Light);
+    // All panes and open thresholds look into the same carriage space.
+    // Only the two pocket door frames move out of the way.
+    for (const j of [-3, -1, 0, 1, 3]) {
+      b.plate([x + j, -0.87, -10.33], 0.8, 0.748, 0xffdea1, M.Cabin);
     }
     for (const s of [-1, 1]) {
-      b.box(x + s * 2, -1.16, -10.313, 0.8, 1.91, 0.039, 0xffd18c, M.Light);
+      const door = x + s * 2;
+      b.plate([door, -1.16, -10.29], 0.8, 1.91, 0xffd18c, M.Cabin);
+      b.box(door, -2.123, -10.257, 0.87, 0.049, 0.186, 0x939c95, M.Steel);
+      b.plate([door, -2.106, -10.16], 0.82, 0.031, 0xe3932a, M.Enamel);
       for (const j of [-1, 1]) {
         const leaf = j < 0 ? Fx.LeftDoor : Fx.Doors;
-        b.box(x + s * 2 + j * 0.202, -1.16, -10.26, 0.396, 1.93, 0.038, steel, M.Steel, 0, leaf);
-        b.box(x + s * 2 + j * 0.202, -0.946, -10.22, 0.31, 0.71, 0.038, ice, M.Light, 0, leaf);
+        const u = door + j * 0.202;
+        b.box(u, -1.16, -10.26, 0.396, 1.93, 0.038, 0x698081, M.Steel, 0, leaf);
+        b.plate([u, -0.946, -10.229], 0.31, 0.71, 0xffdea1, M.Cabin, leaf);
+        b.box(u - j * 0.179, -1.16, -10.225, 0.027, 1.915, 0.027, 0x172125, M.Leather, 0, leaf);
+        b.plate([u, -1.49, -10.224], 0.349, 0.15, 0xb33c29, M.Enamel, leaf);
+        b.plate([u, -1.389, -10.224], 0.349, 0.025, 0xd1dad0, M.Steel, leaf);
+        b.plate([u, -0.414, -10.225], 0.23, 0.063, 0x142127, M.Steel, leaf);
+        b.box(u - j * 0.118, -1.771, -10.212, 0.021, 0.21, 0.045, 0x91a3a2, M.Steel, 0, leaf);
       }
       b.rod([x + s * 2.7, -2.39, -11.7], [x + s * 2.7, -2.39, -10.57], 0.31, metal);
     }
   }
   b.box(15.8, -1.52, -10.66, 0.14, 0.21, 0.54, 0xffedb5, M.Light);
   b.box(-15.8, -1.52, -10.66, 0.14, 0.21, 0.54, red, M.Light);
+  b.at([0, 0, 0]);
   b.fx = Fx.Street;
   b.box(0, -13.12, -12, 136, 0.1, 40, steel, M.Asphalt);
 

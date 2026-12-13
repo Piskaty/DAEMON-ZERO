@@ -7,6 +7,79 @@ const iron = 0x30414d,
   brass = 0xb47434,
   white = 0x90d5db;
 
+// Low houses between the platforms and the towers across the river. Each
+// roofline fits below a story landmark when seen from the centre window.
+export const blocks = [
+  // x, front, width, parapet, depth
+  [-3.23, -22.5, 8.18, 5.79, 6.24],
+  [5.82, -19.1, 4.33, 3.64, 3.61],
+  [31.4, -15.96, 7.79, 7.28, 3.64],
+] as const;
+function roofline(b: Mesh) {
+  const rng = random(0xb4a1);
+  b.fx = Fx.Home;
+  for (const [i, [x, z, w, top, depth]] of blocks.entries()) {
+    const height = top + 13,
+      centre = top - height / 2;
+    b.box(x, centre, z - depth / 2, w, height, depth, 0x464044, M.Windows);
+    b.box(x, top, z - depth / 2, w + 0.19, 0.24, depth + 0.25, iron, M.Steel);
+    // Wet lintels and downpipes. The floor heights match the window shader.
+    for (let y = -9.6; y < top; y += 3.2) {
+      b.box(x, y, z + 0.1, w + 0.08, 0.172, 0.39, slate, M.Plaster);
+      b.box(x, y + 0.085, z + 0.29, w + 0.11, 0.047, 0.035, iron, M.Steel);
+    }
+    for (const s of [-1, 1]) {
+      const end = x + s * (w * 0.5 - 0.09);
+      b.box(end, centre, z + 0.08, 0.24, height, 0.22, iron, M.Steel);
+      b.rod([end, -13, z + 0.26], [end, top, z + 0.26], 0.072, slate, M.Steel, 6);
+      for (let y = top - 0.4; y > -6; y -= 3.2) b.box(end, y, z + 0.26, 0.21, 0.069, 0.22, 0x757169, M.Steel);
+      // Sagging feeds, attached at both ends.
+      b.curve(
+        [end, top + 0.63, z - 0.1],
+        [end + s * 0.55, top - 1.7, z + 1.13],
+        [end, top - 2.62, z + 0.26],
+        0.018,
+        slate,
+        M.Steel,
+        6,
+      );
+    }
+    const posts = Math.ceil(w / 0.88);
+    for (let j = 0; j <= posts; j++)
+      b.box(x + (j / posts - 0.5) * w, top + 0.48, z - 0.1, 0.044, 0.84, 0.052, slate, M.Steel);
+    for (const dy of [0.46, 0.89]) b.box(x, top + dy, z - 0.1, w, 0.042, 0.042, slate, M.Steel);
+    const stair = x - (i === 0 ? 0.25 : 0.22) * w;
+    const h = top + (i === 1 ? 0.63 : 1.57);
+    b.box(stair, (top + h) / 2, z - 1.65, 1.89, h - top, 2.48, slate, M.Plaster);
+    b.box(stair, h, z - 1.65, 2.12, 0.134, 2.67, iron, M.Steel);
+    for (let j = 0; j < 5; j++) {
+      const cx = x + (rng() - 0.5) * (w - 0.94);
+      const y = top + 0.51 + rng() * 0.86;
+      const back = z - depth * 0.58 - rng() * 0.68;
+      b.box(cx, (top + y) / 2, back, 0.56, y - top, 0.72, iron, M.Steel);
+      b.box(cx, y, back, 0.72, 0.122, 0.86, slate, M.Steel);
+    }
+    if (i !== 1) {
+      b.box(stair, h - 0.68, z - 0.39, 1.34, 0.52, 0.026, 0xffba70, M.Light);
+      for (let j = -2; j <= 2; j++)
+        b.box(stair + 0.276 * j, h - 0.68, z - 0.356, 0.049, 0.57, 0.06, iron, M.Steel);
+    }
+    // Broken Yagi aerials and a warning lamp on the rooftop mast.
+    for (let j = 0; j < 3; j++) {
+      const px = x - w * 0.36 + j * 0.31 * w;
+      const y = top + 1.22 + rng() * 2.46;
+      b.rod([px, top, z - 1.12], [px, y, z - 1.12], 0.031, iron, M.Steel, 5);
+      if (j === 0) {
+        b.rod([px, y - 0.57, z - 1.12], [px + 1.19, top, z - 1.12], 0.017, iron, M.Steel, 4);
+        b.box(px, y + 0.042, z - 1.12, 0.111, 0.126, 0.111, 0xff3d24, M.Light, 0, Fx.Beacon);
+      } else {
+        for (const dy of [0.06, 0.44, 0.83])
+          b.box(px, y - dy, z - 1.12, rng() + 0.41, 0.036, 0.049, slate, M.Steel);
+      }
+    }
+  }
+}
+
 // The exchanger plant sits between Helion and West House. The mouth of
 // each shaft is also the origin of a backlit plume in the atmosphere pass.
 export const vents = [
@@ -15,6 +88,7 @@ export const vents = [
   [-15.46, 12, -21.6],
 ] as const;
 export function district(b: Mesh) {
+  roofline(b);
   b.fx = Fx.Helion;
   b.box(4.21, -4.24, -33, 6.28, 15.77, 5.23, iron, M.Steel);
   b.box(4.22, 3.717, -32.6, 6.12, 0.21, 5.07, 0x54636c, M.Steel);

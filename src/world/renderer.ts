@@ -1,3 +1,4 @@
+import { sceneScale } from './pacing';
 import { housewares } from './housewares';
 import { Runoff, runoffVertex, runoffFragment, floatsPerDrop } from './runoff';
 import { behindLens } from './peephole';
@@ -21,7 +22,7 @@ import {
   tubeRect,
 } from './space';
 import { clock } from './story';
-import { climate, lights, locations, trains, type Flat } from './state';
+import { antialiasModes, climate, lights, locations, trains, type Flat } from './state';
 import { HudTexture } from '../render/hudTexture';
 import type { HudFrame } from '../render/types';
 import type { NightShift } from '../game/night';
@@ -164,10 +165,12 @@ export interface Frame {
   pose: Pose;
   focus: number;
   slide: number;
+  swivel: number;
   drawer: number;
   plug: number;
   slats: number;
   lamp: number;
+  roomLight: number;
   alert: number;
   patch: Vec;
   wipe: number;
@@ -202,6 +205,7 @@ export class Renderer4B {
   private reflected = '';
   private refreshed = -1;
   private scene = new Target(this.g, true);
+  sceneScale = 1;
   private mirror = new Target(this.g, true);
   private floor = new Target(this.g, true, true);
   private floorKey = '';
@@ -228,6 +232,10 @@ export class Renderer4B {
   private tableUpdate = -1;
   private shadowKey = '';
   private lastScope = -5;
+  private maxSceneSize = Math.min(
+    this.g.getParameter(this.g.MAX_TEXTURE_SIZE),
+    this.g.getParameter(this.g.MAX_RENDERBUFFER_SIZE),
+  );
   readonly terminal = new Target(this.g, false, true);
   constructor(
     readonly g: GL,
@@ -247,10 +255,8 @@ export class Renderer4B {
     housewares(atlas.canvas.getContext('2d')!);
     upload(g, this.paper, atlas.canvas, true);
     const filter = g.getExtension('EXT_texture_filter_anisotropic');
-    if (filter) {
-      const samples = Math.min(4, g.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
-      g.texParameterf(g.TEXTURE_2D, filter.TEXTURE_MAX_ANISOTROPY_EXT, samples);
-    }
+    const samples = filter ? Math.min(4, g.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
+    if (filter) g.texParameterf(g.TEXTURE_2D, filter.TEXTURE_MAX_ANISOTROPY_EXT, samples);
     this.telemetry.width = 320;
     this.telemetry.height = 400;
     g.bindVertexArray(this.rainVAO);
@@ -314,6 +320,9 @@ export class Renderer4B {
     );
     g.generateMipmap(g.TEXTURE_2D_ARRAY);
     g.texParameteri(g.TEXTURE_2D_ARRAY, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR);
+    // Retain grain across the width of a grazing plank without sampling
+    // the full-resolution material down its length.
+    if (filter) g.texParameterf(g.TEXTURE_2D_ARRAY, filter.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(2, samples));
     g.bindTexture(g.TEXTURE_2D, this.backdrop);
     g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, null);
   }
@@ -342,7 +351,7 @@ export class Renderer4B {
   private drawRange(from: number, to: number) {
     this.g.drawElements(this.g.TRIANGLES, to - from, this.g.UNSIGNED_INT, from * 4);
   }
-  private feed(n: NightShift, s: Flat, f: Frame) {
+  private feed(n: NightShift, s: Flat, f: Frame, levels: number[]) {
     if (Math.abs(s.time - this.lastScope) < 0.17) return;
     this.lastScope = s.time;
     if (this.files.update(n)) upload(this.g, this.cards, this.files.sheet, true);
@@ -356,29 +365,69 @@ export class Renderer4B {
     c.fillText(n.route.toUpperCase() + '   /   ' + n.clockLabel, 21, 42);
     c.font = '16px monospace';
     c.fillText(n.target, 21, 75, 270);
-    c.strokeStyle = '#1a3731';
-    for (let i = 0; i < 9; i++) c.strokeRect(20, 108 + i * 16, 280, 16);
+    const idle = !sample && n.game.defense.trace === 0 && n.game.defense.maxTraceSeen === 0;
+    if (idle) {
+      c.font = 'bold 13px monospace';
+      c.fillText('EAST / AC', 226, 95);
+    }
+    c.strokeStyle = '#164238';
+    c.lineWidth = 1;
+    c.beginPath();
+    for (let i = 0; i <= 9; i++) {
+      c.moveTo(20, 103 + i * 16);
+      c.lineTo(300, 103 + i * 16);
+    }
+    for (let i = 0; i <= 14; i++) {
+      c.moveTo(20 + i * 20, 103);
+      c.lineTo(20 + i * 20, 247);
+    }
+    c.stroke();
     c.strokeStyle = c.fillStyle;
     c.lineWidth = 3;
     c.beginPath();
-    const points = sample?.history ?? [n.game.defense.trace, n.game.defense.maxTraceSeen];
-    for (let i = 0; i < points.length; i++)
-      c.lineTo(22 + (i * 274) / Math.max(1, points.length - 1), 247 - Math.min(133, points[i]! * 1.3));
+    if (!idle) {
+      // Player programs and trace activity always take over the scope.
+      const points = sample?.history ?? [n.game.defense.trace, n.game.defense.maxTraceSeen];
+      for (let i = 0; i < points.length; i++)
+        c.lineTo(22 + (i * 274) / Math.max(1, points.length - 1), 247 - Math.min(133, points[i]! * 1.3));
+    } else {
+      // Model the idle pickup on the East line as a damped signal.
+      // Its amplitude peaks at the platform and dies during a power cut.
+      const gain = levels[0]! * (0.25 + 0.75 * Math.exp(-Math.abs(trains(s.rail)) * 0.075));
+      const phase = n.game.crtSettings.reducedMotion ? 0 : s.time * 3;
+      for (let i = 0; i < 140; i++) {
+        const d = (i - 69) * 0.22;
+        const signal = Math.sin(d * 3.4 + phase) * Math.exp(-Math.abs(d) * 0.63);
+        const hum = 2.8 * Math.sin(d * 5.2 + phase) + 1.7 * Math.sin(d * 9.6 - phase);
+        c.lineTo(21 + 2 * i, 171 - gain * (64 * signal + hum));
+      }
+    }
+    c.shadowBlur = idle ? 4 : 0;
+    c.shadowColor = String(c.fillStyle);
     c.stroke();
+    c.shadowBlur = 0;
+    c.font = 'bold 17px monospace';
     c.fillText(
       sample ? name + '   ' + sample.value : 'TRACE    ' + Math.round(n.game.defense.trace) + '%',
       21,
-      283,
+      278,
       276,
     );
-    c.fillText(n.game.packetBus.totalTicks + '  PACKETS', 21, 315);
+    c.fillText(n.game.packetBus.totalTicks + '  PACKETS', 21, 308);
+    // Separate banks for rail, residential, Helion and local power.
+    for (let bank = 0; bank < 4; bank++) {
+      for (let i = 0; i < 10; i++) {
+        c.fillStyle = i < Math.round(10 * levels[bank]!) ? '#64eea1' : '#19382c';
+        c.fillRect(22 + bank * 71 + i * 6.6, 322, 4, 8);
+      }
+    }
     c.fillStyle = '#ffae60';
     c.font = 'bold 18px monospace';
     const ghost = (n.op === 16 && n.game.missionCompleted) || (n.op === 17 && !n.game.missionCompleted);
     c.fillText(
       ghost
         ? 'I CAN FINISH THIS WITHOUT YOU_'.slice(0, 1 + Math.floor((n.op === 16 ? f.since : n.seconds) * 3))
-        : 'UPS   /   ' + (lights(s)[3] ? 'AC' : 'BATTERY'),
+        : 'UPS   /   ' + (levels[3] ? 'AC' : 'BATTERY'),
       21,
       364,
       278,
@@ -390,7 +439,6 @@ export class Renderer4B {
       w = g.drawingBufferWidth,
       h = g.drawingBufferHeight;
     g.activeTexture(g.TEXTURE0);
-    this.feed(n, s, f);
     const power = lights(s),
       weather = climate(s.seed, s.time);
     if (n.op === 14 && s.pending === 14) power[2] = 1 - range(f.since, 0.6, 1.3) + range(f.since, 2.4, 3.8);
@@ -401,9 +449,11 @@ export class Renderer4B {
     }
     if (n.op === 1 || n.op === 15 || n.op === 18) weather[1] = Math.min(0.74, weather[1]!);
     if (n.op === 8) weather[1] = Math.max(0.92, weather[1]!);
+    this.feed(n, s, f, power);
     const yard = power.reduce((a, b) => a + b, 0) / 4;
     const hall = f.peek >= behindLens;
-    const res = f.focus > 0 ? 1 : f.scale;
+    const res = sceneScale(s.antialias, f.scale, f.focus, w, h, this.maxSceneSize);
+    this.sceneScale = res;
     const lensSize = Math.round(Math.min(w, h) * res);
     const W = hall ? lensSize : Math.round(w * res),
       H = hall ? lensSize : Math.round(h * res);
@@ -441,14 +491,18 @@ export class Renderer4B {
       pullIn: f.pullIn,
       visitor: f.visitor,
       slide: f.slide,
+      swivel: f.swivel,
       drawer: f.drawer,
       cable: f.plug,
       slats: f.slats,
       blanket: f.bed,
       switched: f.lamp,
+      // Perceptual control, applied only to the fixed apartment fixtures.
+      roomLight: power[3]! * f.roomLight ** 2,
       alert: s.output === 'lamp' && s.lamp ? f.alert * power[3]! : 0,
       off: Number(f.off),
       train,
+      railTime: s.rail,
       bus: Math.max(-45, Math.min(45, (busTime < 15 ? busTime - 15 : busTime < 23 ? 0 : busTime - 23) * 3.2)),
       lease: s.phase === 'retained' ? 1 : power[2]!,
       dawn: f.dawn,
@@ -508,7 +562,8 @@ export class Renderer4B {
       Math.round(f.grip * 22),
       Math.round(f.turn * 20),
       Math.round(params.carafe * 20),
-      Math.round(f.slide * 10),
+      Math.round(f.slide * 45),
+      Math.round(f.swivel * 48),
       Math.round(f.drawer * 4),
       Math.round(f.slats * 32),
       Math.round(f.bed * 12),
@@ -530,7 +585,7 @@ export class Renderer4B {
     // The lantern is stationary and the movable bedding is in its reach.
     // The two kitchen tiles also follow the pot and wrist. Changes at the
     // desk never force a rebuild of the other six projections.
-    const fixtures = !hall && retainDetail && power[3]! > 0.01;
+    const fixtures = !hall && retainDetail && params.roomLight > 0.001;
     const bed = Math.round(f.bed * 15);
     const fixtureKey = [
       bed,
@@ -615,10 +670,12 @@ export class Renderer4B {
       ...look.map((v) => Math.round(v * 1024)),
       tan,
       Math.round(f.lamp * 50),
+      Math.round(params.roomLight * 100),
       Math.round(f.slats * 60),
       Math.round(f.grip * 30),
       s.cup,
       f.slide,
+      f.swivel,
       params.off,
     ].join();
     if (
@@ -745,6 +802,7 @@ export class Renderer4B {
       g.uniform4fv(location(g, fog, 'power'), power);
       g.uniform4fv(location(g, fog, 'weather'), weather);
       g.uniform1f(location(g, fog, 'switched'), f.lamp);
+      g.uniform1f(location(g, fog, 'roomLight'), params.roomLight);
       g.uniform1f(location(g, fog, 'dawn'), f.dawn);
       g.uniform1f(location(g, fog, 'train'), train);
       g.uniform1f(location(g, fog, 'alert'), params.alert);
@@ -771,6 +829,7 @@ export class Renderer4B {
     const closeUp = Math.max(tubeFocus * 1.08, params.carafe * 1.32, f.grip * f.tip * 1.61);
     const aperture = tier > 512 && !hall && !params.calm ? closeUp * (1 - range(f.focus, 0.0, 0.38)) : 0;
     g.uniform1f(location(g, this.finish, 'diopters'), aperture);
+    g.uniform1i(location(g, this.finish, 'aaLevel'), antialiasModes.indexOf(s.antialias));
     bind(this.finish, 'depth', this.scene.depth!, 3);
     bind(this.finish, 'shafts', shafts ? this.shafts.tex : this.paper, 4);
     g.uniform1i(location(g, this.finish, 'shaftsOn'), Number(shafts));
