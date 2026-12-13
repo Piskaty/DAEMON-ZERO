@@ -344,10 +344,9 @@ export class WebGL2Renderer implements Renderer {
 
   get context() { return this.gl; }
 
-  render(fb: AsciiFramebuffer, damage: FrameDamage, target: WebGLFramebuffer | null = null): RenderStats {
+  render(fb: AsciiFramebuffer, damage: FrameDamage, target: WebGLFramebuffer | null = null, metrics = this.metrics): RenderStats {
     const t0 = performance.now();
     const gl = this.gl;
-    const metrics = this.metrics;
     const theme = this.theme;
     const atlas = this.atlas;
     if (!gl || !metrics || !theme || !atlas || !this.gridProg || !this.gridVao || !this.cellBuf) {

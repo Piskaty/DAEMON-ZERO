@@ -239,6 +239,7 @@ export class Renderer4B {
     this.g.getParameter(this.g.MAX_RENDERBUFFER_SIZE),
   );
   readonly terminal = new Target(this.g, false, true);
+  readonly focusedTerminal = new Target(this.g);
   constructor(
     readonly g: GL,
     private programs: ScenePrograms,
@@ -462,7 +463,9 @@ export class Renderer4B {
     const look = forward(f.pose),
       right = rotate([1, 0, 0], f.pose.yaw),
       up = cross(right, look);
-    const tan = hall ? 0.52 : 1 / Math.tan(((s.fov - 6 * f.focus - 5 * f.pullIn) * Math.PI) / 360);
+    // In portrait, ease towards a horizontal field of view as the chair turns.
+    const framing = 1 - f.swivel * (1 - f.focus) * Math.max(0, 1 - w / h);
+    const tan = hall ? 0.52 : framing / Math.tan(((s.fov - 6 * f.focus - 5 * f.pullIn) * Math.PI) / 360);
     const train = trains(s.rail);
     const busTime = s.time % 49;
     const pour = s.time - s.poured;
@@ -842,6 +845,8 @@ export class Renderer4B {
     g.uniform1i(location(g, this.finish, 'shaftsOn'), Number(shafts));
     bind(this.finish, 'glow', this.glow.tex, 2);
     bind(this.finish, 'scene', this.scene.tex, 0);
+    bind(this.finish, 'workspace', this.focusedTerminal.w ? this.focusedTerminal.tex : this.terminal.tex, 5);
+    g.uniform1f(location(g, this.finish, 'handoff'), f.off ? 0 : range(f.focus, 0.42, 1));
     g.activeTexture(g.TEXTURE1);
     this.hud.bind(hud);
     g.uniform1i(location(g, this.finish, 'hud'), 1);
@@ -867,6 +872,7 @@ export class Renderer4B {
       this.shadow,
       this.skylight,
       this.terminal,
+      this.focusedTerminal,
     ])
       t.dispose();
     this.programs.dispose();

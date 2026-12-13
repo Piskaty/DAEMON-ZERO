@@ -26,6 +26,7 @@ export const deskAngle = 0.51;
 export const origin: Vec = [1.83, 0, -1.84];
 export const desk = (x: number, y: number, z: number) => add(origin, rotate([x, y, z], deskAngle));
 export const tv = desk(0, 1.165, 0);
+export const tubeSize = { width: 0.665, height: 0.432 };
 export const lantern: Vec = [-1.78, 1.84, 2.52];
 export const lamp = desk(-0.608, 1.376, 0.253);
 // Sleeper and rail height from the viaduct to the carriage wheels.
@@ -108,7 +109,7 @@ export const speakerTravel = rotate([-0.029, -0.0408, 0], deskAngle);
 export const speaker = (): Pose => ({ eye: desk(0.766, 1.064, 0.438), yaw: deskAngle + 0.51, pitch: -0.44 });
 // The visible portion of the curved tube has to project to the native grid at the end of the move.
 export function tubeRect(aspect: number) {
-  const r = aspect / 1.53935;
+  const r = aspect / (tubeSize.width / tubeSize.height);
   return [Math.min(1, r), Math.min(1, 1 / r)];
 }
 export const forward = (p: Pose) => rotate([0, Math.sin(p.pitch), -Math.cos(p.pitch)], p.yaw);

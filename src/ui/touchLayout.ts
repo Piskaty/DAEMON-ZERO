@@ -93,7 +93,7 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
     return deck;
   }
   if (state.direction) {
-    if (state.direction > 0) primary(['Stay seated', ' ']);
+    if (state.direction > 0 && !state.stopping) primary(['Stay seated', ' ']);
     return deck;
   }
   deck.title = state.title.replace(/\s*·\s*(?:Esc|F10)\s+Clear/, '');
@@ -157,7 +157,7 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
       const use: Action = [state.hit, 'e', true];
       if (state.hit) primary(use, rise);
       else if (!ending) primary(desk);
-      if (!ending && state.hit && state.hit !== 'Sit down') primary(['Desk', 'F3'], 56);
+      if (!ending && state.hit && state.hit !== 'Use terminal') primary(['Desk', 'F3'], 56);
     }
     if (!ending) {
       const quick: Action[] = [];

@@ -1,4 +1,4 @@
-import { type Vec, deskAngle, origin, speakerJack } from './space';
+import { type Vec, deskAngle, origin, speakerJack, tubeSize } from './space';
 import { Mesh, M, Fx } from './mesh';
 import { taskChair } from './chair';
 const iron = 0x323839,
@@ -21,8 +21,8 @@ function crt(b: Mesh) {
   for (let i = 0; i < 32; i++)
     for (let j = 0; j < 20; j++) {
       const p = (u: number, v: number): Vec => [
-        (u / 32 - 0.5) * 0.665,
-        1.165 + (v / 20 - 0.5) * 0.432,
+        (u / 32 - 0.5) * tubeSize.width,
+        1.165 + (v / 20 - 0.5) * tubeSize.height,
         0.041 + 0.015 * (1 - 4 * (u / 32 - 0.5) ** 2) * (1 - 4 * (v / 20 - 0.5) ** 2),
       ];
       b.quad(p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1), 0xffffff, M.Tube, Fx.Computer, [

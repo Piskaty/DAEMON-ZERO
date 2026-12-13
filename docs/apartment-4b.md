@@ -22,7 +22,7 @@ Add `?autostart=1` to open directly at the keyboard. An unfinished verified stor
 
 ## Touch controls
 
-On phones and tablets, use the left stick to walk and swipe with your other thumb to look around. Aim the dot at an object and tap its name to use it. **Desk** takes you to the computer. Tap **Stay seated** during the approach to stop in the chair, then **Lean in** to work or **Stand up** to leave. Open **Menu → Settings** to pause, adjust look sensitivity or graphics quality, and toggle instant seating. Tap **Resume game** to return.
+On phones and tablets, use the left stick to walk and swipe with your other thumb to look around. Aim at the chair and tap **Sit down** to relax, then **Lean in** to work or **Stand up** to leave. **Desk** takes you straight to the computer. Open **Menu → Settings** to pause, adjust look sensitivity or graphics quality, and toggle instant seating. Tap **Resume game** to return.
 
 At the desk, choose **Shell**, **Code**, **Files** or **Intel**. Tap a text area or **Type** to bring up the keyboard. **{ }** opens programming symbols, **ABC** brings back the editing keys, **Run** verifies the current file and **Hide** returns to the pane controls. Swipe across the map, case board or programs to reach the rest of the screen. **Room** takes you back to 4B.
 
@@ -37,7 +37,8 @@ Touch controls appear automatically on touchscreens. Add `?touch=1` to try them 
 | Alt+Enter | Toggle fullscreen |
 | E or click | Use the object at the centre of view. At the window, wipe the glass. |
 | F3 | Sit and focus, or stand up from work. The first approach takes about two seconds. |
-| Space during the approach | Stay seated and look around. E or F3 resumes the approach. Space stands up. |
+| E or click on the chair | Sit and look around. Use the CRT or press F3 to lean in. Space stands up. |
+| Space on the way to the CRT | Stop in the chair. |
 | J, U | Pick up the phone, open the handset |
 | C | Sip coffee. E puts the mug back on the counter, sill or desk. |
 | Q, L, R, B | Adjust blinds, change the desk light, tune the radio, lie down |
@@ -106,7 +107,7 @@ The save retains facts in `daemon_zero_save_v1`. Changing views cannot grant ver
 
 ## Rendering and sound
 
-See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one game engine. While walking, the real workstation draws with inert hit targets into a native-size colour texture in the same WebGL2 context. The curved glass samples its mip chain at distance. A camera move and final projection correction align the screen with the native grid. A second canvas texture carries live monitoring data and a separate one carries the journal pins.
+See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one game engine. In the room, the real workstation draws into a 1330 × 864 texture matching the curved glass. The glass samples its mip chain at distance. A final scan reveals the native grid for the player's screen. A second canvas texture carries live monitoring data and a separate one carries the journal pins.
 
 The page mounts one visible game canvas and an invisible text input for the native keyboard. The room and workstation composite the controls in their final rendering passes, keeping them off the physical monitor. The workstation uploads only the bottom key strip during normal typing. Canvas2D keeps the grid in an offscreen buffer so closing a menu restores the cells beneath it.
 

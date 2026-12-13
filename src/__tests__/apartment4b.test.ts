@@ -20,6 +20,7 @@ import {
   speaker,
   start,
   tubeRect,
+  tubeSize,
   type Pose,
   type Target,
   type Vec,
@@ -73,7 +74,7 @@ describe('4B camera and room controls', () => {
     [2560, 1080],
   ])('maps the active tube to native pixels at %i by %i', (w, h) => {
     const scale = tubeRect(w / h);
-    expect((scale[0]! / scale[1]!) * 1.53935).toBeCloseTo(w / h);
+    expect((scale[0]! / scale[1]!) * (tubeSize.width / tubeSize.height)).toBeCloseTo(w / h);
     for (const i of [0, 1])
       for (const uv of [0, 0.333, 1]) {
         const tube = (uv - 0.5) * scale[i]! + 0.5;
@@ -109,6 +110,7 @@ describe('4B camera and room controls', () => {
     };
     const side: Vec = [0.41, 1.52, -1.34];
     const rear: Vec = [1.54, 1.52, 0.04];
+    expect(pick(seat(), targets)).toBe('terminal');
     for (const eye of [side, rear]) {
       for (const cup of [-0.103, 0.103]) {
         const centre = add(headset, [0, 0, cup]);

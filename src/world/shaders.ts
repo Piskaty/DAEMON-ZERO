@@ -219,7 +219,7 @@ void main(){
  float z=dot(q,front);
  gl_Position=vec4(xy,1.00035*z-.069,z);
  if(mat==9&&pass==0&&focus>0.){
- // Morph the active rectangle and overscan together. Keep the final texture 1:1.
+ // Overscan the glass as the camera moves into the native workspace.
  vec2 ratio=tubeRect;
  vec2 dest=(uv*2.-1.)/ratio;
  gl_Position=mix(gl_Position,vec4(dest*.3,-.24,.3),focus);
@@ -321,10 +321,7 @@ void main(){
  if(mat==24){frag=vec4(curve(skyline(-v,yard)),1.);return;}
  if(mat==8){frag=wetGlass(n,v,st,yard);return;}
  if(mat==9){
- vec2 ratio=tubeRect;
- vec2 tex=(uv-.5)/ratio+.5;
- float mask=step(0.,min(tex.x,tex.y))*step(max(tex.x,tex.y),1.);
- vec3 pix=texture(screen,tex).rgb*mask*(1.-off);
+ vec3 pix=texture(screen,uv).rgb*(1.-off);
  float edge=pow(length((uv-.5)*1.32),4.);
  vec2 curveUV=uv+vec2(dot(v,vec3(.873,0,.488)),v.y)*.091;
  float blinds=smoothstep(.22,.241,fract(curveUV.y*28.))*smoothstep(.27,.4,curveUV.x);
@@ -667,12 +664,12 @@ void main(){
 export const post = `#version 300 es
 precision highp float;
 in vec2 uv;
-uniform sampler2D scene,hud,glow,shafts;
+uniform sampler2D scene,hud,glow,shafts,workspace;
 uniform highp sampler2D depth;
 uniform float diopters;
 uniform bool shaftsOn;
 uniform int aaLevel;
-uniform float focus,grain,pullIn,peek;
+uniform float focus,grain,pullIn,peek,handoff;
 uniform vec2 size;
 out vec4 frag;
 float luma(vec3 x){return dot(x,vec3(.27,.58,.15));}
@@ -806,5 +803,11 @@ void main(){
    c*=1.-pullIn*smoothstep(.068,.43,v)*.49;
  }
  if(peek>0.)c*=1.-smoothstep(.43,${behindLens},peek);
- frag=vec4(mix(mix(c,raw,focus),ui.rgb,ui.a),1.);
+ c=mix(c,raw,focus);
+ // Let the raster sweep reveal each row once, without doubling the text.
+ if(handoff>0.){
+   float scan=smoothstep(0.,.065,uv.y+1.065*handoff-1.);
+   c=mix(c,texture(workspace,uv).rgb,scan);
+ }
+ frag=vec4(mix(c,ui.rgb,ui.a),1.);
 }`;

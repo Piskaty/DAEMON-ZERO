@@ -28,6 +28,7 @@ const free: Walk['touchState'] = {
   resting: false,
   atMonitor: false,
   direction: 0,
+  stopping: false,
   loopback: false,
   pulling: false,
   learning: true,
@@ -182,6 +183,9 @@ describe('thumb controls', () => {
     expect(keys(state({ panel: 'reply' }))).toEqual(['1', '2', 'Escape']);
     expect(keys(state({ panel: 'inbox' }))).toEqual(['n', 'k', 'Escape']);
     expect(keys(state({ direction: 1 }))).toEqual([' ']);
+    expect(keys(state({ direction: 1, stopping: true }))).toEqual([]);
+    expect(keys(state({ hit: 'Sit down' }))).toEqual(expect.arrayContaining(['e', 'F3']));
+    expect(keys(state({ hit: 'Use terminal' }))).not.toContain('F3');
     expect(keys(state({ seated: true }))).toEqual(expect.arrayContaining([' ', 'F3']));
     expect(state({ resting: true }).stick).toBeUndefined();
     expect(keys(state({ paused: true }))).toEqual(['Escape']);

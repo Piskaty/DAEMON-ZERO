@@ -1,8 +1,10 @@
 import { Walk } from '../world/walk';
+import { tubeSize } from '../world/space';
 import { NightCanvas } from './nightCanvas';
 import { sharedTsEngine } from '../langs/tsEngine';
 import { GameEngine } from '../game/store';
 import { RendererManager } from '../render/manager';
+import type { WebGL2Renderer } from '../render/webgl2';
 import { AmbientVoidField } from '../tui/ambient';
 import { FrameDamageTracker } from '../tui/damage';
 import { AsciiFramebuffer, ATTR_BOLD } from '../tui/framebuffer';
@@ -27,6 +29,9 @@ import { renderStatusRail } from './statusRail';
 import { renderTopBar } from './topBar';
 import { computeWorkspaceLayout } from './workspaceLayout';
 
+// Two pixels per millimetre of glass, independent of the window and touch dock.
+const tubeMetrics = computeGridMetrics(tubeSize.width * 2000, tubeSize.height * 2000);
+
 export class TuiCompositor {
   readonly game: GameEngine;
   private readonly stageEl: HTMLElement;
@@ -34,6 +39,8 @@ export class TuiCompositor {
 
   private metrics: GridMetrics;
   private fb: AsciiFramebuffer;
+  private readonly tube = new AsciiFramebuffer(tubeMetrics.cols, tubeMetrics.rows);
+  private onTube = false;
   private readonly damage = new FrameDamageTracker();
   private readonly hits = new HitTestRegistry();
   private readonly renderer = new RendererManager();
@@ -456,8 +463,8 @@ export class TuiCompositor {
     ds.trace = String(Math.round(this.game.defense.trace));
   }
 
-  private compose(nowMs: number, monitor = false): void {
-    const fb = this.fb;
+  private compose(nowMs: number, monitor = false, fb = this.fb): void {
+    const touch = this.touch.enabled && fb !== this.tube;
     fb.clear(BG.VOID, FG.BODY);
     const hits = monitor ? this.inertHits : this.hits;
     hits.clear();
@@ -472,13 +479,13 @@ export class TuiCompositor {
       fb.rows,
       this.game.layout,
       this.game.explorerVisible,
-      this.touch.enabled ? this.game.activePane : undefined,
+      touch ? this.game.activePane : undefined,
     );
 
     if (this.game.modal === 'boot') {
       renderActiveModal(fb, hits, this.game, this.cursorVisible);
     } else {
-      if (this.touch.enabled) {
+      if (touch) {
         const n = this.game.night;
         const status = n.clockLabel + '   TRACE ' + Math.round(this.game.defense.trace) + '% ';
         if (layout.topBar.h) {
@@ -501,7 +508,7 @@ export class TuiCompositor {
       if (layout.editor) {
         renderEditorPane(fb, hits, layout.editor, this.game, this.cursorVisible);
       }
-      if (!this.touch.enabled || this.game.activePane === 'shell') {
+      if (!touch || this.game.activePane === 'shell') {
         renderShellPane(fb, hits, layout.shell, this.game, this.cursorVisible);
       }
       if (layout.context) {
@@ -509,7 +516,7 @@ export class TuiCompositor {
       }
 
       if (layout.statusRail.h || this.game.exMode) {
-        renderStatusRail(fb, layout.statusRail, this.game, this.cursorVisible, this.touch.enabled);
+        renderStatusRail(fb, layout.statusRail, this.game, this.cursorVisible, touch);
       }
     }
 
@@ -551,6 +558,30 @@ export class TuiCompositor {
     }
   }
 
+  private renderMonitor(grid: WebGL2Renderer, nowMs: number, onTube: boolean) {
+    const gpu = this.world.gpu!;
+    const display = onTube ? gpu.terminal : gpu.focusedTerminal;
+    const metrics = onTube ? tubeMetrics : this.metrics;
+    const fb = onTube ? this.tube : this.fb;
+    // Pane renderers clamp scroll positions to their layout. The glass must
+    // never move the player's editor or scrollback on a smaller device.
+    const { activeBuffer, shellScrollOffset, explorerScroll, contextScroll } = this.game;
+    const cursor = onTube && activeBuffer && {
+      scrollX: activeBuffer.scrollX, scrollY: activeBuffer.scrollY, cursorNeedsReveal: activeBuffer.cursorNeedsReveal,
+    };
+    this.compose(nowMs, true, fb);
+    if (onTube) {
+      Object.assign(this.game, { shellScrollOffset, explorerScroll, contextScroll });
+      if (cursor && activeBuffer) Object.assign(activeBuffer, cursor);
+    }
+    const dmg = this.damage.diff(fb);
+    if (display.w && !dmg.full && !dmg.changedCells && !dmg.hasSwatches) return;
+    display.bind(metrics.pixelW, metrics.pixelH);
+    grid.render(fb, dmg, display.fb, metrics);
+    gpu.g.activeTexture(gpu.g.TEXTURE0);
+    display.finish();
+  }
+
   private loop = (nowMs: number): void => {
     if (this.disposed) return;
     try {
@@ -582,8 +613,11 @@ export class TuiCompositor {
     // Keep the last boot frame during a direct restore. Showing the
     // illustrated fallback for 200 ms would also expose its input targets.
     if (grid && this.world.loading && !screen) return;
-    if (inWorld !== this.showingWorld) {
+    const enteringRoom = inWorld && !this.showingWorld;
+    const onTube = inWorld && !this.world.focusing;
+    if (inWorld !== this.showingWorld || onTube !== this.onTube) {
       this.showingWorld = inWorld;
+      this.onTube = onTube;
       if (!screen) this.stageEl.style.cursor = inWorld ? 'none' : '';
       this.hits.clear();
       this.damage.invalidate();
@@ -633,18 +667,14 @@ export class TuiCompositor {
     // A paused frame can be reused until a setting, layout or backend changes.
     if (screen === 'settings' && !menu?.changed && !this.dirty) return;
     if (inWorld && grid?.context) {
-      const gl = grid.context;
-      const display = this.world.gpu!.terminal;
       if (this.dirty || nowMs - this.lastSceneMs > (this.world.moving ? 40 : 170)) {
         this.dirty = false;
         this.lastSceneMs = nowMs;
-        this.compose(nowMs, true);
-        const dmg = this.damage.diff(this.fb);
-        if (!display.w || dmg.full || dmg.changedCells || dmg.hasSwatches) {
-          display.bind(gl.drawingBufferWidth, gl.drawingBufferHeight);
-          grid.render(this.fb, dmg, display.fb);
-          gl.activeTexture(gl.TEXTURE0);
-          display.finish();
+        // Refresh the glass once before the reverse sweep reveals it.
+        if (onTube || enteringRoom) this.renderMonitor(grid, nowMs, true);
+        if (!onTube) {
+          if (enteringRoom) this.damage.invalidate();
+          this.renderMonitor(grid, nowMs, false);
         }
         this.syncBodyDataset();
       }

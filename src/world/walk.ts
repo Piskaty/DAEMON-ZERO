@@ -82,7 +82,7 @@ export const targets = [
   ),
   target('lamp', desk(-0.787, 1.18, 0.08), [0.48, 0.88, 0.42], 1.68, deskAngle),
   target('phone', desk(-0.556, 0.864, 0.367), [0.25, 0.17, 0.29], 1.57, deskAngle),
-  target('sit', desk(0, 0.935, 0.01), [0.86, 0.97, 0.51], 1.92, deskAngle),
+  target('terminal', desk(0, 0.935, 0.01), [0.86, 0.97, 0.51], 1.92, deskAngle),
   { ...chairSeat, id: 'sit', reach: 1.7 },
   { ...chairBack, id: 'sit', reach: 1.7 },
   target('blinds', [0.89, 1.99, -2.712], [0.19, 1.23, 0.19]),
@@ -108,6 +108,7 @@ const verbs: Record<string, string> = {
   phones: 'Wear headphones',
   lamp: 'Switch desk light',
   phone: 'Pick up handset',
+  terminal: 'Use terminal',
   sit: 'Sit down',
   blinds: 'Adjust blinds',
   window: 'Look through the glass',
@@ -293,7 +294,7 @@ export class Walk {
       // Keep mouse capture through them. look() already guards the camera.
       !this.loopback &&
       !this.pulling &&
-      this.dir <= 0 &&
+      (this.dir <= 0 || this.stop) &&
       !this.epilogue
     );
   }
@@ -311,6 +312,9 @@ export class Walk {
   get moving() {
     return !!this.dir;
   }
+  get focusing() {
+    return this.f.focus > 0 && !this.f.off;
+  }
   get touchState() {
     return {
       ...this.captions,
@@ -320,6 +324,7 @@ export class Walk {
       resting: !!this.before,
       atMonitor: this.t === 2.05,
       direction: this.dir,
+      stopping: this.stop,
       loopback: this.loopback,
       pulling: !!this.pulling,
       learning: this.elapsed < 14,
@@ -354,7 +359,7 @@ export class Walk {
     this.message = text;
     this.until = this.s.time + duration;
   }
-  private approach() {
+  private approach(stopAtSeat = false) {
     if (this.dir) return;
     this.place = undefined;
     this.resting = 0;
@@ -369,7 +374,7 @@ export class Walk {
       this.from = chair();
     }
     this.dir = 1;
-    this.stop = false;
+    this.stop = stopAtSeat && !this.seated;
     this.seated = false;
     this.blur();
   }
@@ -703,7 +708,8 @@ export class Walk {
         break;
       }
       case 'sit':
-        this.approach();
+      case 'terminal':
+        this.approach(id === 'sit');
         break;
       case 'blinds':
         this.notice('Window blinds   ' + adjustBlinds(s), 1.65);
@@ -1216,11 +1222,13 @@ export class Walk {
                 ? (nightLines[n.op] ?? '')
                 : '';
     let hint = this.dir
-      ? this.dir > 0
+      ? this.dir > 0 && !this.stop
         ? 'Space   Stay seated'
         : ''
       : this.seated
-        ? 'E   Lean in     Space   Stand'
+        ? hit && name !== 'terminal' && name !== 'sit'
+          ? 'E   ' + hit + '     F3   Lean in     Space   Stand'
+          : 'E   Lean in     Space   Stand'
         : this.before
           ? 'Right click / F10   Get up'
           : hit
@@ -1230,12 +1238,12 @@ export class Walk {
               : this.elapsed < 22
                 ? 'WASD   Move     E   Use     F3   Desk     Right click   Settings'
                 : '';
-    if (call && !hit && !this.dir) hint = 'J   Answer     F3   Desk     Right click   Settings';
+    if (call && !hit && !this.dir && !this.seated) hint = 'J   Answer     F3   Desk     Right click   Settings';
     if (this.canCapture && !this.touchMode && !this.dir) {
       if (this.mouseLook === 'pending')
         hint =
-          'Click   Capture mouse' + (hit || call ? '     ' + hint : '     WASD   Move     F10   Settings');
-      else if (this.mouseLook === 'drag' && !hit && !call && this.elapsed < 22)
+          'Click   Capture mouse' + (hit || call || this.seated ? '     ' + hint : '     WASD   Move     F10   Settings');
+      else if (this.mouseLook === 'drag' && !hit && !call && !this.seated && this.elapsed < 22)
         hint = 'Drag   Look     WASD   Move     F3   Desk     F10   Settings';
     }
     if (!this.dir && !this.seated && !this.before && !this.panel && !this.loopback && !ending) {
