@@ -97,6 +97,7 @@ export const enum Fx {
   PourSleeve,
   SideBlind,
   ChairBase,
+  Headphones,
 }
 export const stride = 13;
 // CPU and GPU agree on these dimensions for every quality tier.

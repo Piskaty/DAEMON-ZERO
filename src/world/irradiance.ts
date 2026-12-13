@@ -19,6 +19,7 @@ export function bakeVolume(data: number[], end: number, bounce?: Uint8Array) {
     if (
       fx === Fx.Chair ||
       fx === Fx.ChairBase ||
+      fx === Fx.Headphones ||
       fx === Fx.Cup ||
       fx === Fx.Blind ||
       fx === Fx.SideBlind ||

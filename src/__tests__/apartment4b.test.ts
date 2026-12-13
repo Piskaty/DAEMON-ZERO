@@ -10,6 +10,10 @@ import {
   desk,
   focus,
   forward,
+  headset,
+  restingChair,
+  add,
+  sub,
   pick,
   range,
   seat,
@@ -18,6 +22,7 @@ import {
   tubeRect,
   type Pose,
   type Target,
+  type Vec,
 } from '../world/space';
 import { targets } from '../world/walk';
 import { Mesh, Fx, M, stride, type Atlas } from '../world/mesh';
@@ -96,6 +101,27 @@ describe('4B camera and room controls', () => {
     expect(direction(centre, bearings[0]!.point)).toBe('Left · Down');
     expect(direction({ ...centre, yaw: Math.PI * 2 }, bearings[3]!.point)).toBe('Right · Up');
     expect(direction(centre, bearings[4]!.point)).toBe('Up');
+  });
+  it('picks either earcup over the armrest without stealing the seat or backrest action', () => {
+    const aim = (eye: Vec, point: Vec) => {
+      const [x, y, z] = sub(point, eye);
+      return pick({ eye, yaw: Math.atan2(x, -z), pitch: Math.atan2(y, Math.hypot(x, z)) }, targets);
+    };
+    const side: Vec = [0.41, 1.52, -1.34];
+    const rear: Vec = [1.54, 1.52, 0.04];
+    for (const eye of [side, rear]) {
+      for (const cup of [-0.103, 0.103]) {
+        const centre = add(headset, [0, 0, cup]);
+        expect(aim(eye, restingChair(...centre))).toBe('phones');
+      }
+      expect(aim(eye, restingChair(0, 0.52, 0.912))).toBe('sit');
+      expect(aim(eye, restingChair(0, 0.74, 1.12))).toBe('sit');
+    }
+    // The front cup now sits on this sight line from the armrest side.
+    const upperBack = restingChair(0, 0.92, 1.18);
+    expect(aim(side, upperBack)).toBe('phones');
+    expect(aim(rear, upperBack)).toBe('sit');
+    expect(aim([0.842, 1.52, -0.425], [1.193, 1.005, -0.72])).toBe('phones');
   });
   it('picks the nearest visible interaction with finite reach and solid furniture', () => {
     const hit = (z: number, reach = 2): Target => ({

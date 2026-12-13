@@ -17,6 +17,10 @@ import {
   range,
   chair,
   chairAngle,
+  chairSeat,
+  chairBack,
+  headset,
+  headsetAngle,
   restingChair,
   approach,
   tubePull,
@@ -69,11 +73,18 @@ export const targets = [
   target('drawer', desk(0.98, 0.31, 0.464), [0.514, 0.562, 0.169], 1.86, deskAngle),
   target('plug', desk(1.048, 0.94, 0.012), [0.222, 0.285, 0.19], 1.79, deskAngle),
   target('feed', desk(0.749, 1.246, -0.079), [0.479, 0.615, 0.169], 1.88, deskAngle),
-  target('phones', restingChair(-0.238, 0.963, 1.218), [0.269, 0.439, 0.239], 1.46, deskAngle + chairAngle),
+  target(
+    'phones',
+    restingChair(headset[0], headset[1] + 0.056, headset[2]),
+    [0.269, 0.254, 0.132],
+    1.46,
+    deskAngle + chairAngle + headsetAngle,
+  ),
   target('lamp', desk(-0.787, 1.18, 0.08), [0.48, 0.88, 0.42], 1.68, deskAngle),
   target('phone', desk(-0.556, 0.864, 0.367), [0.25, 0.17, 0.29], 1.57, deskAngle),
   target('sit', desk(0, 0.935, 0.01), [0.86, 0.97, 0.51], 1.92, deskAngle),
-  target('sit', restingChair(0, 0.529, 0.932), [0.66, 1.096, 0.63], 1.7, deskAngle + chairAngle),
+  { ...chairSeat, id: 'sit', reach: 1.7 },
+  { ...chairBack, id: 'sit', reach: 1.7 },
   target('blinds', [0.89, 1.99, -2.712], [0.19, 1.23, 0.19]),
   target('window', [0, 1.79, -2.978], [8, 2.52, 0.092], 1.48),
   target('rest', [-2.89, 0.59, -2.14], [0.84, 1.27, 0.81]),
@@ -94,7 +105,7 @@ const verbs: Record<string, string> = {
   drawer: 'Slide bottom drawer',
   plug: 'Check speaker line',
   feed: 'Monitor rules',
-  phones: 'Headphones',
+  phones: 'Wear headphones',
   lamp: 'Switch desk light',
   phone: 'Pick up handset',
   sit: 'Sit down',
@@ -234,6 +245,7 @@ export class Walk {
     focus: 0,
     slide: 0,
     swivel: 0,
+    wear: 0,
     drawer: 0,
     plug: 0,
     slats: 0,
@@ -926,6 +938,7 @@ export class Walk {
       this.f.pose = this.pose;
       this.sipAt = -5;
       this.f.focus = this.f.swivel = this.f.slide = 0;
+      this.f.wear = Number(s.phones);
       this.f.grip = s.cup === 'hand' ? 1 : 0;
       this.f.tip = 0;
       Object.assign(this.f, carry(this.pose, s, this.f.grip, 0, 0, 0, true));
@@ -1144,6 +1157,7 @@ export class Walk {
     f.focus = range(this.t, 1.68, 2.05);
     f.slide = 0.092 * range(this.t, 0, 0.4) - 0.067 * range(this.t, 0.45, 1.04);
     f.swivel = range(this.t, 0.21, 0.92);
+    f.wear = still ? Number(s.phones) : clamp(f.wear + (s.phones ? 1 : -1) * dt / 0.63);
     f.wipe = Math.max(0, f.wipe - dt / 36);
     const sway = s.time - this.delay + 0.87;
     f.cord =
@@ -1171,6 +1185,7 @@ export class Walk {
     const held = s.cup === 'hand';
     const name = this.hit;
     let hit = this.dir ? '' : (verbs[name] ?? '');
+    if (!this.dir && name === 'phones' && s.phones) hit = 'Hang headphones';
     if (['counter', 'sill', 'desk'].includes(name))
       hit = held ? 'Put mug down' : s.cup === name ? 'Pick up mug' : '';
     if (name === 'maker' || (name === 'counter' && s.cup === 'counter'))

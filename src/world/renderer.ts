@@ -16,6 +16,7 @@ import {
   sub,
   cross,
   rotate,
+  headsetPose,
   lamp,
   tv,
   range,
@@ -166,6 +167,7 @@ export interface Frame {
   focus: number;
   slide: number;
   swivel: number;
+  wear: number;
   drawer: number;
   plug: number;
   slats: number;
@@ -464,6 +466,7 @@ export class Renderer4B {
     const train = trains(s.rail);
     const busTime = s.time % 49;
     const pour = s.time - s.poured;
+    const headphones = headsetPose(f.pose, f.wear, f.swivel, f.slide);
     const params = {
       time: s.time,
       turn: f.turn,
@@ -492,6 +495,7 @@ export class Renderer4B {
       visitor: f.visitor,
       slide: f.slide,
       swivel: f.swivel,
+      worn: Number(f.wear === 1),
       drawer: f.drawer,
       cable: f.plug,
       slats: f.slats,
@@ -520,6 +524,7 @@ export class Renderer4B {
       g.useProgram(p);
       for (const [k, v] of Object.entries(params)) g.uniform1f(location(g, p, k), v);
       g.uniform3fv(location(g, p, 'lamp'), lamp);
+      g.uniform4fv(location(g, p, 'headsetPose'), headphones);
       g.uniform3fv(location(g, p, 'mug'), f.mug);
       g.uniform3fv(location(g, p, 'elbow'), f.elbow);
       g.uniform3fv(location(g, p, 'lag'), f.lag);
@@ -564,6 +569,7 @@ export class Renderer4B {
       Math.round(params.carafe * 20),
       Math.round(f.slide * 45),
       Math.round(f.swivel * 48),
+      f.wear,
       Math.round(f.drawer * 4),
       Math.round(f.slats * 32),
       Math.round(f.bed * 12),
@@ -676,6 +682,7 @@ export class Renderer4B {
       s.cup,
       f.slide,
       f.swivel,
+      f.wear,
       params.off,
     ].join();
     if (

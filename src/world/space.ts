@@ -78,6 +78,27 @@ export const chairPivot = desk(0, 0.42, 0.915);
 export const chairAngle = -0.61;
 export const restingChair = (x: number, y: number, z: number) =>
   add(chairPivot, rotate([x, y - 0.42, z - 0.915], deskAngle + chairAngle));
+// Straddle the backrest front to back, just inside the rounded left corner.
+export const headset: Vec = [-0.18, 0.96, 1.159];
+export const headsetAngle = Math.PI / 2;
+export const headsetOrigin = desk(...headset);
+export const chairSlide = rotate([0, 0, 1], deskAngle);
+
+// Pose of the rigid headset in every camera, including the cached reflections.
+// Lift off the left shoulder along the rake of the back before turning the
+// drivers towards the ears. Reversing the same track puts it back on the welt.
+export function headsetPose(p: Pose, wear: number, swivel: number, slide: number): [number, number, number, number] {
+  const tilt = chairAngle * (1 - swivel);
+  const lift = range(wear, 0, 0.44);
+  const travel = range(wear, 0.32, 1);
+  const rest = add(chairPivot, rotate(sub(headsetOrigin, chairPivot), tilt));
+  const rise = rotate([0, 0.29 * lift, 0.054 * lift], deskAngle + tilt);
+  const ears = add(p.eye, rotate([0, 0.014, 0.076], p.yaw));
+  const pos = lerp(add(add(rest, rise), scale(chairSlide, slide)), ears, travel);
+  pos[1] += 0.18 * Math.sin(Math.PI * travel);
+  const delta = p.yaw - (deskAngle + headsetAngle + tilt);
+  return [...pos, tilt + Math.atan2(Math.sin(delta), Math.cos(delta)) * travel];
+}
 export const chair = (): Pose => ({ eye: desk(-0.44, 1.58, 1.37), yaw: deskAngle + 0.19, pitch: -0.26 });
 export const seat = (): Pose => ({ eye: desk(0, 1.235, 0.803), yaw: deskAngle, pitch: -0.135 });
 export const focus = (): Pose => ({ eye: desk(0, 1.165, 0.366), yaw: deskAngle, pitch: 0 });
@@ -133,10 +154,15 @@ export function approach(from: Pose, t: number) {
 }
 export type Bounds = { center: Vec; size: Vec; angle: number };
 export const bounds = (center: Vec, size: Vec, angle = 0): Bounds => ({ center, size, angle });
+// Both picking and collision use the same silhouette. The back is thinner
+// than the seat so a ray can pass over an arm to the headphones or the CRT.
+export const chairSeat = bounds(restingChair(0, 0.337, 0.948), [0.624, 0.674, 0.61], deskAngle + chairAngle);
+export const chairBack = bounds(restingChair(0, 0.814, 1.143), [0.49, 0.572, 0.17], deskAngle + chairAngle);
 export const blockers = [
   // The picking ray must pass above the tabletop to reach the side jack.
   bounds(desk(0.13, 0.4, 0.014), [2.62, 0.8, 0.95], deskAngle),
-  bounds(restingChair(0, 0.5, 0.948), [0.588, 1, 0.61], deskAngle + chairAngle),
+  chairSeat,
+  chairBack,
   bounds([-3.64, 0.52, 0.52], [0.76, 1.04, 3.35]),
   bounds([-2.63, 0.37, 2.24], [2.43, 0.74, 1.41]),
   bounds([-1.26, 0.55, 2.39], [0.31, 1.1, 1.21]),

@@ -1,5 +1,5 @@
 import { finishes } from './finishes';
-import { lantern, pilot, speakerJack, speakerTravel } from './space';
+import { chairAngle, deskAngle, lantern, pilot, speakerJack, speakerTravel } from './space';
 import { Fx, voxels } from './mesh';
 
 // Material functions for the visible room and its planar reflection.
@@ -71,7 +71,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  vec3 p=P;
  bool carried=fx==4||fx==16||fx==50||fx==57||fx==63||fx==64;
  if(carried)p=restP;
- if(fx==${Fx.Chair}||fx==${Fx.ChairBase})p=restP;
+ if(fx==${Fx.Chair}||fx==${Fx.ChairBase}||fx==${Fx.Headphones})p=restP;
  if(fx==5)p.xz-=vec2(-.488,.873)*drawer*.265;
  if(fx==11)p.x-=blanket*.31;
  bool timber=mat==1||mat==13;
@@ -82,8 +82,19 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  if(timber&&mat!=13&&P.x>.3&&P.z<.1&&P.z> -2.63&&abs(P.x)<3.5)tangent=vec3(.873,0,.488);
  vec3 bitangent=horizontal?vec3(-tangent.z,0,tangent.x):vec3(0,1,0);
  vec2 a=vec2(dot(tangent,p),dot(bitangent,p));
+ bool seatFabric=cloth&&fx==${Fx.Chair};
+ bool back=p.y>.54;
+ if(seatFabric){
+   vec2 local=deskBasis*(p.xz-tube.xz);
+   a=vec2(local.x,back?p.y-.823:local.y-.915);
+   float swivelAngle=${deskAngle}+${chairAngle}*(1.-swivel);
+   tangent=vec3(cos(swivelAngle),0.,sin(swivelAngle));
+   bitangent=back?vec3(0,1,0):vec3(-tangent.z,0,tangent.x);
+ }
  float layer=mat==14?4.:cloth?3.:timber?1.:plaster?0.:2.;
  vec2 repeat=timber?vec2(.67,1.73):vec2(cloth?5.3:plaster?.63:mat==14?4.:2.);
+ bool upholstery=mat==14&&(fx==${Fx.Chair}||fx==${Fx.Headphones});
+ if(upholstery)repeat=vec2(12.,16.);
  vec2 tex=a*repeat;
  // Break up repeats between planks and along the high traffic part of
  // the desk. A rubbed patch reflects a wider area of the lamp.
@@ -94,6 +105,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  if(mat==23)tex=vec2(p.x+p.z*.47,p.y+p.z*.83)*8.9;
  vec4 sampleMap=texture(materials,vec3(tex,layer));
  vec2 slope=(sampleMap.rg*2.-1.)*(cloth?.32:plaster?.63:.54);
+ if(upholstery)slope*=.54;
  float rough=sampleMap.a;
  albedo*=max(.25,sampleMap.b*2.);
  if(mat==13&&P.y<.03){
@@ -136,6 +148,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    albedo*=.86+.14*smoothstep(.0,.09,p.y);
  }
  if(cloth&&pass==0)woven(albedo,rough,slope,fx==11?uv*1.72:a,deskPos);
+ if(seatFabric)seatCover(albedo,rough,slope,a,back);
  if(mat==17){
    rough=.14;slope*=.07;
    if(fx==4){

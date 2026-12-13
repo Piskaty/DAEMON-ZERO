@@ -5,7 +5,7 @@ import { carriageInterior } from './carriage';
 import { streets } from './streets';
 import { rain } from './rain';
 import { lighting } from './lighting';
-import { blinds, chairAngle, chairPivot, filament, lantern, speakerTravel } from './space';
+import { blinds, chairAngle, chairPivot, chairSlide, filament, headsetOrigin, lantern, speakerTravel } from './space';
 // Shared by the depth, reflection and visible passes. Space is right handed, Y up.
 const common = `
 precision highp float;
@@ -50,6 +50,8 @@ layout(location=2) in vec2 coord;
 layout(location=3) in vec3 color;
 layout(location=4) in float kind;
 layout(location=5) in float groupId;
+uniform vec4 headsetPose;
+uniform float worn;
 out vec3 P,N,C,restP;
 out vec2 uv;
 flat out int mat,fx;
@@ -92,16 +94,18 @@ void main(){
    P.y+=bend*.005*sin(time*2.3);
    P.z+=bend*.028*sin(time*.8);
  }
- if(fx==1){
-   // Only the seat and the headset pivot. The rollers translate with
-   // the chair in every camera and shadow pass.
-   vec3 hub=vec3(${chairPivot.join(',')});
-   float a=${chairAngle}*(1.-swivel);
+ bool phones=fx==${Fx.Headphones};
+ if(phones && (worn>.5 || pass>=6)){gl_Position=vec4(0.,0.,2.,1.);return;}
+ if(fx==${Fx.Chair}||phones){
+   vec3 hub=phones?vec3(${headsetOrigin.join(',')}):vec3(${chairPivot.join(',')});
+   float a=phones?headsetPose.w:${chairAngle}*(1.-swivel);
    mat2 rot=mat2(cos(a),sin(a),-sin(a),cos(a));
-   P.xz=hub.xz+rot*(P.xz-hub.xz);
+   P-=hub;
+   P.xz=rot*P.xz;
+   P+=phones?headsetPose.xyz:hub;
    N.xz=rot*N.xz;
  }
- if(fx==${Fx.Chair}||fx==${Fx.ChairBase})P+=vec3(-.488,0,.873)*slide;
+ if(fx==${Fx.Chair}||fx==${Fx.ChairBase})P+=vec3(${chairSlide.join(',')})*slide;
  if(fx==2)P.x+=train;
  if(fx==3 && P.z< -10.)P.y-=(25.72-P.y)*office*2.2;
  else if(fx==${Fx.Blind} || fx==${Fx.SideBlind}){

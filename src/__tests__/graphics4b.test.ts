@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { buffers, buildScene } from '../world/build';
 import { blocks } from '../world/district';
 import { room } from '../world/room';
+import { taskChair } from '../world/chair';
 import { speakerReturn } from '../world/desk';
 import { Atlas, Mesh, M, Fx, stride, tileSize, layers, voxels } from '../world/mesh';
 import { bakeVolume } from '../world/irradiance';
@@ -13,9 +14,15 @@ import {
   bearings,
   blinds,
   bounds,
+  chairAngle,
+  chairPivot,
+  chairSlide,
   cross,
   desk,
   deskAngle,
+  headsetAngle,
+  headsetOrigin,
+  headsetPose,
   lamp,
   range,
   ray,
@@ -28,6 +35,46 @@ import {
 import { pixels, windowRects } from '../world/visibility';
 
 describe('4B graphics preparation', () => {
+  it('rests the casters on the rug and hangs the headset with both pads facing inward', () => {
+    const b = new Mesh(new Atlas(false));
+    taskChair(b);
+    let bottom = Infinity, shoulder = -Infinity, crown = -Infinity, lowest = Infinity;
+    const pads = [Infinity, Infinity], caps = [-Infinity, -Infinity];
+    for (let i = 0; i < b.data.length; i += stride) {
+      const point = b.data.slice(i, i + 3) as Vec;
+      const fx = b.data[i + 12], material = b.data[i + 11];
+      if (fx === Fx.ChairBase) bottom = Math.min(bottom, point[1]);
+      if (fx === Fx.Chair) shoulder = Math.max(shoulder, point[1]);
+      if (fx !== Fx.Headphones) continue;
+      const [x, y] = rotate(sub(point, headsetOrigin), -deskAngle - headsetAngle);
+      crown = Math.max(crown, point[1]);
+      lowest = Math.min(lowest, y);
+      if (Math.abs(y) > 0.045) continue;
+      const side = x < 0 ? 0 : 1;
+      if (material === M.Leather) pads[side] = Math.min(pads[side]!, Math.abs(x));
+      if (material === M.Steel) caps[side] = Math.max(caps[side]!, Math.abs(x));
+    }
+    expect(bottom).toBeCloseTo(0.016, 4);
+    expect(crown - shoulder).toBeGreaterThan(0.01);
+    expect(crown - shoulder).toBeLessThan(0.03);
+    expect(lowest).toBeGreaterThan(-0.06);
+    for (const i of [0, 1]) {
+      expect(pads[i]).toBeCloseTo(0.07, 3);
+      expect(caps[i]! - pads[i]!).toBeGreaterThan(0.045);
+    }
+    // At the start of the turn, even the lowest point is above the chair.
+    expect(headsetPose(start(), 0.32, 0, 0)[1] + lowest).toBeGreaterThan(shoulder);
+  });
+  it('keeps the headset fixed to the shoulder as the chair rolls and swivels', () => {
+    for (const swivel of [0, 0.13, 0.5, 0.91, 1]) {
+      const slide = 0.082;
+      const [x, y, z, turn] = headsetPose(start(), 0, swivel, slide);
+      expect(turn).toBeCloseTo(chairAngle * (1 - swivel));
+      const offset = rotate(sub(headsetOrigin, chairPivot), turn);
+      for (const [i, v] of [x, y, z].entries())
+        expect(v).toBeCloseTo(chairPivot[i]! + offset[i]! + slide * chairSlide[i]!, 6);
+    }
+  });
   it('keeps the right speaker lead behind the grille and above the desk throughout unplugging', () => {
     const b = new Mesh(new Atlas(false));
     speakerReturn(b);
@@ -187,11 +234,13 @@ describe('4B graphics preparation', () => {
     const b = new Mesh(new Atlas(false));
     b.box(0, 1.5, -1, 1.5, 1.5, 0.1, 0, M.Wood);
     b.box(2.4, 1.5, -1, 1.5, 1.5, 0.1, 0, M.Cloth, 0, Fx.Chair);
+    b.box(-2.4, 1.5, -1, 1.5, 1.5, 0.1, 0, M.Leather, 0, Fx.Headphones);
     const volume = bakeVolume(b.data, b.data.length);
     const cell = (x: number, z: number) => 2 * (w / 2 + x * s + w * (2 + 1.5 * s) + w * h * (d / 2 + z * s));
     expect(volume.length).toBe(w * h * d * 2);
     expect(volume[cell(0, -0.8) + 1]!).toBeLessThan(20);
     expect(volume[cell(2.4, -0.8) + 1]!).toBeGreaterThan(220);
+    expect(volume[cell(-2.4, -0.8) + 1]!).toBeGreaterThan(220);
     expect(volume[cell(0, -0.9)]!).toBeLessThan(volume[cell(2.4, -0.9)]!);
   });
   it('reproduces the same relief maps with different cloth and lacquer roughness', () => {

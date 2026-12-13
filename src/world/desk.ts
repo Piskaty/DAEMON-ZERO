@@ -1,5 +1,6 @@
 import { type Vec, deskAngle, origin, speakerJack } from './space';
 import { Mesh, M, Fx } from './mesh';
+import { taskChair } from './chair';
 const iron = 0x323839,
   black = 0x171d20,
   cream = 0xccc1a1,
@@ -319,89 +320,6 @@ function readingLight(b: Mesh) {
     Fx.Lamp,
   );
   b.box(-0.9, 0.868, 0.048, 0.028, 0.02, 0.031, 0xbd6c35, M.Enamel, 0.005, Fx.Lever);
-}
-
-function taskChair(b: Mesh) {
-  b.fx = Fx.ChairBase;
-  const fabric = 0x4b4941;
-  for (let i = 0; i < 5; i++) {
-    const a = i * Math.PI * 0.4,
-      x = 0.29 * Math.sin(a),
-      z = 0.915 + 0.29 * Math.cos(a);
-    b.rod([0, 0.164, 0.915], [x, 0.085, z], 0.02, iron);
-    b.rod([x - 0.025, 0.052, z], [x + 0.025, 0.052, z], 0.051, black, M.Leather);
-    b.rod([x - 0.027, 0.052, z], [x + 0.027, 0.052, z], 0.022, iron);
-  }
-  b.rod([0, 0.122, 0.915], [0, 0.425, 0.915], 0.041, iron);
-  b.rod([0, 0.26, 0.915], [0, 0.45, 0.915], 0.026, cream);
-  b.fx = Fx.Chair;
-  b.box(0, 0.462, 0.923, 0.534, 0.099, 0.498, fabric, M.Cloth, 0.044);
-  b.box(0, 0.417, 0.916, 0.498, 0.054, 0.48, black, M.Enamel, 0.024);
-  for (const s of [-1, 1]) {
-    b.wire(
-      [
-        [s * 0.189, 0.391, 0.93],
-        [s * 0.27, 0.469, 0.93],
-        [s * 0.27, 0.641, 0.93],
-      ],
-      0.019,
-      iron,
-    );
-    b.box(s * 0.27, 0.645, 0.934, 0.063, 0.045, 0.346, iron, M.Leather, 0.021);
-    b.wire(
-      [
-        [s * 0.154, 0.425, 1.05],
-        [s * 0.154, 0.464, 1.197],
-        [s * 0.154, 0.891, 1.239],
-      ],
-      0.018,
-      iron,
-    );
-  }
-  for (const s of [-1, 1]) {
-    b.rod([s * 0.186, 0.518, 1.192], [s * 0.193, 1.027, 1.202], 0.018, 0x464c47, M.Steel);
-    b.rod([s * 0.193, 0.571, 1.198], [s * 0.193, 0.571, 1.235], 0.024, iron, M.Steel, 14);
-    b.rod([s * 0.193, 0.571, 1.235], [s * 0.193, 0.571, 1.239], 0.011, brass, M.Steel, 8);
-  }
-  b.box(0, 0.823, 1.172, 0.505, 0.551, 0.11, iron, M.Enamel, 0.048);
-  b.box(0, 0.829, 1.128, 0.48, 0.518, 0.096, fabric, M.Cloth, 0.043);
-  for (let i = 0; i < 8; i++) b.box(0, 0.739 + i * 0.032, 1.229, 0.234, 0.008, 0.004, black);
-  // A welt binding around the cushion follows its rounded front corners.
-  const piping: Vec[] = [];
-  for (let i = 0; i <= 32; i++) {
-    const a = (i * Math.PI) / 16;
-    const edge = (v: number) => Math.sign(v) * Math.pow(Math.abs(v), 0.23);
-    piping.push([0.266 * edge(Math.sin(a)), 0.473, 0.923 + 0.249 * edge(Math.cos(a))]);
-  }
-  b.wire(piping, 0.0037, 0x887554, M.Leather, 5);
-  // Headphones loop over the side of the backrest.
-  b.curve([-0.312, 0.888, 1.127], [-0.246, 1.34, 1.143], [-0.141, 0.963, 1.253], 0.023, black, M.Leather, 24);
-  for (const x of [-0.303, -0.147]) {
-    const z = x < -0.2 ? 1.128 : 1.248;
-    b.lathe(
-      [x - 0.038, 0.91, z],
-      [x + 0.043, 0.91, z],
-      [
-        [0, 0.051],
-        [0.11, 0.073],
-        [0.3, 0.081],
-        [0.42, 0.081],
-        [0.46, 0.076],
-        [0.5, 0.081],
-        [0.72, 0.086],
-        [0.91, 0.081],
-        [1, 0.07],
-        [1, 0.035],
-        [0.52, 0.032],
-      ],
-      black,
-      M.Leather,
-      20,
-    );
-    b.rod([x - 0.039, 0.91, z], [x + 0.027, 0.91, z], 0.056, brass, M.Steel, 20);
-  }
-  b.curve([-0.303, 0.89, 1.128], [-0.517, 0.102, 1.43], [-0.57, 0.14, 0.21], 0.003, black);
-  b.fx = Fx.None;
 }
 
 export function speakerReturn(b: Mesh) {
@@ -762,5 +680,4 @@ export function workstation(b: Mesh) {
       b.box(s * (0.971 - j * 0.026), 0.017, 0.978, 0.008, 0.003, 1.73, j % 2 ? iron : cream, M.Cloth);
     }
   taskChair(b);
-  b.at([0, 0, 0]);
 }

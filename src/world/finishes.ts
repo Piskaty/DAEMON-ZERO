@@ -161,6 +161,34 @@ void limewash(inout vec3 base,inout float rough,inout vec2 slope,vec2 a){
  }
  slope+=.45*(grit.rg-.5)+.22*(skim.rg-.5);
 }
+// A piped inset on the two salvaged rail cushions. Measure both pieces in
+// their own plane so the thread spacing is the same across the rolled edge.
+void seatCover(inout vec3 base,inout float rough,inout vec2 slope,vec2 q,bool back){
+ vec2 halfSize=back?vec2(.169,.216):vec2(.181,.184);
+ vec2 corner=abs(q)-halfSize+.038;
+ float seam=length(max(corner,vec2(0.)))+min(max(corner.x,corner.y),0.)-.038;
+ float aa=max(.0002,fwidth(seam));
+ float insert=1.-smoothstep(-.004,.003,seam);
+ base*=mix(vec3(.59,.53,.49),vec3(.91,.97,.94),insert);
+ // Compressed nap in the crease and a row of short saddle stitches.
+ float crease=lineCover(seam,.0027,aa);
+ float thread=lineCover(seam-.006,.00087,aa);
+ float phase=(corner.x>corner.y?q.y:q.x)*742.;
+ float stitch=thread*smoothstep(-.62,.02,cos(phase))*(1.-smoothstep(.001,.004,aa));
+ base*=1.-.56*crease;
+ base+=vec3(.19,.132,.066)*stitch;
+ vec2 dir=normalize(max(corner,vec2(0.))+.00001)*sign(q);
+ if(max(corner.x,corner.y)<0.)dir=sign(q)*(corner.x>corner.y?vec2(1.,0.):vec2(0.,1.));
+ slope-=dir*(seam*28.)*(1.-smoothstep(.0,.02,abs(seam)));
+ float rubbed=insert*(1.-smoothstep(.01,.19,length(q*vec2(1.,.8))));
+ rough-=rubbed*.146;
+ if(back){
+   float line=abs(q.y)-.086;
+   float seamEnd=1.-smoothstep(.14,.169,abs(q.x));
+   base*=1.-.35*seamEnd*lineCover(line,.0017,max(.0002,fwidth(q.y)));
+   slope.y-=sign(q.y)*seamEnd*line*16.*(1.-smoothstep(.0,.035,abs(line)));
+ }
+}
 void woven(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPos){
  vec4 fibre=texture(materials,vec3(a*vec2(9.9,8.33),3.));
  float nap=noise(a*vec2(19.,5.))*.58+.42*noise(a*vec2(3.,16.));
