@@ -30,11 +30,20 @@ export function computeGridMetrics(
   rawDpr = 1,
   dockHeight = 0,
 ): GridMetrics {
+  return gridAtScale(viewportW, viewportH, Math.min(2, Math.max(1, rawDpr)), dockHeight);
+}
+
+// Offscreen targets can supersample independently of the display's DPR cap.
+export function gridAtScale(
+  viewportW: number,
+  viewportH: number,
+  dpr: number,
+  dockHeight = 0,
+): GridMetrics {
   const safeW = Math.max(dockHeight ? 280 : 320, Math.floor(viewportW));
   const safeH = Math.max(dockHeight ? 100 : 240, Math.floor(viewportH));
   // Keep the real drawing buffer size for 3D and only inset terminal cells.
   const contentH = safeH - dockHeight;
-  const dpr = Math.min(2, Math.max(1, rawDpr));
 
   let cellW: number;
   let cellH: number;

@@ -25,6 +25,7 @@ import {
 import { clock } from './story';
 import { antialiasModes, climate, lights, locations, trains, type Flat } from './state';
 import { HudTexture } from '../render/hudTexture';
+import { crtInk } from '../render/crt';
 import type { HudFrame } from '../render/types';
 import type { NightShift } from '../game/night';
 
@@ -234,7 +235,7 @@ export class Renderer4B {
   private tableUpdate = -1;
   private shadowKey = '';
   private lastScope = -5;
-  private maxSceneSize = Math.min(
+  readonly maxSceneSize = Math.min(
     this.g.getParameter(this.g.MAX_TEXTURE_SIZE),
     this.g.getParameter(this.g.MAX_RENDERBUFFER_SIZE),
   );
@@ -629,6 +630,10 @@ export class Renderer4B {
     g.uniform3fv(location(g, p, 'tube'), tv);
     g.uniform3fv(location(g, p, 'clearSpot'), f.patch);
     g.uniform2fv(location(g, p, 'tubeRect'), tubeRect(w / h));
+    const crt = n.game.crtSettings;
+    const [r, green, b] = crtInk(n.game.activeTheme, crt.tintMode);
+    g.uniform4f(location(g, p, 'tubeInk'), r, green, b, crt.enabled ? crt.tint / 100 : 0);
+    g.uniform2f(location(g, p, 'tubeRaster'), 288 / crt.pitch, crt.enabled ? crt.scanlines / 100 : 0);
     g.uniform4fv(location(g, p, 'power'), power);
     g.uniform4fv(location(g, p, 'weather'), weather);
     bind(p, 'practicalDepth', fixtures ? this.practicalAtlas.tex : this.shadow.tex, 12);

@@ -12,6 +12,8 @@ precision highp float;
 uniform vec3 eye,front,rightV,upV,lamp,tube;
 uniform vec2 lens,view;
 uniform vec2 tubeRect;
+uniform vec4 tubeInk;
+uniform vec2 tubeRaster;
 uniform float detail,carafe,stream,brewing,tip,cord,calm;
 uniform float time,focus,slide,swivel,train,railTime,bus,slats,drawer,cable,blanket,switched,roomLight,alert,heat;
 uniform vec4 power,weather; // rail, homes, crown, block / rain, smog, wind, wetness
@@ -321,17 +323,30 @@ void main(){
  if(mat==24){frag=vec4(curve(skyline(-v,yard)),1.);return;}
  if(mat==8){frag=wetGlass(n,v,st,yard);return;}
  if(mat==9){
- vec3 pix=texture(screen,uv).rgb*(1.-off);
+ // Resolve four points across the curved pixel footprint before applying
+ // scanlines. Reflections and reduced resolution use the cheaper mip sample.
+ vec3 pix;
+ if(pass==0 && detail>.78){
+   vec2 dx=.22*dFdx(uv),dy=.22*dFdy(uv);
+   pix=.25*(texture(screen,uv-dx-dy,-1.45).rgb+texture(screen,uv+dx-dy,-1.45).rgb+
+            texture(screen,uv-dx+dy,-1.45).rgb+texture(screen,uv+dx+dy,-1.45).rgb);
+ }else pix=texture(screen,uv,-.45).rgb;
+ pix*=1.-off;
  float edge=pow(length((uv-.5)*1.32),4.);
  vec2 curveUV=uv+vec2(dot(v,vec3(.873,0,.488)),v.y)*.091;
  float blinds=smoothstep(.22,.241,fract(curveUV.y*28.))*smoothstep(.27,.4,curveUV.x);
  float coat=(1.-smoothstep(.0,.06,abs(curveUV.y-.862)))*blinds;
  float falloff=smoothstep(.44,.9,curveUV.y)*smoothstep(.0,.29,curveUV.x);
- float scans=1.-smoothstep(.0012,.0027,fwidth(uv.y));
+ // Fix the lines to the glass and fade them before they alias at a distance.
+ float line=uv.y*tubeRaster.x;
+ float scans=1.-smoothstep(.34,.50,fwidth(line));
  // Resolve the phosphor grille only at close range. The last part of
  // the move fades every optical treatment out of the live texture.
  vec3 terminal=pix;
- pix*=1.-scans*.064*(1.+cos(uv.y*2261.94));
+ float beam=.5+.5*cos(line*6.2831853);
+ float scan=scans*min(.65,tubeRaster.y*2.7);
+ pix*=1.-scan*(1.-beam);
+ pix+=tubeInk.rgb*tubeInk.a*(1.-off)*(.1+scan*beam+pix*.65);
  float grille=1.-smoothstep(.00051,.0015,fwidth(uv.x));
  pix*=1.+grille*.069*cos(uv.x*2010.62+vec3(0.,2.094,4.189));
  float sweep=1.-smoothstep(.0,.21,abs(uv.y-1.25+1.65*focus));
@@ -342,7 +357,8 @@ void main(){
  float lampImage=length((curveUV-vec2(.114,.921))*vec2(1.,.67));
  room+=vec3(.18,.072,.019)*exp(-lampImage*16.)*switched*power.w;
  room*=.63+.83*grime;
- frag=vec4(mix(pix*1.51*(1.-edge*.33)+room*.77+.011,terminal,focus),1.);return;
+ // Zero scene alpha marks the already filtered glyphs for the FXAA pass.
+ frag=vec4(mix(pix*1.51*(1.-edge*.33)+room*.77+.011,terminal,focus),0.);return;
  }
  if(mat==12){vec3 trace=texture(scope,vec2(uv.x,1.-uv.y)).rgb;
  frag=vec4(trace*vec3(1.05,1.24,1.05)*(1.-off),1.);return;}
@@ -771,8 +787,9 @@ void main(){
    frag=vec4(mix(col*smoothstep(${behindLens},.85,peek),ui.rgb,ui.a),1.);
    return;
  }
- vec3 raw=textureLod(scene,uv,0.).rgb;
- vec2 offset=edgeOffset(uv,raw);
+ vec4 sampleColor=textureLod(scene,uv,0.);
+ vec3 raw=sampleColor.rgb;
+ vec2 offset=sampleColor.a<.5?vec2(0.):edgeOffset(uv,raw);
  vec3 c=lensBlur(offset==vec2(0.)?raw:textureLod(scene,uv+offset,0.).rgb);
  c*=1.-textureLod(glow,uv,0.).a;
  vec3 halo=.34*textureLod(glow,uv,1.42).rgb+.41*textureLod(glow,uv,3.).rgb+

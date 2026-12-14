@@ -8,7 +8,7 @@ import type { WebGL2Renderer } from '../render/webgl2';
 import { AmbientVoidField } from '../tui/ambient';
 import { FrameDamageTracker } from '../tui/damage';
 import { AsciiFramebuffer, ATTR_BOLD } from '../tui/framebuffer';
-import { clientToCell, computeGridMetrics, type CellRect, type GridMetrics } from '../tui/grid';
+import { clientToCell, computeGridMetrics, gridAtScale, type CellRect, type GridMetrics } from '../tui/grid';
 import { HitTestRegistry } from '../tui/hitTest';
 import { BG, FG } from '../tui/palette';
 import { syncFavicon } from '../tui/favicon';
@@ -29,8 +29,9 @@ import { renderStatusRail } from './statusRail';
 import { renderTopBar } from './topBar';
 import { computeWorkspaceLayout } from './workspaceLayout';
 
-// Two pixels per millimetre of glass, independent of the window and touch dock.
-const tubeMetrics = computeGridMetrics(tubeSize.width * 2000, tubeSize.height * 2000);
+// Both textures show the same 95 × 30 cells on the curved glass.
+const tubeMetrics = gridAtScale(tubeSize.width * 1000, tubeSize.height * 1000, 4);
+const ecoTubeMetrics = gridAtScale(tubeSize.width * 1000, tubeSize.height * 1000, 2);
 
 export class TuiCompositor {
   readonly game: GameEngine;
@@ -561,7 +562,8 @@ export class TuiCompositor {
   private renderMonitor(grid: WebGL2Renderer, nowMs: number, onTube: boolean) {
     const gpu = this.world.gpu!;
     const display = onTube ? gpu.terminal : gpu.focusedTerminal;
-    const metrics = onTube ? tubeMetrics : this.metrics;
+    const eco = this.world.s.economy || gpu.maxSceneSize < tubeMetrics.pixelW;
+    const metrics = onTube ? (eco ? ecoTubeMetrics : tubeMetrics) : this.metrics;
     const fb = onTube ? this.tube : this.fb;
     // Pane renderers clamp scroll positions to their layout. The glass must
     // never move the player's editor or scrollback on a smaller device.
@@ -575,7 +577,8 @@ export class TuiCompositor {
       if (cursor && activeBuffer) Object.assign(activeBuffer, cursor);
     }
     const dmg = this.damage.diff(fb);
-    if (display.w && !dmg.full && !dmg.changedCells && !dmg.hasSwatches) return;
+    if (display.w === metrics.pixelW && display.h === metrics.pixelH &&
+        !dmg.full && !dmg.changedCells && !dmg.hasSwatches) return;
     display.bind(metrics.pixelW, metrics.pixelH);
     grid.render(fb, dmg, display.fb, metrics);
     gpu.g.activeTexture(gpu.g.TEXTURE0);

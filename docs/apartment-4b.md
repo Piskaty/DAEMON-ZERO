@@ -107,7 +107,7 @@ The save retains facts in `daemon_zero_save_v1`. Changing views cannot grant ver
 
 ## Rendering and sound
 
-See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one game engine. In the room, the real workstation draws into a 1330 × 864 texture matching the curved glass. The glass samples its mip chain at distance. A final scan reveals the native grid for the player's screen. A second canvas texture carries live monitoring data and a separate one carries the journal pins.
+See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one game engine. The physical CRT displays the live workstation at 2660 × 1728, or 1330 × 864 in Eco mode and on GPUs with smaller texture limits. Both resolutions keep the same 95 columns and 30 rows. A final scan reveals the native grid for the player's screen. A second canvas texture carries live monitoring data and a separate one carries the journal pins.
 
 The page mounts one visible game canvas and an invisible text input for the native keyboard. The room and workstation composite the controls in their final rendering passes, keeping them off the physical monitor. The workstation uploads only the bottom key strip during normal typing. Canvas2D keeps the grid in an offscreen buffer so closing a menu restores the cells beneath it.
 

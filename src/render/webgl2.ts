@@ -177,6 +177,8 @@ export class WebGL2Renderer implements Renderer {
   private metrics: GridMetrics | null = null;
   private theme: TuiTheme | null = null;
   private atlas: GlyphAtlas | null = null;
+  private tubeAtlas: GlyphAtlas | null = null;
+  private uploadedAtlas: GlyphAtlas | null = null;
 
   private gridProg: WebGLProgram | null = null;
   private swatchProg: WebGLProgram | null = null;
@@ -299,10 +301,9 @@ export class WebGL2Renderer implements Renderer {
     return tex;
   }
 
-  private uploadAtlasTextures(): void {
+  private uploadAtlasTextures(atlas = this.atlas): void {
     const gl = this.gl;
-    const atlas = this.atlas;
-    if (!gl || !atlas || !this.regTex || !this.boldTex) return;
+    if (!gl || !atlas || atlas === this.uploadedAtlas || !this.regTex || !this.boldTex) return;
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.regTex);
@@ -311,6 +312,7 @@ export class WebGL2Renderer implements Renderer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.boldTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.boldMask);
+    this.uploadedAtlas = atlas;
   }
 
   resize(metrics: GridMetrics): void {
@@ -338,6 +340,7 @@ export class WebGL2Renderer implements Renderer {
 
   rebuildAtlas(): void {
     if (!this.metrics) return;
+    this.tubeAtlas = null;
     this.atlas = new GlyphAtlas(this.metrics.cellW, this.metrics.cellH, this.metrics.dpr);
     this.uploadAtlasTextures();
   }
@@ -348,11 +351,16 @@ export class WebGL2Renderer implements Renderer {
     const t0 = performance.now();
     const gl = this.gl;
     const theme = this.theme;
-    const atlas = this.atlas;
+    // Bake the physical CRT's glyphs at their actual texel size, even on a 1x display.
+    const tube = metrics && metrics !== this.metrics;
+    if (tube && this.tubeAtlas?.dpr !== metrics.dpr)
+      this.tubeAtlas = new GlyphAtlas(metrics.cellW, metrics.cellH, metrics.dpr);
+    const atlas = tube ? this.tubeAtlas : this.atlas;
     if (!gl || !metrics || !theme || !atlas || !this.gridProg || !this.gridVao || !this.cellBuf) {
       return { backend: 'webgl2', drawCalls: 0, uploadedCells: 0, lastFrameMs: 0 };
     }
 
+    this.uploadAtlasTextures(atlas);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
     gl.viewport(0, 0, metrics.pixelW, metrics.pixelH);
     gl.disable(gl.DEPTH_TEST);
@@ -495,6 +503,6 @@ export class WebGL2Renderer implements Renderer {
     this.sceneWidth = this.sceneHeight = 0;
     this.gl = null;
     this.canvas = null;
-    this.atlas = null;
+    this.atlas = this.tubeAtlas = this.uploadedAtlas = null;
   }
 }

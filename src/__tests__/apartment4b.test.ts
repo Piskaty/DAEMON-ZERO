@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { GameEngine } from '../game/store';
+import { computeGridMetrics, gridAtScale } from '../tui/grid';
 import { normalizeSaveState } from '../game/saveState';
 import {
   approach,
@@ -47,6 +48,14 @@ const startGame = (startMissionId = 'm01-shift-zero') =>
   new GameEngine({ persist: false, skipBoot: true, startMissionId });
 const pose = (eye: Pose['eye']): Pose => ({ eye, yaw: 0, pitch: 0 });
 describe('4B camera and room controls', () => {
+  it('supersamples the CRT without shrinking text or lifting the device pixel ratio cap', () => {
+    const w = tubeSize.width * 1000, h = tubeSize.height * 1000;
+    const eco = gridAtScale(w, h, 2);
+    const full = gridAtScale(w, h, 4);
+    expect(eco).toMatchObject({ cols: 95, rows: 30, pixelW: 1330, pixelH: 864 });
+    expect(full).toMatchObject({ cols: eco.cols, rows: eco.rows, pixelW: 2660, pixelH: 1728 });
+    expect(computeGridMetrics(w, h, 4).dpr).toBe(2);
+  });
   it('lines up from either approach, settles on the cushion and is reversible across the final frames', () => {
     for (const from of [start(), { ...start(), eye: desk(1.19, 1.52, 1.2), yaw: 6.25 }]) {
       expect(approach(from, 0)).toEqual(from);

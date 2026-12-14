@@ -2,6 +2,10 @@ import { hexToRgbaFloats, type TuiTheme } from '../tui/palette';
 import { HudTexture } from './hudTexture';
 import type { CrtSettings, HudFrame } from './types';
 
+export function crtInk(theme: TuiTheme, mode: CrtSettings['tintMode']) {
+  return hexToRgbaFloats(mode === 'mono' ? theme.fg[1] : theme.crtTint[mode]);
+}
+
 const CRT_VERT = `#version 300 es
 precision highp float;
 const vec2 POS[3] = vec2[3](
@@ -178,13 +182,7 @@ export class TerminalPass {
       }
     }
 
-    const inkHex =
-      settings.tintMode === 'primary'
-        ? theme.crtTint.primary
-        : settings.tintMode === 'alternate'
-          ? theme.crtTint.alternate
-          : theme.fg[1];
-    const [ir, ig, ib] = hexToRgbaFloats(inkHex);
+    const [ir, ig, ib] = crtInk(theme, settings.tintMode);
 
     gl.uniform2f(this.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.uniform1f(this.uScan, settings.enabled ? settings.scanlines / 100 : 0);
