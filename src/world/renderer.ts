@@ -633,7 +633,11 @@ export class Renderer4B {
     const crt = n.game.crtSettings;
     const [r, green, b] = crtInk(n.game.activeTheme, crt.tintMode);
     g.uniform4f(location(g, p, 'tubeInk'), r, green, b, crt.enabled ? crt.tint / 100 : 0);
-    g.uniform2f(location(g, p, 'tubeRaster'), 288 / crt.pitch, crt.enabled ? crt.scanlines / 100 : 0);
+    // At the chair the glass spans ~0.29 times the focal scale. Leave
+    // at least 2.4 pixels per scanline at the tightest pitch to avoid moiré.
+    const seatedHeight = 0.29 * Math.min(w, h, W, H) / Math.tan(s.fov * Math.PI / 360);
+    const raster = Math.min(576, Math.round(seatedHeight / 1.2));
+    g.uniform2f(location(g, p, 'tubeRaster'), raster / crt.pitch, crt.enabled ? crt.scanlines / 100 : 0);
     g.uniform4fv(location(g, p, 'power'), power);
     g.uniform4fv(location(g, p, 'weather'), weather);
     bind(p, 'practicalDepth', fixtures ? this.practicalAtlas.tex : this.shadow.tex, 12);

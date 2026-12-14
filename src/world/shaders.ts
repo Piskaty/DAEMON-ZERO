@@ -339,7 +339,7 @@ void main(){
  float falloff=smoothstep(.44,.9,curveUV.y)*smoothstep(.0,.29,curveUV.x);
  // Fix the lines to the glass and fade them before they alias at a distance.
  float line=uv.y*tubeRaster.x;
- float scans=1.-smoothstep(.34,.50,fwidth(line));
+ float scans=1.-smoothstep(.40,.50,fwidth(line));
  // Resolve the phosphor grille only at close range. The last part of
  // the move fades every optical treatment out of the live texture.
  vec3 terminal=pix;
