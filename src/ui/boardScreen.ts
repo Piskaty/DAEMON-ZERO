@@ -1,4 +1,5 @@
 import { CodeBuffer } from '../editor/codeBuffer';
+import { terminalSounds } from '../audio/terminalSounds';
 import { cases } from '../game/investigation';
 import type { Pin } from '../game/journal';
 import { wrapText } from '../tui/grid';
@@ -152,6 +153,8 @@ export class BoardScreen {
         'Read ↗',
         () => {
           this.enlarged = pin;
+          if (pin.id === 'ticket') terminalSounds.dialogue.play('phone', 'maya_ticket');
+          if (pin.id === 'cron') terminalSounds.dialogue.play('tape', 'architect_invite');
           this.show('inspect');
         },
         { fg: FG.CYAN },

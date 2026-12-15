@@ -15,6 +15,8 @@ import { syncFavicon } from '../tui/favicon';
 import { TransitionController, type TransitionKind } from '../tui/transitions';
 import { VisualFxController } from '../tui/visualFx';
 import { lofiMusic } from '../audio/lofiEngine';
+import { terminalSounds } from '../audio/terminalSounds';
+import { StoryDialogue } from '../audio/storyDialogue';
 import { renderContextPane } from './contextPane';
 import { renderEditorPane } from './editorPane';
 import { renderExplorerPane } from './explorerPane';
@@ -52,6 +54,7 @@ export class TuiCompositor {
   private readonly touch: TouchController;
   private readonly display: GameDisplay;
   private readonly menu: GameMenu;
+  private readonly narration = new StoryDialogue();
   private readonly skipTitle: boolean;
   private detachMenu?: () => void;
   private readonly scenes: NightCanvas;
@@ -155,6 +158,7 @@ export class TuiCompositor {
   }
 
   start(): void {
+    document.addEventListener('visibilitychange', this.visibilityChanged);
     this.renderer.attach(this.stageEl, this.metrics, this.game.activeTheme, this.game.renderMode);
 
     this.detachInput = this.input.attach();
@@ -214,6 +218,10 @@ export class TuiCompositor {
       this.display.capture(this.renderer.getCanvas());
   }
 
+  private visibilityChanged = () => {
+    if (document.hidden) terminalSounds.dialogue.stop();
+  };
+
   private menuChanged = () => {
     this.world.blur();
     this.touch.suspend();
@@ -223,6 +231,7 @@ export class TuiCompositor {
     this.lastTickMs = performance.now();
     this.dirty = true;
     if (this.menu.screen) {
+      terminalSounds.dialogue.stop();
       this.display.release();
       this.stageEl.style.cursor = 'default';
       this.input.hideIme();
@@ -610,6 +619,7 @@ export class TuiCompositor {
     const grid = this.renderer.gridGL;
     const screen = this.menu.screen;
     const inWorld = this.world.update(grid?.context ?? null, delta, screen);
+    if (!screen && !document.hidden) this.narration.sync(this.game.night);
     if (!this.captureWanted) this.display.release();
     this.world.mouseLook = this.display.locked ? 'locked'
       : this.captureWanted && !this.display.denied ? 'pending' : 'drag';
@@ -742,6 +752,8 @@ export class TuiCompositor {
   }
 
   dispose(): void {
+    document.removeEventListener('visibilitychange', this.visibilityChanged);
+    terminalSounds.dialogue.stop();
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     this.resizeObserver?.disconnect();

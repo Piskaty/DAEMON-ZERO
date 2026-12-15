@@ -20,6 +20,10 @@ Choose **Start game** or **Continue** to enter 4B. Choose **Fullscreen** on eith
 
 Walk with **WASD** and move the mouse to look around. The apartment captures the mouse on desktop and releases it at the terminal. If your browser blocks capture, drag to look or use the arrow keys. Press **E** to use an object, **J** to answer Maya or **F3** to go straight to the computer. Watch the train and the platform sign. **?** shows room controls. **F9** displays frame times and **G** switches to economy graphics while keeping terminal text sharp.
 
+Use **1** or **2** to answer a call. Press **R** to tune the radio. In the terminal, select a **▶** message in COMMS to listen again, or select **Internal monologue** in INTEL to hear Kieran's thoughts. **V** in the apartment and **Sound** in settings mute speech and effects together. All dialogue remains readable with sound off.
+
+The browser plays pre-rendered English clips. See [voice production](voice-production/README.md) for the cast, auditions, source WAVs and regeneration workflow.
+
 Try **Z** to dim the room and **X** to brighten it. **L** switches the desk lamp independently. **Q** cycles the window blinds through open, half and closed. You can also drag the dimmer and adjust the blinds in **Settings**. For smoother edges, try **Anti-aliasing → High**. The default is **FXAA**.
 
 Open the case board with **F6** and inspect the alert log. Select two exhibits, test a theory and repair the filter in the editor. Both the evidence and the code matter. Step away with **F3** without losing a draft. After verification, watch the street before opening the debrief.

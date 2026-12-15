@@ -10,6 +10,7 @@ export type LayoutPreset = 'DEFAULT' | 'FOCUS_CODE' | 'FOCUS_SHELL';
 
 export interface CommsMessage {
   readonly id: string;
+  readonly voice?: string;
   readonly sender: string;
   readonly channel: '#null_collective' | '#vanguard-soc' | '#siren-tap' | 'INNER';
   readonly timestamp: string;

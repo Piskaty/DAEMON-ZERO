@@ -757,6 +757,10 @@ export class InputRouter {
         g.shellHistoryIndex = Math.max(0, g.shellHistoryIndex - 1);
       }
       g.shellInput = hist[g.shellHistoryIndex] ?? '';
+      if (g.night.op === 17 && g.shellInput === 'echo "I can finish this without you."')
+        terminalSounds.dialogue.play('room', 'architect_finish');
+      if (g.night.op === 9 && g.shellInput === 'echo "03:11:04   you left the room. i stayed."')
+        terminalSounds.dialogue.play('room', 'architect_left');
       g.shellCursor = g.shellInput.length;
       g.markDirty();
       return;

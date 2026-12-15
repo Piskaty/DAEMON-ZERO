@@ -1,3 +1,5 @@
+import { Dialogue } from './dialogue';
+
 export type TerminalSoundCue =
   | 'knock'
   | 'key'
@@ -10,6 +12,7 @@ export type TerminalSoundCue =
   | 'flyback';
 
 class TerminalSoundEngine {
+  readonly dialogue = new Dialogue(() => this.muted ? null : this.ensureContext());
   private ctx: AudioContext | null = null;
   private buffers = new Map<TerminalSoundCue, AudioBuffer>();
   private muted = false;
@@ -17,7 +20,10 @@ class TerminalSoundEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (muted) this.setRain(false);
+    if (muted) {
+      this.dialogue.stop();
+      this.setRain(false);
+    }
   }
 
   isMuted(): boolean {

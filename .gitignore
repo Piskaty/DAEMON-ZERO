@@ -5,3 +5,6 @@ coverage/
 .DS_Store
 *.log
 .env*
+# Local studio logs include absolute paths. The portable manifest stores the selected take IDs.
+voice-production/takes.jsonl
+voice-production/auditions/*/candidates.jsonl

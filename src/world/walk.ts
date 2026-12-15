@@ -5,6 +5,8 @@ import { WalkMotion } from './motion';
 import { FramePacing } from './pacing';
 import type { GameEngine } from '../game/store';
 import { lofiMusic } from '../audio/lofiEngine';
+import { terminalSounds } from '../audio/terminalSounds';
+import { cassette, hearMessage } from '../audio/storyDialogue';
 import {
   type Pose,
   type Vec,
@@ -36,7 +38,7 @@ import {
   tween,
 } from './space';
 import { Soundscape } from './sound';
-import { pin, missing, delivery, civic, hasCoda, coda, codaKey, coffee, sip, clock, witness } from './story';
+import { pin, missing, delivery, tuneRadio, hasCoda, coda, codaKey, coffee, sip, clock, witness } from './story';
 import { nightLines } from '../game/investigation';
 import {
   adjustBlinds,
@@ -182,6 +184,7 @@ export class Walk {
     this.blur();
   }
   private dismiss() {
+    if (this.panel) terminalSounds.dialogue.stop();
     this.panel = this.choice = '';
     this.keys.clear();
   }
@@ -663,6 +666,7 @@ export class Walk {
         break;
       case 'phone': {
         if (this.epilogue && n.op === 11) {
+          terminalSounds.dialogue.play('phone', 'nadia_landline');
           this.notice(pin(n, 'Landline', 'Nadia   /   The relay comes back to 4B. Right under your floor.'));
           break;
         }
@@ -672,6 +676,7 @@ export class Walk {
         }
         if (n.incoming && !this.epilogue) {
           const [name, text, a, b] = n.call!;
+          n.pickUp();
           this.show(name + '   /   ' + text, 'Reply   1   ' + a + '     2   ' + b, 'reply');
           break;
         }
@@ -684,6 +689,7 @@ export class Walk {
           break;
         }
         const msg = this.g.comms.at(-1 - this.inbox);
+        hearMessage(msg);
         if (msg)
           this.show(
             msg.sender + '    ' + msg.timestamp + '   /   ' + msg.text,
@@ -805,6 +811,7 @@ export class Walk {
         );
         break;
       case 'tape': {
+        cassette(n);
         for (const delay of [0, 0.28, 0.817, 1.09]) this.roomSound.play('tape', [-1.26, 1.2, 2.05], delay);
         const text =
           s.delivery === 'tape'
@@ -819,26 +826,19 @@ export class Walk {
         this.show(pin(n, 'Cassette ' + n.op, text));
         break;
       }
-      case 'radio':
-        s.radio = (s.radio + 1) % 4;
+      case 'radio': {
+        const words = tuneRadio(n);
         this.roomSound.play('switch', [3.5, 1.3, -0.6]);
-        this.notice(
-          stations[s.radio] +
-            '   ' +
-            (s.radio === 2
-              ? civic(n)
-              : s.radio === 1
-                ? 'Third shift, this one’s for the laundromat on East.'
-                : ''),
-          7,
-        );
+        this.notice(stations[s.radio] + '   ' + words, 7);
         break;
+      }
       case 'phones':
         s.phones = !s.phones;
         this.notice(s.phones ? 'Headphones on' : 'Room speakers');
         break;
       case 'photo':
         n.inspectPhoto();
+        if (n.op !== 3 && n.op !== 4) terminalSounds.dialogue.play('room', 'clara_photo');
         this.show(
           pin(
             n,

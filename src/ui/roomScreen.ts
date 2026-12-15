@@ -1,4 +1,5 @@
-import { home, coffee, sip, civic, missing, pin, clock as storyClock } from '../world/story';
+import { home, coffee, sip, civic, tuneRadio, missing, pin, clock as storyClock } from '../world/story';
+import { cassette, hearMessage } from '../audio/storyDialogue';
 import { adjustBlinds, adjustLight, stations } from '../world/state';
 import { CodeBuffer } from '../editor/codeBuffer';
 import { terminalSounds } from '../audio/terminalSounds';
@@ -24,6 +25,7 @@ export class RoomScreen {
   private suffix = ' …already made the decision.';
 
   dismiss() {
+    if (this.detail === 'call' || this.detail === 'inbox') terminalSounds.dialogue.stop();
     this.detail = '';
   }
   draw(u: SceneUI, spatial = false) {
@@ -135,12 +137,11 @@ export class RoomScreen {
         0.88,
         0.63,
         () => {
-          if (n.incoming) this.detail = 'call';
-          else if (n.hasSignal) n.open('signal');
-          else {
-            this.message = 0;
-            this.detail = 'inbox';
-          }
+          if (n.incoming) {
+            n.pickUp();
+            this.detail = 'call';
+          } else if (n.hasSignal) n.open('signal');
+          else this.readMessage(u, 0);
         },
         n.incoming && u.blink ? FG.BRIGHT : FG.CYAN,
       );
@@ -205,24 +206,22 @@ export class RoomScreen {
         ['Sip', () => sip(f)],
         ['Lamp', () => ((f.lamp = !f.lamp) ? 'Lamp on' : 'Lamp off')],
         ['Blinds', () => 'Blinds   ' + adjustBlinds(f)],
-        [
-          'Radio',
-          () => {
-            f.radio = (f.radio + 1) % 4;
-            return f.radio === 2 ? civic(n) : stations[f.radio]!;
-          },
-        ],
+        ['Radio', () => tuneRadio(n) || stations[f.radio]!],
         ['Headphones', () => ((f.phones = !f.phones) ? 'Headphones on' : 'Room speakers')],
         [
           'Cassette',
-          () =>
-            pin(
+          () => {
+            cassette(n);
+            return pin(
               n,
               'Cassette ' + n.op,
-              n.op >= 9
-                ? missing(n)
-                : 'A train under the scheduled broadcast. The sign still read SERVICE SUSPENDED.',
-            ),
+              f.delivery === 'tape'
+                ? 'The courier. Then my own voice, inside the room.'
+                : n.op >= 9
+                  ? missing(n)
+                  : 'A train under the scheduled broadcast. The sign still read SERVICE SUSPENDED.',
+            );
+          },
         ],
         ['Look outside', () => pin(n, 'View ' + n.op, civic(n))],
         [
@@ -300,10 +299,7 @@ export class RoomScreen {
         n.hasSignal ? '1  Sound check' : '1  Read messages',
         () => {
           if (n.hasSignal) n.open('signal');
-          else {
-            this.message = 0;
-            this.detail = 'inbox';
-          }
+          else this.readMessage(u, 0);
         },
         { key: '1', fg: FG.CYAN },
       );
@@ -394,7 +390,7 @@ export class RoomScreen {
       if (!text || length < this.suffix.length) return;
       n.data.choices.echo = 'sent';
       n.notice = text + this.suffix;
-      n.message('kvale (you)', n.notice);
+      n.message('kvale (you)', n.notice, 'architect_ghost', 'speak');
       this.dismiss();
       g.persistSave();
       n.update();
@@ -409,10 +405,17 @@ export class RoomScreen {
       });
     }
   }
+  private readMessage(u: SceneUI, index: number) {
+    const next = clamp(index, 0, u.g.comms.length - 1);
+    if (this.detail === 'inbox' && this.message === next) return;
+    this.detail = 'inbox';
+    this.message = next;
+    hearMessage(u.g.comms.at(-1 - this.message));
+  }
   private inbox(u: SceneUI) {
-    const { x, y, w, h } = u.popup(76, 20, 'HANDSET  /  MESSAGES', () => (this.detail = ''));
+    const { x, y, w, h } = u.popup(76, 20, 'HANDSET  /  MESSAGES', () => this.dismiss());
     const messages = u.g.comms;
-    const show = (i: number) => (this.message = clamp(i, 0, messages.length - 1));
+    const show = (i: number) => this.readMessage(u, i);
     const msg = messages[messages.length - 1 - this.message];
     if (!msg) {
       u.text(x, y, 'No messages yet.');

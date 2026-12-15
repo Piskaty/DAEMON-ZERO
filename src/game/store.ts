@@ -351,6 +351,7 @@ export class GameEngine {
       this.contextScroll = 0;
       this.pushComms({
         id: `shift-${Date.now()}`,
+        voice: 'elena_shift',
         sender: 'siren_soc (Elena)',
         channel: '#siren-tap',
         timestamp: 'LIVE',
@@ -358,6 +359,7 @@ export class GameEngine {
         tone: 'red',
       });
       this.onGlitchSurge?.(0.75);
+      terminalSounds.dialogue.play('phone', 'elena_shift');
       terminalSounds.play('trace_warn');
     };
 
@@ -1042,14 +1044,19 @@ export class GameEngine {
       this.markDirty();
       return;
     }
+    const voice = ev.kind === 'threshold'
+      ? ev.level === 'CRITICAL' ? 'elena_critical' : 'elena_elevated'
+      : undefined;
     this.pushComms({
       id: `def-${Date.now()}-${Math.random()}`,
+      voice,
       sender: 'siren_soc (Elena)',
       channel: '#siren-tap',
       timestamp: 'ALERT',
       text: ev.message,
       tone: ev.level === 'CRITICAL' ? 'red' : 'yellow',
     });
+    if (voice) terminalSounds.dialogue.play('phone', voice);
     if (ev.level === 'CRITICAL') {
       this.onGlitchSurge?.(0.7);
       this.onActionFx?.('trace_spike', '▲ TRACE SPIKE DETECTED');
@@ -1074,13 +1081,13 @@ export class GameEngine {
     return null;
   }
 
-  pushComms(msg: CommsMessage): void {
+  pushComms(msg: CommsMessage, ping = true): void {
     this.comms.push(msg);
     if (this.comms.length > 80) this.comms.shift();
     if (this.contextTab !== 'COMMS') {
       this.unreadComms++;
     }
-    terminalSounds.play('comms_ping');
+    if (ping) terminalSounds.play('comms_ping');
     this.markDirty();
   }
 

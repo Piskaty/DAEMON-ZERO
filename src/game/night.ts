@@ -13,6 +13,7 @@ import {
 } from './journal';
 import { cases, phoneCalls } from './investigation';
 import { terminalSounds } from '../audio/terminalSounds';
+import { opNumber } from '../audio/storyDialogue';
 import { lofiMusic } from '../audio/lofiEngine';
 
 export type View = 'desk' | 'room' | 'network' | 'case' | 'kit' | 'signal' | 'handset';
@@ -134,6 +135,8 @@ export class NightShift {
     this.message(
       'siren_soc (Elena)',
       trust ? 'Thanks for the receipt.' : 'Fine. Next time I’ll check the date.',
+      trust ? 'elena_receipt' : 'elena_date',
+      'speak',
     );
     this.alert = this.notice;
     this.update();
@@ -159,6 +162,14 @@ export class NightShift {
   }
   get incoming() {
     return !!this.call && !this.data.choices[branch(this.op)];
+  }
+  private get caller() {
+    return this.call?.[0].toLowerCase() + '_' + opNumber(this.op);
+  }
+  pickUp() {
+    if (!this.incoming) return;
+    this.ring = true;
+    terminalSounds.dialogue.play('phone', this.caller + '_call');
   }
   get prediction() {
     return this.rival === 'predict' && this.route === this.data.runs.at(-1)?.route;
@@ -228,8 +239,12 @@ export class NightShift {
     this.game.persistSave();
     this.update();
   }
-  open(view: View) {
+  open(view: View, fromCall = false) {
     if (view === 'signal' && !this.hasSignal) return;
+    if (this.view !== view) terminalSounds.dialogue.stop();
+    if (view === 'handset') this.pickUp();
+    if (view === 'signal' && !fromCall && !this.offline && !this.notes.length && !this.signalSolved)
+      terminalSounds.dialogue.play('phone', 'maya_signal_start');
     this.view = view;
     this.notice = '';
     this.game.exMode = false;
@@ -244,6 +259,7 @@ export class NightShift {
     );
   }
   begin(room: boolean) {
+    terminalSounds.dialogue.stop();
     const g = this.game;
     this.session++;
     this.live = !this.story;
@@ -260,7 +276,8 @@ export class NightShift {
     this.target = hosts.find((h) => h.hostname !== 'localhost')?.hostname ?? 'localhost';
     if (this.story) {
       for (const h of hosts) if (!this.data.known.includes(h.hostname)) this.data.known.push(h.hostname);
-      if (this.rival !== 'listening') this.message('siren_soc (Elena)', reactions[this.rival]);
+      if (this.rival !== 'listening')
+        this.message('siren_soc (Elena)', reactions[this.rival], 'elena_' + this.rival);
       if (this.rival === 'decoy')
         this.addPin({
           id: `false:${this.op}`,
@@ -272,7 +289,7 @@ export class NightShift {
         this.alert = 'Internal review · Maya is being watched. Shared line unavailable.';
       const flat = home(this);
       if (this.op === 9) {
-        this.message('Recorder • 4B', missing(this));
+        this.message('Recorder • 4B', missing(this), 'kieran_missing');
         g.bash.history.push('echo "03:11:04   you left the room. i stayed."');
         this.alert = 'Maya wants a sound check. F3 · Answer the call.';
       }
@@ -285,7 +302,7 @@ export class NightShift {
             readOnly: true,
           },
         });
-        this.message('kvale (you) [03:11]', 'I put a copy in ~/ops/echo.ts. Check the drawer.');
+        this.message('kvale (you) [03:11]', 'I put a copy in ~/ops/echo.ts. Check the drawer.', 'kieran_echo');
       }
       if (this.op === 17) {
         if (flat.phase === 'held') {
@@ -295,6 +312,7 @@ export class NightShift {
             homes
               ? 'A resident on 11F confirmed Mercy is still treating people. Keep the hospital partition.'
               : 'Dispatch tape says the service grid shares this stream. Check the categories before the first pulse.',
+            homes ? 'maya_witness' : 'nadia_witness',
           );
           pin(
             this,
@@ -308,41 +326,46 @@ export class NightShift {
         g.bash.history.push('echo "I can finish this without you."');
       }
       if (this.op > 9 && this.data.choices.signal === 'maya')
-        this.message('ml1n (Maya)', 'I kept your recording. The shared line has six extra points of cover.');
+        this.message('ml1n (Maya)', 'I kept your recording. The shared line has six extra points of cover.', 'maya_recording');
       if (this.op === 12 && this.data.choices.signal === 'quiet')
-        this.message('ARCHITECT', 'You kept your word. I left the first lead in the bottom drawer.');
+        this.message('ARCHITECT', 'You kept your word. I left the first lead in the bottom drawer.', 'architect_promise');
     }
     this.collect();
     this.open(room && this.story ? 'room' : 'desk');
   }
-  message(sender: string, text: string) {
+  message(sender: string, text: string, voice?: string, playback: 'inbox' | 'speak' | 'call' = 'inbox') {
     const elena = sender.includes('Elena');
     this.game.pushComms({
       id: `event-${this.session}-${this.game.comms.length}`,
+      voice,
       sender,
       text,
       channel: elena ? '#siren-tap' : sender.includes('Maya') ? '#vanguard-soc' : '#null_collective',
       timestamp: 'LIVE',
       tone: elena ? 'red' : sender.includes('Maya') ? 'cyan' : 'accent',
-    });
+    }, playback === 'inbox');
+    if (voice && playback === 'speak') terminalSounds.dialogue.play('phone', voice);
   }
   reply(second: boolean) {
     const call = this.call;
     if (!call || !this.incoming) return;
     this.data.choices[branch(this.op)] = call[second ? 3 : 2];
-    this.message('kvale (you)', call[second ? 3 : 2]);
-    this.message(call[0]!, call[4]!);
+    const reply = 'kieran_' + opNumber(this.op) + (second ? '_b' : '_a');
+    const follow = this.caller + '_follow';
+    this.message('kvale (you)', call[second ? 3 : 2], reply, 'call');
+    this.message(call[0]!, call[4]!, follow, 'call');
     if (this.op === 1 && second)
       this.clip('Vanguard · Ticket 0881', 'Two events above severity 3. Check the source and time of both.');
     if (this.op === 2) this.clip('Shift log', 'Maya signed off at 02:00. Kieran took the next ticket.');
     if (this.op === 3) this.inspectPhoto();
     this.notice = call[4]!;
     this.save();
-    if (this.op === 9) this.open('signal');
+    if (this.op === 9) this.open('signal', true);
     if (this.op === 12) {
       if (second) this.checkClock();
       else this.drawer();
     }
+    terminalSounds.dialogue.play('phone', reply, follow, ...(this.op === 9 ? ['maya_signal_start'] : []));
   }
   inspectPhoto() {
     if (this.op !== 3) return;
@@ -387,11 +410,16 @@ export class NightShift {
     if (!this.hasSignal || this.signalSolved || ![0, 1, 2].includes(v)) return;
     this.notes = [...this.notes, v].slice(-8);
     terminalSounds.note(v, this.offline);
+    if (this.offline && this.notes.length === 1)
+      terminalSounds.dialogue.play('room', 'architect_signal_stop');
+    else if (!this.offline && this.notes.length <= 2)
+      terminalSounds.dialogue.play('phone', this.notes.length === 1 ? 'maya_signal_again' : 'maya_signal_zero');
     this.update();
   }
   cable() {
     if (!this.hasSignal || this.signalSolved || !this.notes.length || this.offline) return;
     this.offline = true;
+    terminalSounds.dialogue.play('room', 'kieran_signal_cable');
     this.notes = [];
     lofiMusic.setSilence(true);
     terminalSounds.play('flyback');
@@ -414,6 +442,8 @@ export class NightShift {
       who === 'maya'
         ? 'That came from inside your apartment. I’m coming up.'
         : 'Good. Open the bottom drawer, Kieran. The one you taped shut.',
+      who === 'maya' ? 'maya_signal_told' : 'architect_signal_quiet',
+      'speak',
     );
     this.offline = false;
     this.alert = 'Test saved. Correlate the recording with the timeline.';
@@ -441,6 +471,8 @@ export class NightShift {
           : this.op === 2
             ? 'Who did they leave that for?'
             : 'Put the records next to each other. Do the times line up?',
+        'maya_' + opNumber(this.op) + '_clue',
+        'speak',
       );
       this.save();
     }
@@ -466,7 +498,7 @@ export class NightShift {
     if (!file.pair.every((id) => [a, b].includes(id) && this.discovered.has(id)) || answer !== file.answer) {
       this.report = file.rebuttal;
       this.attempts++;
-      this.message('ml1n (Maya)', this.report);
+      this.message('ml1n (Maya)', this.report, 'maya_' + opNumber(this.op) + '_rebuttal', 'speak');
       this.update();
       return false;
     }
@@ -536,6 +568,8 @@ export class NightShift {
       this.prediction
         ? 'You took the same road again. I was waiting.'
         : `Activity at ${this.target}. Stay on this line.`,
+      this.prediction ? 'elena_route' : 'elena_activity',
+      'speak',
     );
     terminalSounds.play('navigate');
     this.game.checkObjectivesProgress();
@@ -695,7 +729,11 @@ export class NightShift {
     if (this.op === 17 && this.seconds < 5) terminalSounds.play('key');
     if (this.incoming && before < 18 && this.seconds >= 18) {
       const call = this.call!;
-      this.message(this.op === 1 ? 'ml1n (Maya)' : call[0], call[1] + (this.op === 1 ? ' ' + call[4] : ''));
+      this.message(
+        this.op === 1 ? 'ml1n (Maya)' : call[0],
+        call[1] + (this.op === 1 ? ' ' + call[4] : ''),
+        this.caller + '_call',
+      );
     }
     if (!this.knocked && this.knock) {
       this.knocked = true;

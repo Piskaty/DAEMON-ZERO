@@ -6,6 +6,8 @@ import { drawScrollbar, drawTabBar, type TabItem } from '../tui/widgets';
 import { DOCS_PAGES, type DocsSectionId } from '../game/docsData';
 import type { ContextTab, GameEngine } from '../game/store';
 import { terminalSounds } from '../audio/terminalSounds';
+import { hasRecording } from '../audio/dialogue';
+import { hearMessage, monologue, recording } from '../audio/storyDialogue';
 import { formatSignalMeter, getSenderPortrait } from '../tui/portraits';
 
 interface ContextLine {
@@ -177,10 +179,22 @@ export function renderContextPane(
 
     if (m.monologue.length > 0) {
       lines.push({ text: '', fg: FG.BODY });
-      lines.push({ text: '▸ INTERNAL MONOLOGUE', fg: FG.MAGENTA, bold: true });
-      for (const ml of m.monologue) {
+      const clips = m.monologue.map((_, i) => monologue(m.number, i).filter(hasRecording));
+      const all = clips.flat();
+      lines.push({
+        text: '▸ INTERNAL MONOLOGUE' + (all.length ? '  ▶' : ''),
+        fg: FG.MAGENTA, bold: true,
+        actionId: all.length ? 'play-monologue' : undefined,
+        onClick: () => terminalSounds.dialogue.play('room', ...all),
+      });
+      for (const [i, ml] of m.monologue.entries()) {
+        const recordings = clips[i]!;
         for (const wl of wrapText(ml, contentW)) {
-          lines.push({ text: wl, fg: FG.MUTED, dim: true });
+          lines.push({
+            text: wl, fg: FG.MUTED, dim: true,
+            actionId: recordings.length ? 'play-thought-' + lines.length : undefined,
+            onClick: () => terminalSounds.dialogue.play('room', ...recordings),
+          });
         }
       }
     }
@@ -253,8 +267,15 @@ export function renderContextPane(
           }
         }
 
+        const voiced = hasRecording(recording(msg));
+        let prefix = voiced ? '▶ ' : '  ';
         for (const wl of wrapText(msg.text, Math.max(8, contentW - 2))) {
-          lines.push({ text: '  ' + wl, fg: FG.BODY });
+          lines.push({
+            text: prefix + wl, fg: FG.BODY,
+            actionId: voiced ? 'play-message-' + lines.length : undefined,
+            onClick: () => hearMessage(msg),
+          });
+          prefix = '  ';
         }
         lines.push({ text: '', fg: FG.BODY });
       }

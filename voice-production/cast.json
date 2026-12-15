@@ -1,0 +1,192 @@
+{
+  "maya": {
+    "name": "Maya Lin",
+    "seed": 4417,
+    "prompt": "English, American woman around thirty, warm low mezzo, light New York City cadence. Clear forward consonants, conversational pace, dry humor. A tired night shift colleague speaking privately to someone she trusts. Curious first, then slow down as concern slips through. Underplayed and natural. Clean dry studio voice.",
+    "sample": "Can you still see the east platform from yours? Good. Because according to this, nothing’s moving.",
+    "ids": [
+      "06272e86fdb0405d",
+      "3cad8172d58d42b5",
+      "9f9cff278e564350"
+    ],
+    "voice": "3cad8172d58d42b5",
+    "note": "Two keeps the question moving, then drops to a dry, concerned warning. One lingers. Three takes a conspicuous breath.",
+    "seeds": [
+      4417,
+      6194,
+      7971
+    ],
+    "selected": 2
+  },
+  "kieran": {
+    "name": "Kieran Vale",
+    "seed": 8211,
+    "prompt": "English, American man in his early thirties from Queens. Light tired tenor, fine grain at the bottom of the range. Intimate, reflective midnight voice, thinking aloud to a single confidant. Breath before the admission, a little black humor. Clear speech, clean dry mic.",
+    "sample": "I left the monitor on. Same room, same rain. Friend, did I lose three hours again?",
+    "ids": [
+      "06c3daae514746eb",
+      "a44c75cb51174a44",
+      "b2cd3ac2ba1e4c42"
+    ],
+    "voice": "b2cd3ac2ba1e4c42",
+    "note": "The opening sigh and the small lift on ‘again’ sell sleeplessness. One is breezy, two pushes the gravel.",
+    "seeds": [
+      8211,
+      9988,
+      11765
+    ],
+    "selected": 3
+  },
+  "architect": {
+    "name": "ARCHITECT",
+    "seed": 10902,
+    "prompt": "English, male in his mid thirties. Dark centered baritone with a trace of Queens in his vowels. Direct and close, dry and very still, as though finishing a thought the listener has started. Short even phrases. An almost affectionate smile on the last words. Entirely human, quiet certainty. Dry studio microphone.",
+    "sample": "Stop looking at the clock, Kieran. Look at Helion. You can stop playing now.",
+    "ids": [
+      "ce041c9ba2ff4ed4",
+      "37bb0ef823a849b0",
+      "b964961d68d241aa"
+    ],
+    "voice": "b964961d68d241aa",
+    "note": "Restrained and close to Kieran’s cadence. One overstates the threat, two has a breathy tail. Three keeps both names clear.",
+    "seeds": [
+      10902,
+      12679,
+      14456
+    ],
+    "selected": 3
+  },
+  "nadia": {
+    "name": "Nadia",
+    "seed": 12351,
+    "prompt": "English, woman near thirty. New Jersey American, smoky contralto with a slight rasp. Nimble, sardonic and casually blunt, an old friend on a private line. Toss the joke away, then suddenly become very serious. Dry clean close microphone.",
+    "sample": "Not bad for a day shift boy. Listen. Someone followed me home. Did you hear the knock?",
+    "ids": [
+      "dc431b0dac7149c0",
+      "4b588d3c8b7f4b13",
+      "3a9a381484464887"
+    ],
+    "voice": "3a9a381484464887",
+    "note": "The smile drains out before the knock. One still sounds amused and two leans into the questions.",
+    "seeds": [
+      12351,
+      14128,
+      15905
+    ],
+    "selected": 3
+  },
+  "elena": {
+    "name": "Elena Park",
+    "seed": 15041,
+    "prompt": "English, American woman around forty. Cool clear mid register, light Mid-Atlantic accent. Crisp diction, smooth and deliberate, soft-spoken investigator. As polite as a concierge when cornering someone. A beat between the observation and the threat. Clean studio recording.",
+    "sample": "Same route twice. Want to try for three? I know which way you came in. I can wait.",
+    "ids": [
+      "657a6c034653429c",
+      "4731efe938144dd1",
+      "662d4a363a9a4f2d"
+    ],
+    "voice": "662d4a363a9a4f2d",
+    "note": "The lower, steady register makes ‘I can wait’ sound routine. Both other takes turn it into a challenge.",
+    "seeds": [
+      15041,
+      16818,
+      18595
+    ],
+    "selected": 3
+  },
+  "clara": {
+    "name": "Clara Vale",
+    "seed": 18742,
+    "prompt": "English, young adult American woman in her early twenties. Light Brooklyn vowels, bright clear high register. A buoyant smile as she teases her brother. One quick mischievous turn at the end, entirely natural. Close dry recording.",
+    "sample": "Come on, Kieran, the train is right there. You owe me one ride.",
+    "ids": [
+      "14eb9ce36b514145",
+      "64e25f29a551453c",
+      "55a88c0738734dbc"
+    ],
+    "voice": "14eb9ce36b514145",
+    "note": "The quick, smiling emphasis on ‘one’ sounds like a sibling. Two goes very high, three feels sleepy.",
+    "seeds": [
+      18742,
+      20519,
+      22296
+    ],
+    "selected": 1
+  },
+  "marcus": {
+    "name": "Marcus Vance",
+    "seed": 20451,
+    "prompt": "English, male in his late fifties. East Coast American executive with a rounded resonant bass and a little age in it. Calm boardroom courtesy. Expensive schooling, unhurried phrasing. Dismissive without ever raising his voice. Dry, clean recording.",
+    "sample": "Thank you for bringing this to my attention. We don’t pay engineers to moralize over margin recovery.",
+    "ids": [
+      "f31f452ec8514090",
+      "a5b421e89bb14c1c",
+      "f177b2b6f4e84687"
+    ],
+    "voice": "a5b421e89bb14c1c",
+    "note": "Clean low note and a brisk, businesslike dismissal. One is softer. Three adds a sigh that draws attention away from the quote.",
+    "seeds": [
+      20451,
+      22228,
+      24005
+    ],
+    "selected": 2
+  },
+  "courier": {
+    "name": "Courier",
+    "seed": 22172,
+    "prompt": "English, New York male delivery driver in his forties. Rough nasal mid-range, broad Bronx accent. Worn out near the end of a shift, casually impatient at the unexpected recognition, quick conversational timing. Plain, clear and dry recording.",
+    "sample": "I already brought this to you. You signed for it at three eleven.",
+    "ids": [
+      "eb74651acc5c4cc4",
+      "50121300798d4508",
+      "65aa31d5835e4786"
+    ],
+    "voice": "65aa31d5835e4786",
+    "note": "You hear a whole night’s work in the vowels. One spends the opening on an exhale, two shouts the first line.",
+    "seeds": [
+      22172,
+      23949,
+      25726
+    ],
+    "selected": 3
+  },
+  "civic": {
+    "name": "Civic radio",
+    "seed": 24051,
+    "prompt": "English, female public radio announcer in her fifties. Mature low mezzo, neutral General American accent, smooth sustained vowels. Bright articulation, measured pacing. Addresses a whole city with precise, reassuring composure as the news worsens. Pristine dry studio sound.",
+    "sample": "The two twenty-one made all stops. Earlier reports of closure were incorrect. Mercy remains on reserve.",
+    "ids": [
+      "a32659034ec34e64",
+      "4604686c1d7e47e8",
+      "decb4811e1b342d7"
+    ],
+    "voice": "a32659034ec34e64",
+    "note": "The train time and hospital name are both legible, with a precise downward cadence. Two goes bright and three leans on each breath.",
+    "seeds": [
+      24051,
+      25828,
+      27605
+    ],
+    "selected": 1
+  },
+  "dj": {
+    "name": "Night DJ",
+    "seed": 27320,
+    "prompt": "English, male around fifty with a very soft southern American drawl. Warm gravelly low voice, broadcast intimacy. Easy and slow with a smile just behind the words. Late at night, one listener is still awake. Studio close mic, dry and clean.",
+    "sample": "Third shift, this one’s for the laundromat on East. Don’t turn in just yet.",
+    "ids": [
+      "597047ca07934931",
+      "12e2a1471efb4e02",
+      "0bbc598510c74a83"
+    ],
+    "voice": "0bbc598510c74a83",
+    "note": "The low, slow address sounds like one listener is still awake. One is drier and two feels like a station ident.",
+    "seeds": [
+      27320,
+      29097,
+      30874
+    ],
+    "selected": 3
+  }
+}

@@ -1,4 +1,5 @@
 import type { NightShift } from '../game/night';
+import { terminalSounds } from '../audio/terminalSounds';
 import { apartment, lights, stations, type Flat, type Place } from './state';
 
 export function home(n: NightShift) {
@@ -121,6 +122,8 @@ export function delivery(n: NightShift, sleep: boolean) {
   const s = home(n);
   if (n.op !== 12 || !n.game.missionCompleted || s.delivery) return '';
   s.delivery = sleep ? 'tape' : 'awake';
+  if (sleep) terminalSounds.dialogue.play('tape', 'kieran_delivery');
+  else terminalSounds.dialogue.play('door', 'courier_door');
   return pin(
     n,
     'Courier • 4B',
@@ -210,7 +213,7 @@ export function codaKey(n: NightShift, key: string) {
     return true;
   }
   if (n.op === 15 && order(s, key)) {
-    if (s.phase === 'wave') n.message('Metro East', 'Continuity released. Mercy remains on reserve.');
+    if (s.phase === 'wave') n.message('Metro East', 'Continuity released. Mercy remains on reserve.', 'civic_release');
   } else if (key === 'b' && (n.op === 3 || n.op === 12)) {
     s.sleep = true;
     delivery(n, true);
@@ -224,15 +227,30 @@ export function codaKey(n: NightShift, key: string) {
   n.update();
   return true;
 }
-export function civic(n: NightShift) {
+export function tuneRadio(n: NightShift) {
   const s = home(n);
+  s.radio = (s.radio + 1) % 4;
+  terminalSounds.dialogue.stop();
+  if (s.radio === 1) {
+    terminalSounds.dialogue.play('radio', 'dj_east');
+    return 'Third shift, this one’s for the laundromat on East.';
+  }
+  return s.radio === 2 ? civic(n, true) : '';
+}
+
+export function civic(n: NightShift, listen = false) {
+  const s = home(n);
+  const report = (voice: string, text: string) => {
+    if (listen) terminalSounds.dialogue.play('radio', 'civic_' + voice);
+    return text;
+  };
   if (['held', 'dark', 'recover'].includes(s.phase)) return witness(n);
-  if (s.phase === 'retained') return 'Metro East reports full service. The housing blocks are dark.';
-  if (s.amber) return 'Continuity announcement. The crown has switched to emergency power.';
+  if (s.phase === 'retained') return report('full', 'Metro East reports full service. The housing blocks are dark.');
+  if (s.amber) return report('reserve', 'Continuity announcement. The crown has switched to emergency power.');
   if (n.op === 5)
-    return 'Six tones. “Commercial displays count as occupied premises under the Continuity Lease.”';
-  if (s.platform) return 'The 02:21 made all stops. Earlier reports of closure were incorrect.';
-  return 'Service suspended at Metro East. No trains are expected overnight.';
+    return report('displays', 'Six tones. “Commercial displays count as occupied premises under the Continuity Lease.”');
+  if (s.platform) return report('restored', 'The 02:21 made all stops. Earlier reports of closure were incorrect.');
+  return report('suspended', 'Service suspended at Metro East. No trains are expected overnight.');
 }
 export function coffee(s: Flat, at: Place, stamp: string) {
   if (at === 'counter' && !s.sips && s.cup !== 'hand') {
