@@ -1,3 +1,5 @@
+import { windowLight } from './windowLight';
+import { frameBlock } from './frameUniforms';
 import { practicalProjection, practicalShadows } from './practicalShadows';
 import { behindLens, stairLight } from './peephole';
 import { Fx, M } from './mesh';
@@ -5,34 +7,27 @@ import { carriageInterior } from './carriage';
 import { streets } from './streets';
 import { rain } from './rain';
 import { lighting } from './lighting';
-import { blinds, chairAngle, chairPivot, chairSlide, filament, headsetOrigin, lantern, speakerTravel } from './space';
+import { cafe, fan, fanAngle, shade, blinds, chairAngle, chairPivot, chairSlide, filament, headsetOrigin, lantern, speakerTravel } from './space';
 // Shared by the depth, reflection and visible passes. Space is right handed, Y up.
 const common = `
 precision highp float;
-uniform vec3 eye,front,rightV,upV,lamp,tube;
-uniform vec2 lens,view;
-uniform vec2 tubeRect;
-uniform vec4 tubeInk;
-uniform vec2 tubeRaster;
-uniform float detail,carafe,stream,brewing,tip,cord,calm;
-uniform float time,focus,slide,swivel,train,railTime,bus,slats,drawer,cable,blanket,switched,roomLight,alert,heat;
-uniform vec4 power,weather; // rail, homes, crown, block / rain, smog, wind, wetness
-uniform float dawn,lease,fixedSign,ringing,off,op,wipe,night,office,bulletin,watch;
+${frameBlock}
+uniform vec3 eye,front,rightV,upV;
 uniform highp int pass;
-uniform vec3 mug,clearSpot,ringPos,otherRing,elbow,lag;
-uniform float visitor,peek,pullIn,reach;
-uniform float grip,fillCup,turn,wetRing,missingRing,doors,amber,late,beat,news,recorded,dark;
-uniform vec4 displayTime;
 uniform sampler2D paper,screen,mirror,scope,cards,backdrop,varnish;
 uniform highp sampler2DShadow depthMap,sunMap;
 uniform highp sampler3D lightField,bounceField;
 uniform highp sampler2DArray materials;
 uniform bool refractGlass,floorReflection,deskReflection;
 uniform sampler2D lacquer;
+const vec3 opal=vec3(${shade.join(',')});
+const vec3 rotor=vec3(${fan.join(',')});
+const vec3 coffeeHouse=vec3(${cafe.join(',')});
 const vec3 bulbOrigin=vec3(${filament.first},${filament.height},${filament.z});
 vec3 nearestBulb(float x){
  return bulbOrigin+vec3(${filament.step}*clamp(round((x-bulbOrigin.x)/${filament.step}),0.,9.),0.,0.);
 }
+${windowLight}
 ${practicalProjection}
 vec4 windowPosition(vec3 p){
  float d=p.z+3.012;
@@ -46,14 +41,13 @@ vec4 shadowPosition(vec3 p){
 `;
 export const vertex = `#version 300 es
 ${common}
+invariant gl_Position;
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 coord;
 layout(location=3) in vec3 color;
 layout(location=4) in float kind;
 layout(location=5) in float groupId;
-uniform vec4 headsetPose;
-uniform float worn;
 out vec3 P,N,C,restP;
 out vec2 uv;
 flat out int mat,fx;
@@ -157,6 +151,21 @@ void main(){
    vec3 drift=vec3(sin(P.y*56.+time*.46),cos(P.x*42.+time*.64),sin(time*.34+P.z*23.));
    P+=drift*.019*(1.-calm);
  }
+ if(fx==${Fx.Vine}&&pass!=2&&pass!=3&&pass<6){
+   float swing=max(0.,2.3-P.y);
+   P.xz+=vec2(.012,-.008)*sin(1.34*time+P.z*5.+P.y)*swing*swing*(1.-calm);
+ }
+ if(fx==${Fx.Fan}){
+   // The driven blades rotate around the motor shaft. Exclude them from
+   // cached shadows, which only include the stationary cage and motor.
+   if(pass==2||pass==3||pass>=6){gl_Position=vec4(0.,0.,2.,1.);return;}
+   vec3 axis=vec3(${-Math.sin(fanAngle)},0.,${Math.cos(fanAngle)});
+   vec3 radial=P-rotor;
+   float t=-time*3.46*(1.-calm)*step(.01,power.w);
+   float c=cos(t),s=sin(t);
+   P=rotor+c*radial+s*cross(axis,radial)+(1.-c)*axis*dot(axis,radial);
+   N=c*N+s*cross(axis,N)+(1.-c)*axis*dot(axis,N);
+ }
  if(fx==59){P.x+=69.-mod(time*2.7+22.,138.); P.y+=.24*sin(time*.27);}
  if(fx==52)P.x+=48.-mod(time*5.2,96.);
  if(fx==53){
@@ -220,6 +229,9 @@ void main(){
  vec2 xy=vec2(dot(q,rightV),dot(q,upV))*lens;
  float z=dot(q,front);
  gl_Position=vec4(xy,1.00035*z-.069,z);
+ // The main view alone is jittered. Keep the phosphor and its
+ // subpixel mask exactly locked to the desk while reading.
+ if(pass==0 && mat!=9)gl_Position.xy+=sampleOffset*gl_Position.w;
  if(mat==9&&pass==0&&focus>0.){
  // Overscan the glass as the camera moves into the native workspace.
  vec2 ratio=tubeRect;
@@ -245,7 +257,7 @@ export const depth = `#version 300 es
 precision highp float;
 void main(){}
 `;
-export const fragment = `#version 300 es
+const surface = `#version 300 es
 ${common}
 in vec3 P,N,C,restP;
 in vec2 uv;
@@ -261,31 +273,8 @@ float noise(vec2 p){
  vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
 }
-vec3 curve(vec3 c){c=max(vec3(0.),c);return sqrt(c*(1.55*c+.09)/(c*(1.55*c+.86)+.16));}
-float penumbra(highp sampler2DShadow tex,vec3 st,vec2 span){
- float s=texture(tex,st);
- s+=texture(tex,st+vec3(span*vec2(-.42,1.),0.));
- s+=texture(tex,st+vec3(span*vec2(.42,-1.),0.));
- s+=texture(tex,st+vec3(span*vec2(1.,.42),0.));
- s+=texture(tex,st+vec3(span*vec2(-1.,-.42),0.));
- return s*.2;
-}
-float visibility(vec3 p){
- vec4 q=shadowPosition(p);
- vec3 st=q.xyz/q.w*.5+.5;
- if(q.w<.04||min(st.x,st.y)<.002||max(st.x,st.y)>.998)return 1.;
- return .085+.915*penumbra(depthMap,st-vec3(0.,0.,.00068),vec2(.00142));
-}
-float skyShadow(vec3 p){
- vec3 st=windowPosition(p).xyz*.5+.5;
- float bounds=max(abs(st.x-.5),abs(st.y-.5));
- if(bounds>.5)return 0.;
- return (1.-smoothstep(.473,.5,bounds))*penumbra(sunMap,st-vec3(0.,0.,.0011),vec2(.00091,.0022));
-}
-${practicalShadows}
-${lighting}
-${stairLight}
 float powerFor(int f){
+ if(f==${Fx.Cafe})return power.y*(1.-.91*dawn);
  if(f==59)return power.z;
  if(f==2||f==14||f==49||f==20||f==45)return power.x;
  if(f==21||f==38){
@@ -305,23 +294,57 @@ float powerFor(int f){
  if(f==33)return .06+.94*ringing;
  if(f==44)return .12+watch;
  if(f==54)return power.w*(.14+.86*brewing);
- if(f==${Fx.Bedside}||f==${Fx.String})return roomLight;
+ if(f==${Fx.Bedside}||f==${Fx.String}||f==${Fx.Opal})return roomLight;
  if(f==${Fx.Kitchen} && mat==5)return roomLight*(P.z<0.?1.:.9+.1*sin(time*1.1));
  if(f==41)return .26+ringing;
  return power.w;
 }
+`;
+export const fragment = `${surface}
+vec3 curve(vec3 c){
+ // Film response in scene light. Start the shoulder below white, then
+ // gently bring very saturated highlights back towards the illuminant.
+ c=max(vec3(0.),c);
+ float light=dot(c,vec3(.255,.65,.095));
+ c=mix(c,vec3(light),.21*smoothstep(1.05,6.,light));
+ return sqrt(c*(1.65*c+.135)/(c*(1.65*c+.92)+.163));
+}
+float penumbra(highp sampler2DShadow tex,vec3 st,vec2 span){
+ float s=texture(tex,st);
+ // Rotate the kernel across subpixel samples to integrate a soft edge.
+ vec2 axis=vec2(1.,.42);
+ if(pass==0)axis+=sampleOffset*view*.68;
+ vec2 other=vec2(-axis.y,axis.x);
+ s+=texture(tex,st+vec3(span*other,0.));
+ s+=texture(tex,st-vec3(span*other,0.));
+ s+=texture(tex,st+vec3(span*axis,0.));
+ s+=texture(tex,st-vec3(span*axis,0.));
+ return s*.2;
+}
+float visibility(vec3 p){
+ vec4 q=shadowPosition(p);
+ vec3 st=q.xyz/q.w*.5+.5;
+ if(q.w<.04||min(st.x,st.y)<.002||max(st.x,st.y)>.998)return 1.;
+ return .085+.915*penumbra(depthMap,st-vec3(0.,0.,.00068),vec2(pass==0?.00287:.00142));
+}
+float skyShadow(vec3 p){
+ vec3 st=windowPosition(p).xyz*.5+.5;
+ float bounds=max(abs(st.x-.5),abs(st.y-.5));
+ if(bounds>.5)return 0.;
+ return (1.-smoothstep(.473,.5,bounds))*penumbra(sunMap,st-vec3(0.,0.,.0011),vec2(.00091,.0022));
+}
+${practicalShadows}
+${lighting}
+${stairLight}
 ${streets}
 ${carriageInterior}
-${rain}
 void main(){
 
  vec3 n=normalize(N),v=normalize(eye-P);
  if(dot(v,n)<0.)n=-n;
  float dist=length(eye-P),lit=powerFor(fx);
  float yard=power.w*.28+power.x*.25+power.y*.25+power.z*.22;
- vec2 st=gl_FragCoord.xy/view;
  if(mat==24){frag=vec4(curve(skyline(-v,yard)),1.);return;}
- if(mat==8){frag=wetGlass(n,v,st,yard);return;}
  if(mat==9){
  // Resolve four points across the curved pixel footprint before applying
  // scanlines. Reflections and reduced resolution use the cheaper mip sample.
@@ -360,35 +383,17 @@ void main(){
  // Zero scene alpha marks the already filtered glyphs for the FXAA pass.
  frag=vec4(mix(pix*1.51*(1.-edge*.33)+room*.77+.011,terminal,focus),0.);return;
  }
- if(mat==12){vec3 trace=texture(scope,vec2(uv.x,1.-uv.y)).rgb;
- frag=vec4(trace*vec3(1.05,1.24,1.05)*(1.-off),1.);return;}
- if(mat==26){
-   float spot=1.-smoothstep(.06,.49,distance(uv,vec2(.5)));
-   float scatter=pow(sat(1.-length(P.xz-lamp.xz)*3.1),2.);
-   frag=vec4(C,spot*(.18+scatter*.59)*switched*power.w);return;
- }
- if(mat==15||mat==16||mat==20){
- float r=length(uv-.5)*2.;
- float alpha=pow(max(0.,1.-r),2.);
- if(fx==15||fx==43){frag=vec4(C,(1.-smoothstep(.021,.088,abs(r-.82)))*(fx==15?wetRing:missingRing)*.83);return;}
- if(mat==16){
-   float t=time*(1.-calm);
-   float h=uv.y;
-   float drift=noise(vec2(uv.x*2.4,h*4.-t*.72))-.5;
-   float dx=uv.x-.5+drift*.36+.09*sin(h*7.-t*1.72);
-   float mist=noise(vec2(dx*13.,h*6.-t*1.5));
-   float plume=1.-smoothstep(.0,.19+.12*h,abs(dx));
-   float curl=exp(-square((dx+.095*sin(h*10.+t*1.1))*23.));
-   alpha=(plume+curl*.83)*smoothstep(.06,.22,h)*(1.-h)*mist;
-   frag=vec4(mix(C,vec3(1.,.823,.614),switched*power.w),heat*alpha*.56);return;
- }
- if(fx==61){
-   // Compact amber halation around each socket, occluded by the room.
-   float halo=exp(-5.3*r)*(1.-smoothstep(.72,1.,r));
-   // Leave the filament core white.
-   frag=vec4(C,halo*(.86-.65*(1.-smoothstep(.0,.11,r)))*lit);return;
- }
- frag=vec4(C,alpha*(mat==20?.85:lit*.46));return;
+ if(mat==12){
+   vec2 xy=uv-.5;
+   vec2 graph=vec2(uv.x,1.-uv.y);
+   vec3 trace=texture(scope,graph,-.43).rgb;
+   float lines=graph.y*216.;
+   float raster=1.-.094*cos(6.28318*lines)*(1.-smoothstep(.24,.55,fwidth(lines)));
+   vec3 spill=textureLod(scope,graph,3.8).rgb;
+   float coating=.022+.132*fifth(1.-sat(dot(v,n)));
+   vec3 glass=vec3(.11,.38,.48)*coating*yard+vec3(.072,.037,.014)*switched*power.w*
+     exp(-5.*length(xy+vec2(.53,-.42)));
+   frag=vec4((trace*raster*1.24+spill*.28)*(1.-off)+glass,1.);return;
  }
  vec3 albedo=C*C;
  if(mat==17&&fx==4){
@@ -411,17 +416,28 @@ void main(){
  if(fx==45&&fixedSign>.7)coord.x+=.125;
  if(fx==23&&bulletin>0.&&news>floor((4.4-P.y)/3.18))coord.x+=.125;
  vec3 ink=texture(paper,coord).rgb;
- albedo=mat==18?C*C*(1.-ink*.79):C*C*ink*ink;
+ albedo=mat==18?C*C*square(1.-ink.r*.995):C*C*ink*ink;
  }
  if(peek>=${behindLens}){frag=vec4(curve(corridor(albedo,n,v)),1.);return;}
  bool outside=(P.z< -3.09||P.x>4.18||P.y<-.3);
  vec3 l=vec3(0);
  if(mat==${M.Cabin}){
    l=carriageGlass(v,lit);
+ }else if(fx==${Fx.Opal}){
+   float reeds=cos(uv.x*301.593);
+   float crimp=.82+.175*reeds+.044*reeds*reeds;
+   float bright=1.-square(uv.y*1.74-.87);
+   float mask=pow(sat(dot(v,n)),3.);
+   l=vec3(1.,.352,.068)*lit*crimp*(.063+1.35*bright+.89*mask);
+   l+=vec3(.041,.061,.074)*yard*crimp;
  }else if(mat==25){
    float filament=1.-abs(uv.y-.5)*1.7;
    float washi=.77+.31*texture(materials,vec3(uv*vec2(4.,1.),3.)).b;
-   l=vec3(1.,.352,.068)*washi*(.011+lit*(.73+3.32*filament*filament));
+   float fold=uv.y*24.;
+   float rib=lineCover(fract(fold+.5)-.5,.057,max(.026,fwidth(fold)*.57));
+   float fibre=texture(materials,vec3(uv*vec2(2.4,.78),0.)).b;
+   float paper=washi*(.74+.55*fibre-.39*rib+.052*cos(fold*6.28318));
+   l=vec3(1.,.42,.106)*paper*(.011+lit*(.61+3.1*filament*filament));
  }else if(mat==5||mat==11){
  float glow=lit;
  if(fx==35&&calm<.5)glow*=.2+.8*smoothstep(.72,1.,sin(time*2.7));
@@ -449,6 +465,11 @@ void main(){
    float wire=pow(sat(dot(v,n)),8.)*filament;
    albedo+=vec3(.17,.24,.21)*wire;
    glow*=1.33+6.04*filament;
+ }
+ if(fx==${Fx.Cafe}){
+   float filament=square(sat(dot(v,n)));
+   glow*=1.34+.84*filament;
+   albedo+=vec3(.047,.031,.026)*filament;
  }
  if(fx==35)glow*=1.-dark;
  if(outside){
@@ -574,6 +595,50 @@ void main(){
  frag=vec4(curve(l),1.);
 }
 `;
+// Keep the expensive rain code out of the opaque and reflection shaders.
+// The translucent range contains glass, dust, steam, halos and contact decals.
+export const translucent = `${surface}
+float square(float x){return x*x;}
+${rain}
+void main(){
+ if(mat==8){
+   vec3 v=normalize(eye-P);
+   float yard=dot(power,vec4(.25,.25,.22,.28));
+   frag=wetGlass(normalize(N),v,gl_FragCoord.xy/view,yard);
+   return;
+ }
+ float lit=powerFor(fx);
+ if(mat==26){
+   float spot=1.-smoothstep(.06,.49,distance(uv,vec2(.5)));
+   float scatter=pow(sat(1.-length(P.xz-lamp.xz)*3.1),2.);
+   frag=vec4(C,spot*(.18+scatter*.59)*switched*power.w);return;
+ }
+ if(mat==15||mat==16||mat==20){
+ float r=length(uv-.5)*2.;
+ float alpha=pow(max(0.,1.-r),2.);
+ if(fx==15||fx==43){frag=vec4(C,(1.-smoothstep(.021,.088,abs(r-.82)))*(fx==15?wetRing:missingRing)*.83);return;}
+ if(mat==16){
+   float t=time*(1.-calm);
+   float h=uv.y;
+   float drift=noise(vec2(uv.x*2.4,h*4.-t*.72))-.5;
+   float dx=uv.x-.5+drift*.36+.09*sin(h*7.-t*1.72);
+   float mist=noise(vec2(dx*13.,h*6.-t*1.5));
+   float plume=1.-smoothstep(.0,.19+.12*h,abs(dx));
+   float curl=exp(-square((dx+.095*sin(h*10.+t*1.1))*23.));
+   alpha=(plume+curl*.83)*smoothstep(.06,.22,h)*(1.-h)*mist;
+   frag=vec4(mix(C,vec3(1.,.823,.614),switched*power.w),heat*alpha*.56);return;
+ }
+ if(fx==61){
+   // Compact amber halation around each socket, occluded by the room.
+   float halo=exp(-5.3*r)*(1.-smoothstep(.72,1.,r));
+   // Leave the filament core white.
+   frag=vec4(C,halo*(.86-.65*(1.-smoothstep(.0,.11,r)))*lit);return;
+ }
+ frag=vec4(C,alpha*(mat==20?.85:lit*.46));return;
+ }
+ frag=vec4(0.);
+}
+`;
 export const fullscreen = `#version 300 es
 precision highp float;
 out vec2 uv;
@@ -602,7 +667,7 @@ void main(){
  vec3 blue=mix(vec3(.26,.64,.76)*yard,vec3(1.,.72,.46),dawn);
  vec3 reading=mix(vec3(1.,.49,.18),vec3(1.,.16,.031),alert)*switched*power.w;
  float phase=max(.0,dot(ray,vec3(.35,.43,-.831)));
- float dust=(.009+.016*phase*phase)*(.74+weather.y*.46);
+ float dust=(.014+.027*phase*phase)*(.74+weather.y*.46);
  vec3 radiance=vec3(0.);
  // Forward scatter from the bulb, clipped by the actual scene depth.
  vec3 toBulb=lamp+vec3(-.004,.042,.0)-eye;
@@ -610,6 +675,9 @@ void main(){
  vec3 deltaBulb=toBulb-along*ray;
  float aura=exp(-length(deltaBulb)*10.7);
  float stepLength=extent/12.;
+ float forwardScatter=.032+.129*pow(phase,5.);
+ float moisture=.45+.59*weather.x+.38*weather.y;
+ float drift=time*.24*(1.-calm);
  for(int i=0;i<12;i++){
    vec3 p=eye+ray*((float(i)+jitter)*stepLength);
    vec3 st=windowPosition(p).xyz*.5+.5;
@@ -618,6 +686,10 @@ void main(){
      float beam=visibility/(1.+.51*(p.z+3.012)*(p.z+3.012));
      float carriage=exp(-abs(p.x-train*.37)*.68)*power.x;
      radiance+=dust*beam*(blue+vec3(.59,.294,.096)*carriage);
+     float travel=p.z+3.012;
+     vec2 projection=p.xy+travel*vec2(.425,.514);
+     float shafts=sin(projection.x*8.6+sin(projection.y+drift)*.27);
+     radiance+=visibility*platformLight(projection,travel)*(.57+.43*shafts*shafts)*moisture*forwardScatter;
    }
    vec3 delta=lamp-p;
    if(delta.y>.035 && delta.y<1.38 && switched>0.){
@@ -625,12 +697,19 @@ void main(){
      float cone=smoothstep(.64,.935,delta.y/len);
      vec4 q=shadowPosition(p);
      float lampVis=texture(depthMap,q.xyz/q.w*.5+.5);
-     radiance+=reading*lampVis*cone*.045/(.045+len*len);
+     float scatter=.083+.022*sin(17.*p.x+sin(21.*p.z+drift)+drift*2.);
+     radiance+=reading*lampVis*cone*scatter/(.039+len*len);
    }
    vec3 paper=p-vec3(${lantern.join(',')});
    radiance+=vec3(.094,.042,.016)*roomLight*exp(-dot(paper,paper)*4.1);
  }
- frag=vec4(radiance*stepLength+reading*aura*.28,extent*.122);
+ // The low practical lights the dust immediately around the shade.
+ vec3 toOpal=opal-eye;
+ vec3 offset=toOpal-ray*clamp(dot(toOpal,ray),0.,extent);
+ vec3 halo=roomLight*vec3(.204,.067,.009)*exp(-dot(offset,offset)*22.);
+ // Keep the opaque depth alongside radiance for edge-aware upsampling.
+ float opaque=.0345/max(.0001,1.000175-texture(depth,uv).r);
+ frag=vec4(radiance*stepLength+reading*aura*.38+halo,min(opaque*.125,1.));
 }`;
 // Extract highlights before filtering. This keeps small emitters alive in
 // the coarser levels, even beside much darker materials.
@@ -743,6 +822,18 @@ vec2 edgeOffset(vec2 st,vec3 color){
 // A small aperture rack only while inspecting a close prop. Defocus
 // grows in reciprocal distance and only behind the subject. Reject taps
 // from nearer geometry to preserve the outline of the hand and CRT.
+// Bilinear filtering normally blends the glow behind a chair onto its
+// front edge. Use a second level only when the coarse depth agrees.
+vec3 airlight(vec2 st){
+ float d=textureLod(depth,st,0.).x;
+ float z=min(1.,.0043125/max(.0001,1.000175-d));
+ vec4 wide=textureLod(shafts,st,1.13);
+ float distance=abs(z-wide.a);
+ if(distance<.024)return wide.rgb;
+ vec4 near=textureLod(shafts,st,0.);
+ float weight=1.-smoothstep(.028,.16,abs(z-near.a));
+ return mix(wide.rgb,near.rgb,smoothstep(.02,.089,distance))*mix(.1,1.,weight);
+}
 vec3 lensBlur(vec3 centre){
  if(diopters<.05)return centre;
  float inverseZ=(1.000175-textureLod(depth,uv,0.).x)/.0345;
@@ -794,21 +885,36 @@ void main(){
  c*=1.-textureLod(glow,uv,0.).a;
  vec3 halo=.34*textureLod(glow,uv,1.42).rgb+.41*textureLod(glow,uv,3.).rgb+
    .61*textureLod(glow,uv,4.8).rgb+.68*textureLod(glow,uv,6.48).rgb;
+ // Scatter across the horizontal aperture. Sample the isolated light
+ // field so a glint can't smear a terminal glyph or a dark silhouette.
+ vec2 pitch=vec2(1./size.x,0.)*clamp(size.y/900.,.62,2.);
+ vec3 glint=(textureLod(glow,uv-12.*pitch,2.3).rgb+textureLod(glow,uv+12.*pitch,2.3).rgb)*.14;
+ glint+=(textureLod(glow,uv-38.*pitch,3.8).rgb+textureLod(glow,uv+38.*pitch,3.8).rgb)*.072;
+ halo+=glint*vec3(.89,.97,1.16);
  // Colour density in the midtones, cooler toe and soft highlight rolloff.
- c=mix(vec3(luma(c)),c,1.049);
- c=(c-.213)*1.117+.206;
- c+=vec3(.011,.017,.022)*(1.-smoothstep(.0,.35,luma(c)));
- c=max(vec3(.013,.018,.021),c);
+ float brightness=luma(c);
+ c=mix(vec3(brightness),c,1.062-.16*smoothstep(.57,.98,brightness));
+ // Gentle density in the toe keeps detail in dark stained wood. The
+ // shadows pick up cool skylight, but the lamp pool stays neutral.
+ c=(c-.24)*1.099+.231;
+ c+=vec3(.007,.021,.029)*(1.-smoothstep(.09,.38,brightness));
+ c=max(vec3(.013,.019,.025),c);
  // Dense whites bleed in the direction of their dominant channel. Keep
  // weak midtones out of the bloom chain so lettering stays crisp.
- c+=halo*vec3(1.24,1.11,1.04)*(1.-c*.88);
+ c+=halo*vec3(1.26,1.18,1.09)*(1.-c*.89);
+ // Broadband optical scatter from hot light sources. Preserve local
+ // contrast in the saturated signs and the monitor type.
+ float flare=luma(halo);
+ c+=vec3(1.,.94,.83)*flare*(.19+.44*smoothstep(.18,.67,flare))*(1.-c);
  if(shaftsOn){
-   vec3 light=textureLod(shafts,uv,1.14).rgb;
+   vec3 light=airlight(uv);
    c+=(1.-c)*light;
  }
- float n=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
+ vec3 seed=fract(gl_FragCoord.xyx*vec3(.1031,.103,.0973));
+ seed+=dot(seed,seed.yzx+33.33);
+ float n=fract((seed.x+seed.y)*seed.z)-.5;
  float v=dot(uv-.5,uv-.5);
- c=c*(1.-v*(.28+.86*v))+grain*n;
+ c=c*(1.-v*(.22+.61*v))+grain*n*(.72+.65*brightness);
  if(pullIn>0.){
    vec2 ray=uv-.5;
    vec2 d=ray*pullIn*(.015+.172*dot(ray,ray));

@@ -1,4 +1,4 @@
-import { clamp, range, random, desk, type Vec } from './space';
+import { clamp, range, desk, nextRandomSeed, type Vec, type Vec4 } from './space';
 
 export const locations = {
   counter: [-3.414, 0.943, 0.43] as Vec,
@@ -119,39 +119,63 @@ export function normalizeFlat(raw: unknown) {
     s.clues = r.clues.filter((v): v is string => typeof v === 'string' && v.length <= 60).slice(0, 90);
   return s;
 }
+
 export function climate(seed: number, t: number) {
-  const i = Math.floor(t / 71),
-    f = range(t % 71, 36, 71);
-  const sample = (k: number) => {
-    const rng = random(seed + Math.imul(k, 2874931)),
-      v = rng();
-    return [
-      v < 0.09 ? 0.035 : v > 0.93 ? 1 : 0.73 + rng() * 0.24,
-      0.47 + rng() * 0.513,
-      (rng() - 0.5) * 0.49,
-    ] as Vec;
-  };
-  const a = sample(i),
-    b = sample(i + 1);
-  const rain = a[0] + (b[0] - a[0]) * f;
-  return [
-    rain,
-    a[1] + (b[1] - a[1]) * f,
-    a[2] + (b[2] - a[2]) * f,
-    Math.max(rain, 0.58 + (a[0] + (b[0] - a[0]) * range(t % 71, 50, 71)) * 0.39),
-  ];
+  return climateInto([0, 0, 0, 0], seed, t);
+}
+
+// Use the same LCG and conditional sequence as space.random. Blend the
+// adjacent weather samples directly into the four output channels.
+export function climateInto(out: Vec4, seed: number, t: number) {
+  const i = Math.floor(t / 71);
+  const f = range(t % 71, 36, 71);
+  const wet = range(t % 71, 50, 71);
+  for (let k = 0; k < 2; k++) {
+    let state = nextRandomSeed(seed + Math.imul(i + k, 2874931));
+    const v = state / 4294967296;
+    const rain = v < 0.09 ? 0.035 : v > 0.93 ? 1 : 0.73 + ((state = nextRandomSeed(state)) / 4294967296) * 0.24;
+    const smog = 0.47 + ((state = nextRandomSeed(state)) / 4294967296) * 0.513;
+    const wind = (nextRandomSeed(state) / 4294967296 - 0.5) * 0.49;
+    if (k === 0) {
+      out[0] = rain;
+      out[1] = smog;
+      out[2] = wind;
+    } else {
+      out[3] = 0.58 + (out[0] + (rain - out[0]) * wet) * 0.39;
+      out[0] += (rain - out[0]) * f;
+      out[1] += (smog - out[1]) * f;
+      out[2] += (wind - out[2]) * f;
+      out[3] = Math.max(out[0], out[3]);
+    }
+  }
+  return out;
 }
 export function trains(t: number) {
   const p = t % 63;
   return p < 7 ? -28 * (1 - p / 7) ** 2 : p < 14 ? 0 : Math.min(68, 0.54 * (p - 14) ** 2);
 }
 export function lights(s: Flat) {
-  if (s.phase === 'retained') return [1, 0, 1, 1];
-  if (!['wave', 'dark', 'recover', 'held'].includes(s.phase)) return [1, 1, 1, 1];
-  if (s.phase === 'wave') return [4, 5.7, 0.5, 7.36].map((t) => 1 - range(s.elapsed, t, t + 0.62));
-  const k = s.phase === 'held' ? 1 : s.phase === 'recover' ? range(s.elapsed, 0, 5) : 0;
-  return [s.order === 'rail' ? k : 0, s.order === 'homes' ? k : 0, 0, k];
+  return lightsInto([0, 0, 0, 0], s);
 }
+export function lightsInto(out: Vec4, s: Flat) {
+  if (s.phase === 'wave') {
+    out[0] = 1 - range(s.elapsed, 4, 4.62);
+    out[1] = 1 - range(s.elapsed, 5.7, 6.32);
+    out[2] = 1 - range(s.elapsed, 0.5, 1.12);
+    out[3] = 1 - range(s.elapsed, 7.36, 7.98);
+  } else if (s.phase === 'held' || s.phase === 'recover' || s.phase === 'dark') {
+    const k = s.phase === 'held' ? 1 : s.phase === 'recover' ? range(s.elapsed, 0, 5) : 0;
+    out[0] = s.order === 'rail' ? k : 0;
+    out[1] = s.order === 'homes' ? k : 0;
+    out[2] = 0;
+    out[3] = k;
+  } else {
+    out[0] = out[2] = out[3] = 1;
+    out[1] = s.phase === 'retained' ? 0 : 1;
+  }
+  return out;
+}
+const currentPower: Vec4 = [0, 0, 0, 0];
 export function advance(s: Flat, dt: number) {
   s.time += dt;
   // Hold the arriving service on the viaduct. Let it coast into the station before
@@ -160,7 +184,7 @@ export function advance(s: Flat, dt: number) {
     if (s.rail < 7) s.rail = Math.min(7, s.rail + dt * 1.72);
     else if (s.rail > 14) s.rail = s.rail >= 24 ? 0 : s.rail + dt * 2.7;
     else s.rail = 13.45;
-  } else if (lights(s)[0]! > 0) {
+  } else if (lightsInto(currentPower, s)[0] > 0) {
     if (s.phase === 'recover' && s.order === 'rail' && s.rail >= 7 && s.rail < 13.45) s.rail = 13.45;
     s.rail = (s.rail + dt) % 63;
   }

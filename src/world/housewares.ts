@@ -145,3 +145,58 @@ export function housewares(c: CanvasRenderingContext2D) {
   }
   c.restore();
 }
+
+// Two facing pages in a single decal. Leave a dark gutter under the wire binding.
+export function fieldNotes(c: CanvasRenderingContext2D) {
+  const rand = random(0x0402);
+  const paper = c.createLinearGradient(0, 0, 248, 0);
+  paper.addColorStop(0, '#d6c39c');
+  paper.addColorStop(0.39, '#edddb8');
+  paper.addColorStop(0.5, '#a3926e');
+  paper.addColorStop(0.58, '#e5d7af');
+  paper.addColorStop(1, '#e7dab9');
+  c.fillStyle = paper;
+  c.fillRect(0, 0, 248, 120);
+  c.fillStyle = '#33597247';
+  for (let y = 19; y < 114; y += 9) c.fillRect(2, y, 244, 0.65);
+  c.fillStyle = '#ae503876';
+  for (const x of [19, 145]) c.fillRect(x, 1, 0.75, 118);
+  c.save();
+  c.translate(21, 17);
+  c.rotate(-0.027);
+  c.font = 'italic bold 11px cursive';
+  c.fillStyle = '#923526';
+  c.fillText('East line    /    04', 0, 0, 89);
+  c.fillText('night shift', 128, 2, 85);
+  c.font = 'italic 9px cursive';
+  c.fillStyle = '#34373e';
+  const lines = ['last train  02.21', 'north platform', '', 'check signal', 'before sunrise', '', 'call back'];
+  for (let i = 0; i < lines.length; i++) c.fillText(lines[i]!, 1 + rand() * 4, 17 + 9 * i + rand(), 83);
+  c.strokeStyle = '#243c4a';
+  c.lineWidth = 1.45;
+  c.beginPath();
+  c.moveTo(132, 76);
+  c.lineTo(151, 59);
+  c.lineTo(153, 27);
+  c.lineTo(183, 27);
+  c.lineTo(205, 43);
+  c.lineTo(207, 87);
+  c.stroke();
+  for (const [x, y] of [[152, 59], [154, 28], [182, 27], [205, 46]] as const) {
+    c.beginPath();
+    c.arc(x, y, 3.2, 0, 6.29);
+    c.fill();
+  }
+  c.strokeStyle = '#a03428';
+  c.beginPath();
+  c.ellipse(153, 60, 12, 9, -0.5, 0, 6.05);
+  c.moveTo(3, 73);
+  c.lineTo(44, 71);
+  c.stroke();
+  c.restore();
+  c.strokeStyle = '#85481a40';
+  c.lineWidth = 2.4;
+  c.beginPath();
+  c.arc(76, 126, 28, 3.27, 5.61);
+  c.stroke();
+}

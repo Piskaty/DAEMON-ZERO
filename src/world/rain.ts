@@ -129,37 +129,60 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
  // Keep both samples inside the padding used in windowRects.
  vec2 bend=clamp(drop.xy*wet,vec2(-1.),vec2(1.))*vec2(.009,.013);
  vec3 ref=texture(mirror,st+bend).rgb;
- float k=(.119+.37*fres+.568*(1.-yard))*(1.-.52*max(v.y,0.)*yard)*float(frontPane)*(1.-dawn*.67);
- vec3 water=vec3(.41,.65,.74)*(.16+yard*.84);
+ float k=(.147+.38*fres+.568*(1.-yard))*(1.-.52*max(v.y,0.)*yard)*float(frontPane)*(1.-dawn*.67);
+ vec3 water=vec3(.32,.54,.79)*(.16+yard*.84);
  // Streaks are brightest across the lit platform fascia. Keep them out
  // in the street, so wiping the window only changes the surface water.
  if(frontPane){
    vec2 station=p-dir*9.95;
    float strip=exp(-abs(station.y-1.42)*.77);
    float sign=exp(-length((station-vec2(1.84,2.1))*vec2(.26,.64)));
+   vec2 cafe=p-dir*(P.z-coffeeHouse.z)-coffeeHouse.xy;
+   float ring=length(cafe);
+   float radiance=exp(-abs(ring-1.35)*1.21);
+   water+=vec3(1.,.139,.048)*radiance*power.y*(1.-dawn);
+   // Each street strip is stretched along the drainage paths. A
+   // partial wipe breaks the trace at the actual position of the hand.
+   float drip=exp(-abs(station.y-1.42)*.94)*(.11+.89*channel);
+   drip*=.52+.48*noise(p*vec2(149.,3.2));
+   water+=vec3(.16,.68,1.08)*drip*power.x;
    water+=power.x*(vec3(.115,.34,.41)*strip+vec3(.69,.2,.031)*sign*(1.-fixedSign));
  }
  vec3 additive=ref*k+water*(fog+streak*.79*weather.x);
  // Drops reflect both the platform and the nearest filament on the cord.
  float filament=abs(p.x-nearestBulb(p.x).x);
  float nearBulb=exp(-3.2*filament-1.78*abs(p.y-bulbOrigin.y))*float(frontPane);
- vec3 highlights=water*.75+vec3(1.,.498,.159)*(.022*switched*power.w+nearBulb*1.52*roomLight);
+ float opalSpot=exp(-length((p-opal.xy)*vec2(3.21,3.8)))*float(frontPane);
+ vec3 highlights=vec3(1.,.401,.062)*opalSpot*roomLight*1.6+water*.75+vec3(1.,.498,.159)*(.022*switched*power.w+nearBulb*1.52*roomLight);
  // Tiny drops focus a copy of the light. The elongated glow is strongest
  // underneath the bulb, never in front of the blind or frame.
  float columnLight=exp(-filament*14.2-abs(p.y-bulbOrigin.y)*2.65)*float(frontPane);
+ additive+=roomLight*opalSpot*vec3(.036,.012,.002)*(.63+mist);
  additive+=wet*roomLight*vec3(1.,.364,.086)*columnLight*(.048+mist*.063+drop.w*.89);
  additive+=wet*(drop.w*highlights*1.08+.23*drop.z*ref);
  float alpha=clamp(k+fog+(.39*drop.z+.31*max(0.,drop.y))*wet,.01,.9);
  if(refractGlass){
+   // The centre magnifies the scenery. A caustic at the lower lip
+   // catches the inverted platform strip. Longer drops leave a vertical
+   // diffusion trail with a shorter falloff on the upstream side.
    vec3 through=texture(backdrop,st-bend).rgb;
    vec3 glint=texture(backdrop,st+bend*2.1).rgb;
+   float film=sat(wake*2.4+wet*drop.z*.46);
+   if(film>.045 && detail>=.8){
+     vec2 offset=vec2(.00033*(micro-.5),.004+.008*film);
+     vec3 pool=texture(backdrop,st-bend*.41+offset).rgb;
+     pool+=texture(backdrop,st-bend*.79-offset*.54).rgb;
+     through=mix(through,pool*.5,film*.62);
+     vec3 lens=texture(backdrop,st+vec2(-bend.x,.017*drop.y)).rgb;
+     additive+=wet*film*(lens*lens*.74+highlights*max(0.,-drop.y)*.17);
+   }
    additive+=wet*(glint*glint*(.68*drop.w+.192*drop.z)+through*streak*.72);
    // Diffuse bright shapes in the condensation around the gasket.
-   if(fog>.028){
+   if(fog>.022){
      vec2 offset=vec2(.004,.006)*min(1.,fog*8.);
      vec3 blur=texture(backdrop,st-offset).rgb+texture(backdrop,st+offset).rgb+
        texture(backdrop,st+offset*vec2(-1,1)).rgb+texture(backdrop,st+offset*vec2(1,-1)).rgb;
-     through=mix(through,blur*.25,smoothstep(.028,.21,fog));
+     through=mix(through,blur*.25,smoothstep(.022,.17,fog));
    }
    return vec4(through*(1.-alpha)+additive,1.);
  }

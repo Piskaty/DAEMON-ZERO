@@ -13,7 +13,20 @@ export type FrameDamage =
 const MAX_SPANS = 512;
 const FULL_THRESHOLD_RATIO = 0.28;
 
+// A framebuffer replaces its planes on resize. Cache the exact view so
+// switching between two framebuffers or subranges cannot alias a baseline.
+const wordViews = new WeakMap<Uint8Array | Uint16Array, Uint32Array>();
+function words(plane: Uint8Array | Uint16Array) {
+  let view = wordViews.get(plane);
+  if (!view) {
+    view = new Uint32Array(plane.buffer, plane.byteOffset, plane.byteLength >>> 2);
+    wordViews.set(plane, view);
+  }
+  return view;
+}
+
 export class FrameDamageTracker {
+  private swatchMarks = new Uint8Array(0);
   private cols = 0;
   private rows = 0;
   private prevChar = new Uint16Array(0);
@@ -41,10 +54,11 @@ export class FrameDamageTracker {
     const maxChanged = Math.floor(total * FULL_THRESHOLD_RATIO);
 
     // Pre-mark rows affected by added/removed/moved custom swatches
-    const swatchMarks = new Uint8Array(total);
+    const swatchMarks = this.swatchMarks;
     let swatchChanged = false;
     if (this.swatchesDiffer(this.prevSwatches, fb.customSwatches)) {
       swatchChanged = true;
+      swatchMarks.fill(0);
       for (const s of this.prevSwatches) {
         this.markSwatch(swatchMarks, cols, rows, s);
       }
@@ -54,15 +68,15 @@ export class FrameDamageTracker {
     }
 
     // 32-bit word views for fast-skipping 4 byte-aligned cells (fg/bg/attr) + 2 u16 chars
-    const curFg32 = new Uint32Array(fb.fgBuf.buffer, fb.fgBuf.byteOffset, total >> 2);
-    const prevFg32 = new Uint32Array(this.prevFg.buffer, this.prevFg.byteOffset, total >> 2);
-    const curBg32 = new Uint32Array(fb.bgBuf.buffer, fb.bgBuf.byteOffset, total >> 2);
-    const prevBg32 = new Uint32Array(this.prevBg.buffer, this.prevBg.byteOffset, total >> 2);
-    const curAttr32 = new Uint32Array(fb.attrBuf.buffer, fb.attrBuf.byteOffset, total >> 2);
-    const prevAttr32 = new Uint32Array(this.prevAttr.buffer, this.prevAttr.byteOffset, total >> 2);
-    const curChar32 = new Uint32Array(fb.charBuf.buffer, fb.charBuf.byteOffset, total >> 1);
-    const prevChar32 = new Uint32Array(this.prevChar.buffer, this.prevChar.byteOffset, total >> 1);
-    const sw32 = new Uint32Array(swatchMarks.buffer, swatchMarks.byteOffset, total >> 2);
+    const curFg32 = words(fb.fgBuf);
+    const prevFg32 = words(this.prevFg);
+    const curBg32 = words(fb.bgBuf);
+    const prevBg32 = words(this.prevBg);
+    const curAttr32 = words(fb.attrBuf);
+    const prevAttr32 = words(this.prevAttr);
+    const curChar32 = words(fb.charBuf);
+    const prevChar32 = words(this.prevChar);
+    const sw32 = words(swatchMarks);
 
     const spans: DamageSpan[] = [];
     let changedCells = 0;
@@ -133,7 +147,7 @@ export class FrameDamageTracker {
       }
     }
 
-    this.captureBaseline(fb);
+    if (changedCells || swatchChanged) this.captureBaseline(fb);
     return {
       full: false,
       spans,
@@ -148,6 +162,7 @@ export class FrameDamageTracker {
       this.cols = fb.cols;
       this.rows = fb.rows;
       this.prevChar = new Uint16Array(total);
+      this.swatchMarks = new Uint8Array(total);
       this.prevFg = new Uint8Array(total);
       this.prevBg = new Uint8Array(total);
       this.prevAttr = new Uint8Array(total);
@@ -156,7 +171,9 @@ export class FrameDamageTracker {
     this.prevFg.set(fb.fgBuf);
     this.prevBg.set(fb.bgBuf);
     this.prevAttr.set(fb.attrBuf);
-    this.prevSwatches = fb.customSwatches.map((s) => ({ ...s }));
+    // Swatches are immutable. The framebuffer only clears its list.
+    this.prevSwatches.length = fb.customSwatches.length;
+    for (let i = 0; i < fb.customSwatches.length; i++) this.prevSwatches[i] = fb.customSwatches[i]!;
     this.hasBaseline = true;
   }
 

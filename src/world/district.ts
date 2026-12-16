@@ -1,5 +1,5 @@
 import { type Mesh, Fx, M } from './mesh';
-import { random } from './space';
+import { cafe, random, type Vec } from './space';
 
 const iron = 0x30414d,
   slate = 0x22303d,
@@ -80,6 +80,52 @@ function roofline(b: Mesh) {
   }
 }
 
+// Bent glass over a pressed steel shield at the walk-up opposite 4B.
+// Tubes stand proud of their backing, with unlit electrodes at each end.
+function nightCafe(b: Mesh) {
+  b.at(cafe);
+  b.fx = Fx.Cafe;
+  const enamel = 0x18272b, frame = 0x774838;
+  for (const x of [-0.86, 0.86]) {
+    b.box(x, 0, -0.59, 0.086, 3.19, 0.065, frame, M.Steel);
+    for (const y of [-0.91, 0.91]) {
+      b.box(x, y, -0.352, 0.091, 0.091, 0.66, iron, M.Steel);
+      b.rod([x, y, -0.05], [x, y - 0.43, -0.56], 0.037, frame, M.Steel, 5);
+    }
+  }
+  b.rod([0, 0, -0.18], [0, 0, -0.066], 1.476, enamel, M.Enamel, 48);
+  b.lathe([0, 0, -0.182], [0, 0, 0], [[0, 1.489], [1, 1.489], [1, 1.434]], frame, M.Steel, 48);
+  const tube = (points: Vec[], tint: number, radius = 0.031) => {
+    b.wire(points, radius, tint, M.Light, 6);
+    for (const p of [points[0]!, points[points.length - 1]!])
+      b.rod([p[0], p[1], -0.08], p, radius * 1.14, iron, M.Steel, 6);
+  };
+  const arc = (cx: number, cy: number, rx: number, ry: number, a: number, end: number, n: number, z = 0.043) =>
+    Array.from({ length: n + 1 }, (_, i): Vec => {
+      const t = a + (end - a) * i / n;
+      return [cx + rx * Math.cos(t), cy + ry * Math.sin(t), z];
+    });
+  const hot = 0xff4029, cool = 0x52efff;
+  tube(arc(0, 0, 1.35, 1.35, -0.322, 3.74, 52), hot, 0.035);
+  tube(arc(0, 0, 1.35, 1.35, 3.85, 5.79, 24), hot);
+  tube(arc(-0.097, 0.018, 0.69, 0.69, Math.PI, 2 * Math.PI, 24), cool);
+  tube(arc(-0.097, 0.071, 0.69, 0.086, 0.06, 6.21, 28, 0.094), cool, 0.027);
+  tube(arc(0.61, -0.137, 0.343, 0.236, 1.42, -1.96, 15), cool);
+  tube(arc(-0.078, -0.71, 0.949, 0.14, Math.PI + 0.09, 6.21, 22), cool);
+  for (let j = -1; j <= 1; j++) {
+    const plume: Vec[] = [];
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16;
+      plume.push([-0.089 + j * 0.298 + 0.097 * Math.sin(t * 5.99), 0.274 + t * (j ? 0.59 : 0.83), 0.073]);
+    }
+    tube(plume, 0xff7832, 0.029);
+  }
+  b.wire([[1.4, -0.2, -0.11], [1.73, -0.46, -0.255], [1.82, -0.91, -0.31],
+    [1.87, -2.12, -0.41], [2.28, -2.79, -0.49], [3.15, -2.88, -0.56]], 0.028, slate, M.Steel, 5);
+  b.at([0, 0, 0]);
+  b.fx = Fx.None;
+}
+
 // The exchanger plant sits between Helion and West House. The mouth of
 // each shaft is also the origin of a backlit plume in the atmosphere pass.
 export const vents = [
@@ -89,6 +135,7 @@ export const vents = [
 ] as const;
 export function district(b: Mesh) {
   roofline(b);
+  nightCafe(b);
   b.fx = Fx.Helion;
   b.box(4.21, -4.24, -33, 6.28, 15.77, 5.23, iron, M.Steel);
   b.box(4.22, 3.717, -32.6, 6.12, 0.21, 5.07, 0x54636c, M.Steel);

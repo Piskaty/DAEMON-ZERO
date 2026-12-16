@@ -7,8 +7,9 @@ vec3 skyline(vec3 ray,float yard){
  vec2 p=ray.xz/max(.125,ray.y+.09)+time*vec2(.004,.001);
  float cloud=noise(p*1.23)*.53+noise(p*2.7)*.29+noise(p*6.6)*.14+noise(p*13.4)*.04;
  float low=exp(-max(0.,ray.y)*3.3);
- vec3 night=mix(vec3(.001,.005,.012),vec3(.022,.078,.099),low);
- night*=.36+1.15*cloud;
+ vec3 night=mix(vec3(.001,.006,.02),vec3(.045,.148,.253),low);
+ night*=.14+1.5*cloud;
+ night+=vec3(.012,.036,.091)*low*power.x*(.46+smoothstep(.26,.65,cloud));
  // Reflected glow on the bottom of the low cloud deck.
  night+=vec3(.058,.024,.009)*low*power.z*smoothstep(.35,.8,cloud)*exp(-abs(ray.x+.12)*3.6);
  vec3 sunrise=mix(vec3(.099,.205,.28),vec3(1.,.612,.331),low)*(.55+.97*cloud);
@@ -23,7 +24,7 @@ vec3 windows(vec3 n,float lit,vec3 v){
  vec2 room=floor(id)+floor(P.xz*abs(n.xz))*.31;
  float h=hash(room),seed=hash(room+5.);
  float row=hash(vec2(floor(id.y),floor(P.x*.045+P.z*.077)));
- float occupied=step(.59,h);
+ float occupied=step(.52,h);
  // Warm, shorter windows in the low walk-ups under the roof antennas.
  bool walkup=fx==21 && (P.z> -19.8 || (P.z> -22.6 && P.x> -7.5 && P.x<1.));
  if(fx==37&&op==10.&&P.x>22.)occupied=step(.53,fract(floor(id.y)*.17+floor(mod(time*.7,6.))*.17));
@@ -81,7 +82,18 @@ vec3 windows(vec3 n,float lit,vec3 v){
  if(seed<.17)tint=mix(vec3(.55,.85,.82),vec3(1.,.27,.063),step(.94,h));
  if(walkup)tint=mix(vec3(.26,.65,.76),vec3(1.,.47,.125),step(.27,seed));
  vec3 light=tint*lit*occupied*(.139+1.38*pow(h,8.))*shade*frame;
- if(walkup)light*=1.86;
+ if(walkup)light*=2.15;
+ // Some tenements have sodium walls and the occasional cool TV. Offices
+ // have long ceiling fittings, a dark bank of cabinets and late cleaners.
+ float tv=step(.81,seed)*step(.19,h)*step(h,.55);
+ float flicker=.88+.12*sin((1.-calm)*time*2.7+h*21.);
+ light+=vec3(.012,.112,.279)*tv*flicker*frame*blinds*lit*reveal*(.4+ceiling);
+ float valance=1.-smoothstep(.0,.029,abs(inner.y-size.y+.052));
+ light+=tint*valance*lit*occupied*reveal*frame*(.32+.51*seed);
+ if(fx==36||fx==37){
+   float roomLight=step(.68,row)*step(.39,seed);
+   light+=lit*roomLight*vec3(.11,.29,.43)*reveal*frame*blinds*shade;
+ }
  light+=vec3(.039,.24,.31)*screen*lit*occupied*blinds*frame*.61;
  float lintel=exp(-19.*abs(q.y-size.y-.011))*smoothstep(-.03,.01,size.x-abs(q.x));
  wall+=tint*lit*occupied*lintel*.049;
@@ -192,20 +204,40 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  float bank=smoothstep(.28,.92,weather.y)*smoothstep(12.,61.,dist)*belt;
  // Cold, dark air in the gap between the glass and station. Most of the
  // light carried by suspended water comes from the river behind the line.
- float density=.003+weather.y*.012;
+ float density=.0038+weather.y*.013;
  float depthToBank=max(.0,dist-9.);
  float haze=1.-exp(-density*(.24*dist+depthToBank*(.37+low*(.42+.84*drift)+bank*(.43+drift*1.71))));
  float deep=smoothstep(22.,67.,dist);
- vec3 fog=mix(vec3(.002,.017,.031),vec3(.018,.091,.119),sat(drift*1.41+.22*belt-.29));
+ vec3 fog=mix(vec3(.002,.012,.038),vec3(.027,.121,.214),sat(drift*1.41+.22*belt-.29));
  fog+=vec3(.006,.061,.084)*deep*(.45+drift)*smoothstep(.0,.23,-v.y);
  fog*=.093+.94*yard;
  float glow=exp(-.073*length(P.xy-vec2(-6.,21.)));
- fog+=vec3(.032,.01,.006)*power.z*glow;
+ fog+=vec3(.042,.012,.006)*power.z*glow;
+ // The red crown backlights the mist in front of the tower. Intersect
+ // the viewing ray with the sign, not with the nearest wall or wire.
+ vec2 crown=eye.xy-v.xy*(eye.z+63.32)/max(.18,v.z)-vec2(-5.,18.3);
+ vec2 corona=max(abs(crown)-vec2(5.3,.86),vec2(0.));
+ float scatterAtSign=exp(-length(corona*vec2(.19,.28)))*smoothstep(41.,64.,dist);
+ fog+=vec3(.179,.023,.009)*power.z*scatterAtSign*(.41+drift)*(.41+.59*weather.x);
+ fog+=vec3(.013,.054,.14)*yard*deep*(.41+drift);
+ // Two layers of backlit haze give the cooler high-rises their own
+ // depth behind the warm masonry and steel immediately across the line.
+ float dusk=1.-dawn;
+ vec2 skylineAt=eye.xy-v.xy*(eye.z+39.)/max(.18,v.z);
+ float ridge=exp(-abs(skylineAt.y-10.)*.158);
+ float clouds=noise(skylineAt*vec2(.13,.35)+time*.008*(1.-calm));
+ float underglow=smoothstep(23.,58.,dist)*ridge*(.28+clouds*.82)*dusk;
+ fog+=vec3(.046,.093,.203)*power.z*underglow;
+ vec2 east=skylineAt-vec2(23.,8.);
+ fog+=vec3(.26,.043,.018)*exp(-length(east)*.19)*power.y*underglow;
+ vec2 facade=eye.xy-v.xy*(eye.z+23.5)/max(.18,v.z);
+ float edgeLight=exp(-abs(facade.y-5.7)*.53)*exp(-abs(facade.x-10.74)*.68);
+ fog+=vec3(.31,.106,.019)*edgeLight*power.y*dusk;
  float scatter=.0;
  if(detail>=.72 && v.z>.12 && dist>18.){
  ${vents.map((v) => 'scatter+=exhaust(vec3(' + v.map((x) => x.toFixed(3)).join(',') + '),v,dist);').join('\n')}
  }
- vec3 exhaustTint=vec3(.042,.095,.105)*(.25+.76*yard)+vec3(.027,.011,.003)*power.z;
+ vec3 exhaustTint=vec3(.043,.164,.239)*(.19+.76*yard)+vec3(.154,.041,.013)*power.z;
  fog=mix(fog,exhaustTint,sat(scatter));
  haze=mix(haze,.89,sat(scatter*.82));
  // Searchlight cutting through the clouds above the viaduct. Occlude it
@@ -216,7 +248,7 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  float angle=.76*sin(time*.18*(1.-calm))-.41;
  float shaft=abs(beam.x-along*angle)/(.13+.098*max(.0,along));
  float cone=(1.-smoothstep(.0,1.24,shaft))*smoothstep(.0,.7,along)*(1.-smoothstep(3.,19.,along));
- fog+=vec3(.062,.161,.173)*cone*drift*power.z*smoothstep(29.,34.,dist);
+ fog+=vec3(.095,.33,.52)*cone*drift*power.z*smoothstep(29.,34.,dist);
  // Light scattered around platform strips, the red letter board and Mercy.
  vec2 street=eye.xy-v.xy*(eye.z+13.)/max(.12,v.z);
  float line=exp(-abs(street.y-1.42)*2.14)*smoothstep(15.,17.,dist)*(1.-smoothstep(10.,14.,abs(street.x-2.)));
@@ -244,20 +276,39 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
    vec2 spray=near*vec2(2.4,.88)+time*vec2(.16,.61);
    float rain=noise(spray)*.37+noise(spray*2.7)*.14+.12;
    float cone=gate*apron*(1.-smoothstep(11.,14.,abs(near.x-2.)))*rain;
-   light+=power.x*vec3(.012,.148,.156)*cone*(weather.x+weather.y)*exp(-1.51*max(0.,depth));
+   light+=power.x*vec3(.041,.276,.417)*cone*(weather.x+weather.y)*exp(-1.11*max(0.,depth));
    // Light the wet air in front of the fixture as well as the surfaces
    // behind it. Clip the glow against the moving car and overhead cables.
    float span=abs(mod(near.x,4.)-2.);
    float bulb=smoothstep(t-.48,t-.04,dist)*(1.-smoothstep(1.02,1.66,span));
    bulb*=1.-smoothstep(12.,14.,abs(near.x-2.));
-   light+=vec3(.031,.37,.391)*power.x*bulb*exp(-abs(depth)*10.6)*rain;
+   light+=vec3(.059,.46,.538)*power.x*bulb*exp(-abs(depth)*10.6)*rain;
    // Light scattered by mist directly in front of the departure board.
    // The letters extinguish briefly when the line comes back online.
    vec2 panel=max(abs(near-vec2(1.84,2.112))-vec2(1.74,.19),vec2(0.));
    float veil=exp(-length(panel*vec2(1.7,2.63)))*smoothstep(t-.59,t-.06,dist);
    float reboot=1.-smoothstep(.02,.08,fixedSign)+smoothstep(.72,.93,fixedSign);
-   vec3 tint=mix(vec3(.109,.019,.0009),vec3(.002,.059,.071),fixedSign);
+   vec3 tint=mix(vec3(.156,.032,.002),vec3(.002,.059,.071),fixedSign);
    light+=tint*power.x*reboot*veil*(.12+.32*weather.x+.54*rain);
+ }
+ // Near-field scattering from the glass tubes and spill onto the wet
+ // brick. Extend the halo to the rooftop only along unoccluded rays.
+ if(v.z>.18 && dist>12.){
+   float t=(eye.z-coffeeHouse.z)/v.z;
+   vec2 local=eye.xy-v.xy*t-coffeeHouse.xy;
+   float radius=length(local);
+   if(radius<6. && dist>t-.72){
+     float nightPower=power.y*(1.-.91*dawn);
+     float annulus=abs(radius-1.35);
+     float fogging=.28+.64*weather.x+.52*drift;
+     float plume=exp(-length((local-vec2(-.1,.58))*vec2(1.47,.9))*2.45);
+     float cup=exp(-length((local-vec2(-.01,-.32))*vec2(.78,1.34))*2.36);
+     vec3 rose=vec3(.94,.037,.014);
+     vec3 spill=rose*(.56*exp(-annulus*7.)+.22*exp(-annulus*1.72));
+     spill+=vec3(.073,.63,.85)*cup+vec3(.61,.146,.017)*plume;
+     float falloff=smoothstep(t-.72,t-.11,dist);
+     light+=spill*nightPower*falloff*fogging*.42;
+   }
  }
  // Extinction must also dim the distant neon behind a bank of smog.
  // The local beacons stay hot but the surrounding advertising recedes.

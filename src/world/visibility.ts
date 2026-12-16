@@ -1,4 +1,4 @@
-import { type Vec, type Pose, desk, sub, dot, clamp, forward, rotate, cross } from './space';
+import { type Vec, type Pose, desk, clamp } from './space';
 
 export type Rect = [number, number, number, number];
 const worktop = [
@@ -20,58 +20,97 @@ const side: Vec[] = [
   [4.01, 2.99, -3.01],
 ];
 
-// Clip each window to the near plane before dividing by depth. This keeps
-// culling conservative even while leaning against a jamb. The extra margin
-// covers the largest distortion of a raindrop and the filter footprint.
-export function windowRects(pose: Pose, focal: number, aspect: number) {
-  const look = forward(pose),
-    right = rotate([1, 0, 0], pose.yaw),
-    up = cross(right, look);
-  function bounds(corners: Vec[]): Rect | null {
-    const points = corners.map((v) => {
-      const q = sub(v, pose.eye);
-      return [(dot(q, right) * focal) / aspect, dot(q, up) * focal, dot(q, look)] as Vec;
-    });
-    let l = 1,
-      r = 0,
-      b = 1,
-      t = 0;
-    const near = 0.03;
-    function include(x: number, y: number, d: number) {
-      const u = 0.5 + (0.5 * x) / d,
-        v = 0.5 + (0.5 * y) / d;
-      l = Math.min(l, u);
-      r = Math.max(r, u);
-      b = Math.min(b, v);
-      t = Math.max(t, v);
-    }
-    for (let i = 0; i < 4; i++) {
-      const [x, y, z] = points[i]!,
-        [X, Y, Z] = points[(i + 1) % 4]!;
-      if (z >= near) include(x, y, z);
-      if (z >= near !== Z >= near) {
-        const f = (near - z) / (Z - z);
-        include(x + (X - x) * f, y + (Y - y) * f, near);
-      }
-    }
-    if (l >= r || b >= t || l >= 1 || b >= 1 || r <= 0 || t <= 0) return null;
-    return [clamp(l - 0.021), clamp(b - 0.029), clamp(r + 0.021), clamp(t + 0.029)];
-  }
-  const main = bounds(front),
-    wrap = bounds(side);
-  const either: Rect | null =
-    main && wrap
-      ? [
-          Math.min(main[0], wrap[0]),
-          Math.min(main[1], wrap[1]),
-          Math.max(main[2], wrap[2]),
-          Math.max(main[3], wrap[3]),
-        ]
-      : (main ?? wrap);
-  return { main, either, top: pose.eye[1] > 0.8 ? bounds(worktop) : null };
+export function cameraBasis(p: Pose, look: Vec, right: Vec, up: Vec) {
+  const x = Math.sin(p.yaw), z = Math.cos(p.yaw), y = Math.sin(p.pitch), h = Math.cos(p.pitch);
+  look[0] = x * h;
+  look[1] = y;
+  look[2] = -z * h;
+  right[0] = z;
+  right[1] = 0;
+  right[2] = x;
+  up[0] = -x * y;
+  up[1] = h;
+  up[2] = z * y;
 }
-export function pixels([x, y, r, t]: Rect, w: number, h: number): Rect {
-  const l = Math.floor(w * x),
-    b = Math.floor(h * y);
-  return [l, b, Math.ceil(w * r) - l, Math.ceil(h * t) - b];
+
+export class WindowProjection {
+  readonly look: Vec = [0, 0, 0];
+  readonly right: Vec = [0, 0, 0];
+  readonly up: Vec = [0, 0, 0];
+  readonly front: Rect = [0, 0, 0, 0];
+  readonly side: Rect = [0, 0, 0, 0];
+  readonly table: Rect = [0, 0, 0, 0];
+  readonly union: Rect = [0, 0, 0, 0];
+  main: Rect | null = null;
+  either: Rect | null = null;
+  top: Rect | null = null;
+}
+
+function include(r: Rect, x: number, y: number, d: number) {
+  const u = 0.5 + (0.5 * x) / d, v = 0.5 + (0.5 * y) / d;
+  r[0] = Math.min(r[0], u);
+  r[1] = Math.min(r[1], v);
+  r[2] = Math.max(r[2], u);
+  r[3] = Math.max(r[3], v);
+}
+
+// Clip each window to the near plane before dividing by depth. The last
+// corner is visited twice to intersect the closing edge without a point list.
+function bounds(out: Rect, corners: Vec[], eye: Vec, focal: number, aspect: number, basis: WindowProjection) {
+  const { look, right, up } = basis;
+  const near = 0.03;
+  out[0] = out[1] = 1;
+  out[2] = out[3] = 0;
+  let X = 0, Y = 0, Z = 0;
+  for (let i = 0; i <= 4; i++) {
+    const p = corners[i & 3]!;
+    const a = p[0] - eye[0], b = p[1] - eye[1], c = p[2] - eye[2];
+    const x = ((a * right[0] + c * right[2]) * focal) / aspect;
+    const y = (a * up[0] + b * up[1] + c * up[2]) * focal;
+    const z = a * look[0] + b * look[1] + c * look[2];
+    if (z >= near) include(out, x, y, z);
+    if (i && (z >= near) !== (Z >= near)) {
+      const t = (near - Z) / (z - Z);
+      include(out, X + (x - X) * t, Y + (y - Y) * t, near);
+    }
+    X = x;
+    Y = y;
+    Z = z;
+  }
+  if (out[0] >= out[2] || out[1] >= out[3] || out[0] >= 1 || out[1] >= 1 || out[2] <= 0 || out[3] <= 0) return null;
+  out[0] = clamp(out[0] - 0.021);
+  out[1] = clamp(out[1] - 0.029);
+  out[2] = clamp(out[2] + 0.021);
+  out[3] = clamp(out[3] + 0.029);
+  return out;
+}
+
+export function windowRectsInto(out: WindowProjection, pose: Pose, focal: number, aspect: number) {
+  cameraBasis(pose, out.look, out.right, out.up);
+  const main = out.main = bounds(out.front, front, pose.eye, focal, aspect, out);
+  const wrap = bounds(out.side, side, pose.eye, focal, aspect, out);
+  out.top = pose.eye[1] > 0.8 ? bounds(out.table, worktop, pose.eye, focal, aspect, out) : null;
+  if (main && wrap) {
+    out.either = out.union;
+    out.union[0] = Math.min(main[0], wrap[0]);
+    out.union[1] = Math.min(main[1], wrap[1]);
+    out.union[2] = Math.max(main[2], wrap[2]);
+    out.union[3] = Math.max(main[3], wrap[3]);
+  } else out.either = main ?? wrap;
+  return out;
+}
+
+export function windowRects(pose: Pose, focal: number, aspect: number) {
+  const { main, either, top } = windowRectsInto(new WindowProjection(), pose, focal, aspect);
+  return { main, either, top };
+}
+export function pixelsInto(out: Rect, r: Rect, w: number, h: number) {
+  out[0] = Math.floor(w * r[0]);
+  out[1] = Math.floor(h * r[1]);
+  out[2] = Math.ceil(w * r[2]) - out[0];
+  out[3] = Math.ceil(h * r[3]) - out[1];
+  return out;
+}
+export function pixels(r: Rect, w: number, h: number) {
+  return pixelsInto([0, 0, 0, 0], r, w, h);
 }

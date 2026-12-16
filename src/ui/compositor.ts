@@ -44,6 +44,7 @@ export class TuiCompositor {
   private fb: AsciiFramebuffer;
   private readonly tube = new AsciiFramebuffer(tubeMetrics.cols, tubeMetrics.rows);
   private onTube = false;
+  private readonly tubeDamage = new FrameDamageTracker();
   private readonly damage = new FrameDamageTracker();
   private readonly hits = new HitTestRegistry();
   private readonly renderer = new RendererManager();
@@ -132,6 +133,7 @@ export class TuiCompositor {
     };
     this.game.onThemeChanged = (theme) => {
       this.renderer.setTheme(theme);
+      this.tubeDamage.invalidate();
       syncFavicon(theme);
       this.damage.invalidate();
       this.dirty = true;
@@ -139,6 +141,7 @@ export class TuiCompositor {
     };
     this.game.onBackendRequested = (mode) => {
       this.renderer.setMode(mode);
+      this.tubeDamage.invalidate();
       this.damage.invalidate();
       this.dirty = true;
       this.syncBodyDataset();
@@ -181,6 +184,7 @@ export class TuiCompositor {
       void document.fonts.ready.then(() => {
         if (this.disposed) return;
         this.renderer.rebuildAtlas();
+        this.tubeDamage.invalidate();
         this.damage.invalidate();
         this.dirty = true;
       }).catch(() => undefined);
@@ -192,6 +196,13 @@ export class TuiCompositor {
       getBackend: () => this.renderer.activeBackend,
       getMetrics: () => this.metrics,
       getStats: () => this.renderer.stats,
+      getProfile: () => ({
+        ...this.renderer.profiler?.sample,
+        scale: this.world.gpu?.sceneScale,
+        aa: this.world.s.antialias,
+        width: this.metrics.pixelW,
+        height: this.metrics.pixelH,
+      }),
     };
 
     this.syncBodyDataset();
@@ -340,6 +351,7 @@ export class TuiCompositor {
     ) {
       return;
     }
+    this.world.resize(this.metrics.pixelW * this.metrics.pixelH, next.pixelW * next.pixelH);
     this.metrics = next;
     if (this.touch.enabled && this.game.activeBuffer) this.game.activeBuffer.cursorNeedsReveal = true;
     this.fb.resize(next.cols, next.rows);
@@ -457,7 +469,7 @@ export class TuiCompositor {
       ds.scene = scene;
       if (!this.touch.enabled && !this.menu.screen) this.input.focusIme();
     }
-    ds.state = this.menu.screen ?? (
+    const state = this.menu.screen ?? (
       this.game.modal === 'boot'
         ? 'boot'
         : this.game.modal === 'burned'
@@ -465,12 +477,14 @@ export class TuiCompositor {
           : this.game.modal !== 'none'
             ? 'modal'
             : 'playing');
-    ds.mission = this.game.mission.id;
-    ds.pane = this.game.activePane;
-    ds.modal = this.game.modal;
-    ds.backend = this.renderer.activeBackend;
-    ds.theme = this.game.activeTheme.id;
-    ds.trace = String(Math.round(this.game.defense.trace));
+    if (ds.state !== state) ds.state = state;
+    if (ds.mission !== this.game.mission.id) ds.mission = this.game.mission.id;
+    if (ds.pane !== this.game.activePane) ds.pane = this.game.activePane;
+    if (ds.modal !== this.game.modal) ds.modal = this.game.modal;
+    if (ds.backend !== this.renderer.activeBackend) ds.backend = this.renderer.activeBackend;
+    if (ds.theme !== this.game.activeTheme.id) ds.theme = this.game.activeTheme.id;
+    const trace = String(Math.round(this.game.defense.trace));
+    if (ds.trace !== trace) ds.trace = trace;
   }
 
   private compose(nowMs: number, monitor = false, fb = this.fb): void {
@@ -577,30 +591,38 @@ export class TuiCompositor {
     // Pane renderers clamp scroll positions to their layout. The glass must
     // never move the player's editor or scrollback on a smaller device.
     const { activeBuffer, shellScrollOffset, explorerScroll, contextScroll } = this.game;
-    const cursor = onTube && activeBuffer && {
-      scrollX: activeBuffer.scrollX, scrollY: activeBuffer.scrollY, cursorNeedsReveal: activeBuffer.cursorNeedsReveal,
-    };
+    const scrollX = activeBuffer?.scrollX, scrollY = activeBuffer?.scrollY;
+    const reveal = activeBuffer?.cursorNeedsReveal;
     this.compose(nowMs, true, fb);
     if (onTube) {
-      Object.assign(this.game, { shellScrollOffset, explorerScroll, contextScroll });
-      if (cursor && activeBuffer) Object.assign(activeBuffer, cursor);
+      this.game.shellScrollOffset = shellScrollOffset;
+      this.game.explorerScroll = explorerScroll;
+      this.game.contextScroll = contextScroll;
+      if (activeBuffer) {
+        activeBuffer.scrollX = scrollX!;
+        activeBuffer.scrollY = scrollY!;
+        activeBuffer.cursorNeedsReveal = reveal!;
+      }
     }
-    const dmg = this.damage.diff(fb);
+    const dmg = (onTube ? this.tubeDamage : this.damage).diff(fb);
     if (display.w === metrics.pixelW && display.h === metrics.pixelH &&
-        !dmg.full && !dmg.changedCells && !dmg.hasSwatches) return;
+        !dmg.full && !dmg.changedCells) return;
+    this.renderer.profiler?.phase('tui');
     display.bind(metrics.pixelW, metrics.pixelH);
     grid.render(fb, dmg, display.fb, metrics);
-    gpu.g.activeTexture(gpu.g.TEXTURE0);
     display.finish();
   }
 
   private loop = (nowMs: number): void => {
     if (this.disposed) return;
+    const profiler = this.renderer.profiler;
     try {
+      profiler?.beginFrame(this.world.stats);
       this.frame(nowMs);
     } catch (error) {
       this.reportFrameError(error, nowMs);
     } finally {
+      profiler?.endFrame();
       // Always keep the loop alive: one bad frame must not freeze the game.
       if (!this.disposed) this.rafId = requestAnimationFrame(this.loop);
     }
@@ -618,7 +640,7 @@ export class TuiCompositor {
     }
     const grid = this.renderer.gridGL;
     const screen = this.menu.screen;
-    const inWorld = this.world.update(grid?.context ?? null, delta, screen);
+    const inWorld = this.world.update(grid?.context ?? null, delta, screen, this.renderer.profiler);
     if (!screen && !document.hidden) this.narration.sync(this.game.night);
     if (!this.captureWanted) this.display.release();
     this.world.mouseLook = this.display.locked ? 'locked'
@@ -671,7 +693,7 @@ export class TuiCompositor {
     this.fpsFrames++;
     if (nowMs - this.fpsWindowStart >= 500) {
       const elapsed = nowMs - this.fpsWindowStart;
-      this.fps = Math.min(60, Math.round((this.fpsFrames * 1000) / Math.max(1, elapsed)));
+      this.fps = Math.min(999, Math.round((this.fpsFrames * 1000) / Math.max(1, elapsed)));
       this.fpsFrames = 0;
       this.fpsWindowStart = nowMs;
     }
@@ -680,17 +702,14 @@ export class TuiCompositor {
     // A paused frame can be reused until a setting, layout or backend changes.
     if (screen === 'settings' && !menu?.changed && !this.dirty) return;
     if (inWorld && grid?.context) {
-      if (this.dirty || nowMs - this.lastSceneMs > (this.world.moving ? 40 : 170)) {
+      if (this.dirty) {
         this.dirty = false;
-        this.lastSceneMs = nowMs;
         // Refresh the glass once before the reverse sweep reveals it.
         if (onTube || enteringRoom) this.renderMonitor(grid, nowMs, true);
-        if (!onTube) {
-          if (enteringRoom) this.damage.invalidate();
-          this.renderMonitor(grid, nowMs, false);
-        }
+        if (!onTube) this.renderMonitor(grid, nowMs, false);
         this.syncBodyDataset();
       }
+      this.renderer.profiler?.phase('world');
       if (menu) this.world.renderMenu(menu);
       else this.world.render(this.touch.draw);
       return;

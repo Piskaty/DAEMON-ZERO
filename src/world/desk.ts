@@ -1,3 +1,4 @@
+import { legendUV, spineUV } from './printShop';
 import { type Vec, deskAngle, origin, speakerJack, tubeSize } from './space';
 import { Mesh, M, Fx } from './mesh';
 import { taskChair } from './chair';
@@ -81,7 +82,7 @@ function keyboard(b: Mesh) {
   for (const [j, row] of rows.entries()) {
     for (let i = 0; i < row.length; i++) {
       const key = row[i]!;
-      if (key === ' ' && i > 1 && i < 10) continue;
+      if (key === ' ' && i > 1 && i < 9) continue;
       const w = key === '⎵' ? 0.237 : 0.031,
         x = (i - 8) * 0.034,
         z = 0.259 + j * 0.036,
@@ -112,14 +113,22 @@ function keyboard(b: Mesh) {
       }
       b.quad(cap[0]!, cap[1]!, cap[2]!, cap[3]!, c, M.Enamel);
       if (key !== ' ' && key !== '⎵')
-        b.label([x, y + 0.0122, z], 0.021, 0.02, key, 0xf2e5bf, M.Keys, Fx.None, right, up);
+        b.plate([x - 0.002, y + 0.0123, z - 0.002], 0.022, 0.022, c, M.Keys, Fx.None, legendUV(key), right, up);
     }
   }
   b.box(0.467, 0.805, 0.29, 0.26, 0.009, 0.32, iron, M.Leather, 0.004);
   b.box(0.441, 0.831, 0.312, 0.08, 0.048, 0.131, cream, M.Enamel, 0.022);
   b.box(0.441, 0.855, 0.284, 0.008, 0.01, 0.024, iron, M.Enamel, 0.004);
   b.curve([0.441, 0.837, 0.25], [0.5, 0.89, -0.113], [0.37, 0.82, -0.19], 0.003, iron);
-  b.curve([-0.18, 0.827, 0.226], [-0.44, 0.823, 0.16], [-0.42, 0.817, -0.29], 0.005, black);
+  // Strain relief and retractile cable sitting on the writing surface.
+  b.rod([-0.18, 0.822, 0.207], [-0.18, 0.822, 0.227], 0.009, iron);
+  const coil: Vec[] = [[-0.18, 0.822, 0.217], [-0.182, 0.817, 0.188], [-0.2, 0.817, 0.172]];
+  for (let j = 0; j <= 100; j++) {
+    const a = j * Math.PI / 5;
+    coil.push([-0.208 - 0.00133 * j, 0.817 + 0.011 * Math.sin(a), 0.155 + 0.011 * Math.cos(a)]);
+  }
+  coil.push([-0.366, 0.816, 0.162], [-0.386, 0.81, 0.146], [-0.407, 0.808, 0.101], [-0.42, 0.817, -0.29]);
+  b.wire(coil, 0.0044, black, M.Leather, 5);
 }
 
 function readingLight(b: Mesh) {
@@ -497,26 +506,22 @@ export function workstation(b: Mesh) {
     b.box(-0.704, 0.944 + 0.008 * i, -0.117, i % 4 ? 0.005 : 0.009, 0.0013, 0.001, iron);
   // A field notebook left open at the edge of the pad.
   b.box(0.842, 0.802, 0.371, 0.342, 0.004, 0.178, 0x294540, M.Leather, 0.001);
+  const [u, v, r, t] = b.atlas.tile('@FIELDNOTES') as [number, number, number, number];
+  const mid = (u + r) / 2;
   for (const side of [-1, 1]) {
     const x = 0.842 + side * 0.083;
     b.box(x, 0.809, 0.371, 0.16, 0.011, 0.167, cream, M.Cloth, 0.003);
-    for (let j = 0; j < 12; j++) {
-      const w = j === 0 ? 0.12 : 0.026 + 0.094 * Math.abs(Math.sin(j * 3.93 + side));
-      b.box(
-        x - 0.062 + w * 0.5,
-        0.815,
-        0.306 + j * 0.011,
-        w,
-        0.0007,
-        0.0019,
-        j === 0 ? 0xa64a32 : 0x695e4a,
-        M.Cloth,
-      );
-    }
+    b.plate([x, 0.8147, 0.371], 0.155, 0.162, 0xffffff, M.Print, Fx.None,
+      side < 0 ? [u, v, mid, t] : [mid, v, r, t], [1, 0, 0], [0, 0, -1]);
   }
-  for (let i = 0; i < 11; i++)
-    b.rod([0.831, 0.815, 0.298 + i * 0.014], [0.853, 0.815, 0.298 + i * 0.014], 0.0018, iron, M.Steel, 5);
-  b.rod([0.737, 0.818, 0.439], [0.815, 0.818, 0.329], 0.0042, 0xdf7935, M.Wood, 6);
+  for (let i = 0; i < 11; i++) {
+    const z = 0.298 + i * 0.014;
+    b.curve([0.831, 0.814, z], [0.842, 0.83, z], [0.853, 0.814, z], 0.0011, iron, M.Steel, 4);
+  }
+  b.rod([0.737, 0.819, 0.439], [0.815, 0.819, 0.329], 0.0042, 0xdf7935, M.Wood, 6);
+  b.rod([0.737, 0.819, 0.439], [0.74, 0.819, 0.435], 0.0044, brass, M.Steel, 8);
+  b.lathe([0.815, 0.819, 0.329], [0.821, 0.819, 0.32], [[0, 0.0041], [1, 0.001]], cream, M.Wood, 6);
+  b.rod([0.821, 0.819, 0.32], [0.822, 0.819, 0.318], 0.00094, iron, M.Steel, 6);
   // Portrait telemetry display and the right speaker
   b.box(0.747, 0.821, -0.14, 0.287, 0.04, 0.221, iron, M.Enamel, 0.015);
   b.box(0.747, 1, -0.162, 0.052, 0.349, 0.04, iron);
@@ -574,6 +579,8 @@ export function workstation(b: Mesh) {
   for (let i = 0; i < 16; i++) b.box(1.277, 0.839 + i * 0.011, 0.171, 0.118, 0.004, 0.004, iron);
   b.box(1.28, 1.213, 0.173, 0.129, 0.024, 0.012, iron);
   b.label([1.267, 1.265, 0.171], 0.107, 0.023, 'K-74|ARCHIVE', cream);
+  b.plate([1.292, 1.054, 0.1714], 0.081, 0.021, 0xffffff, M.Print, Fx.None, spineUV(14),
+    [0.991, 0.133, 0], [-0.133, 0.991, 0]);
   b.box(1.28, 1.166, 0.17, 0.13, 0.017, 0.007, 0x998e75, M.Enamel, 0.002);
   b.box(1.321, 1.167, 0.176, 0.032, 0.011, 0.008, cream, M.Enamel, 0.002);
   b.rod([1.249, 1.084, 0.166], [1.249, 1.084, 0.181], 0.019, iron, M.Enamel, 20);
@@ -607,6 +614,7 @@ export function workstation(b: Mesh) {
     [0.966, 0, 0.259],
     [0.259, 0, -0.966],
   );
+  b.plate([-0.241, 1.417, 0.0136], 0.107, 0.026, 0xffffff, M.Print, Fx.None, spineUV(12));
   b.box(-0.15, 0.907, 0.042, 0.076, 0.059, 0.002, 0xd3be7a, M.Cloth);
   for (let i = 0; i < 4; i++)
     b.box(-0.148, 0.917 - 0.008 * i, 0.044, 0.043 + (i % 2) * 0.012, 0.002, 0.001, 0x51382b);

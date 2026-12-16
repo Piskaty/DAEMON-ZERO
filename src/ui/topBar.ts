@@ -238,7 +238,7 @@ export function renderTopBar(
     },
   );
 
-  const perfText = `${backend === 'webgl2' ? 'GL2' : 'C2D'} ${String(Math.min(99, Math.round(fps))).padStart(2, ' ')}`;
+  const perfText = `${backend === 'webgl2' ? 'GL2' : 'C2D'} ${String(Math.min(999, Math.round(fps))).padStart(2, ' ')}`;
   let rx = col + w - 1 - perfText.length;
   fb.drawText(rx, row, perfText, FG.MUTED, BG.STATUS_BG, ATTR_NONE);
   rx -= 2;

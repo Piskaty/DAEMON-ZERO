@@ -1,3 +1,5 @@
+import { labelSlots, legendUV } from './printShop';
+import { fieldNotes } from './housewares';
 import { nightMap } from './nightMap';
 import { nightline } from './print';
 import { type Vec, add, sub, cross, dot, scale, unit, rotate, lerp, clamp } from './space';
@@ -98,6 +100,9 @@ export const enum Fx {
   SideBlind,
   ChairBase,
   Headphones,
+  Cafe,
+  Vine,
+  Opal,
 }
 export const stride = 13;
 // CPU and GPU agree on these dimensions for every quality tier.
@@ -109,6 +114,10 @@ export const layers = 5;
 const tau = Math.PI * 2;
 export class Mesh {
   data: number[] = [];
+  // One flag per quad during build only. Open profiles, fabric, decals,
+  // moving slats and leaves are never assumed to have a sealed back.
+  readonly closed: boolean[] = [];
+  private solid = false;
   offset: Vec = [0, 0, 0];
   angle = 0;
   fx = Fx.None;
@@ -142,6 +151,7 @@ export class Mesh {
     normals?: Vec[],
   ) {
     const n = unit(cross(sub(b, a), sub(d, a)));
+    this.closed.push(this.solid && f !== Fx.Blind && f !== Fx.SideBlind && m !== M.Leaf && m !== M.Sky);
     const points = [a, b, c, d];
     // Store each corner once. The shared index pattern is built during scene preparation.
     for (let k = 0; k < 4; k++)
@@ -186,6 +196,7 @@ export class Mesh {
     r = 0,
     f = this.fx,
   ) {
+    this.solid = w > 0 && h > 0 && d > 0;
     const half: Vec = [w / 2, h / 2, d / 2];
     r = Math.min(r, w * 0.49, h * 0.49, d * 0.49);
     for (const i of [0, 1, 2] as const)
@@ -218,6 +229,7 @@ export class Mesh {
             this.quad(a.p, b.p, e.p, g.p, c, m, f, undefined, [a.n, b.n, e.n, g.n]);
           }
       }
+    this.solid = false;
   }
   // Revolve a profile along an arbitrary axis. Consecutive radii form rims, flanges and rolled edges.
   lathe(a: Vec, b: Vec, profile: [number, number][], c: number, m = M.Steel, N = 16, f = this.fx) {
@@ -264,6 +276,7 @@ export class Mesh {
     }
   }
   rod(a: Vec, b: Vec, r: number, c: number, m = M.Steel, n = 10, f = this.fx) {
+    this.solid = true;
     // Tessellate each convex end from its rim. Revolving two zero-radius
     // rings used to allocate two extra quads per side, half degenerate.
     const axis = unit(sub(b, a));
@@ -293,6 +306,7 @@ export class Mesh {
       this.quad(lo[0]!, lo[j]!, lo[i + 1]!, lo[i]!, c, m, f);
       this.quad(hi[0]!, hi[i]!, hi[i + 1]!, hi[j]!, c, m, f);
     }
+    this.solid = false;
   }
   wire(points: Vec[], r: number, c: number, m = M.Steel, n = 7) {
     // Transport a ring along the centreline. Adjacent spans share the
@@ -367,10 +381,11 @@ export class Atlas {
   ids = new Map<string, number[]>();
   constructor(private paint = true) {}
   tile(id: string) {
+    if (/^[A-Z]$/.test(id)) return legendUV(id);
     const prev = this.ids.get(id);
     if (prev) return prev;
     const i = this.ids.size;
-    if (i >= 112) throw new Error('Full decal atlas');
+    if (i >= labelSlots) throw new Error('Full decal atlas');
     if (id === '@NIGHTMAP') {
       const uv = [517 / 2048, 2043 / 2048, 1019 / 2048, 1797 / 2048];
       this.ids.set(id, uv);
@@ -394,6 +409,11 @@ export class Atlas {
     ctx.beginPath();
     ctx.rect(0, 0, 248, 120);
     ctx.clip();
+    if (id === '@FIELDNOTES') {
+      fieldNotes(ctx);
+      ctx.restore();
+      return uv;
+    }
     const [title = '', sub = '', extra = ''] = id.split('|');
     const poster = id.startsWith('@');
     ctx.fillStyle = poster ? '#d9c9a2' : '#10181b';

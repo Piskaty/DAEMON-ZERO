@@ -107,25 +107,33 @@ The save retains facts in `daemon_zero_save_v1`. Changing views cannot grant ver
 
 ## Rendering and sound
 
-See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one game engine. The physical CRT displays the live workstation at 2660 × 1728, or 1330 × 864 in Eco mode and on GPUs with smaller texture limits. Both resolutions keep the same 95 columns and 30 rows. A final scan reveals the native grid for the player's screen. A second canvas texture carries live monitoring data and a separate one carries the journal pins.
+See the [audit and staged plan](apartment-4b-plan.md). The compositor ticks one game engine. The physical CRT displays the live workstation at 2660 × 1728, or 1330 × 864 in Eco mode and on GPUs with smaller texture limits. Both resolutions keep the same 95 columns and 30 rows. A final scan reveals the native grid for the player's screen. The physical and native displays track damage independently. Only a change to the cells, swatches, layout or rendering resources requires refreshing the physical CRT and its mipmaps. The oscilloscope draws the waveform from up to 25 samples on the GPU and reuses a glyph atlas. A separate texture carries the journal pins.
 
 The page mounts one visible game canvas and an invisible text input for the native keyboard. The room and workstation composite the controls in their final rendering passes, keeping them off the physical monitor. The workstation uploads only the bottom key strip during normal typing. Canvas2D keeps the grid in an offscreen buffer so closing a menu restores the cells beneath it.
 
-A module worker builds the room, city and indexed meshes while WebGL2 compiles the shaders. When available, `KHR_parallel_shader_compile` lets the game check for completion without blocking a frame. The worker generates five material maps and a 164 × 72 × 124 volume of sky visibility and ambient occlusion. It traces 36 rays from each of 41 × 18 × 31 probes to estimate light reflected by permanent surfaces. The desk lamp has its own channel so switching it off removes its bounce. Movable props stay out of both volumes. Five buffers transfer to the renderer, 16,222,088 bytes in total. The worker then exits. If workers are blocked, fail, or take more than eight seconds, a lazy import runs the same builder locally.
+A module worker builds the room, city and indexed meshes while WebGL2 compiles the shaders. When available, `KHR_parallel_shader_compile` lets the game check for completion without blocking a frame. The worker generates five material maps and a 164 × 72 × 124 volume of sky visibility and ambient occlusion. It traces 36 rays from each of 41 × 18 × 31 probes to estimate light reflected by permanent surfaces. The desk lamp has its own channel so switching it off removes its bounce. Movable props stay out of both volumes. The worker remaps exact duplicates of the seven packed vertex words across all views. Vertices with different normals, texture coordinates or animation flags stay separate. Five buffers transfer to the renderer, 14,751,608 bytes in total. The worker then exits. If workers are blocked, fail, or take more than eight seconds, a lazy import runs the same builder locally.
 
 Filtered shadow maps project the desk lamp and light from the street. Eight cached depth tiles cover the paper lantern and both counter lights. The kitchen tiles refresh during a pour. A quarter-resolution pass samples the lamp and street shadows along the viewing ray, stopping at solid objects or the glass. A half-resolution pass computes contact shading and highlights before bloom and edge smoothing. The lens shifts focus during a sip, a pour or the approach to the computer. Reduced Motion disables this effect.
 
-The dimmer controls the window bulbs, kitchen lights, picture light and bedside lantern. Their direct light, bounce, reflections and scattering follow the same setting. The street, computer and task lamp keep their own lighting.
+The dimmer controls the window bulbs, opal globe, kitchen lights, picture light, reading spots and bedside lantern. Their direct light, bounce, reflections and scattering follow the same setting. The street, computer and task lamp keep their own lighting.
+
+The platform lights share a window projection between the lit surfaces and suspended dust. The train moves a warmer band across the room. Slats and mullions interrupt the beam. The café tubes and platform canopy pick up separate colours in the wet glass and floor varnish. The café follows the residential circuit and dims as dawn breaks. Bloom samples the highlight texture along the horizontal lens axis before the native terminal and HUD composite.
+
+The window fan has four pitched blades inside a stationary wire guard. The moving rotor stays out of cached shadow maps and static light volumes. Reduced Motion stops the fan and trailing leaves. The same paper texture holds the key legends, snapshots, record sleeves, book jackets and existing housewares. Its larger signs retain consecutive slots for the two states of the service board.
 
 At Metro East, rays through each carriage window meet the grab rails, seats, aisle and far wall at different depths. The door panes slide over the same interior. Riders cross the aisle during the stop. Each service has a different mix of passengers. The train and door lights follow the rail circuit.
 
-The main pane, floor and writing surface use reflected cameras. Each uses 51,468 interior triangles from the full set of 104,224. The worktop acts as the near clipping plane for its own reflection. Surface roughness controls the blur. Glazed tiles, metal, folded cloth, leaves, worn lacquer and plaster each have their own surface treatment. The mug emblem and rug pattern share the existing decal atlas.
+The main pane, floor and writing surface use reflected cameras. Each uses 59,176 interior triangles from the full set of 131,488. The worktop acts as the near clipping plane for its own reflection. Surface roughness controls the blur. Glazed tiles, metal, folded cloth, leaves, worn lacquer and plaster each have their own surface treatment. The mug emblem, notebook pages and rug pattern share the existing decal atlas. The glossy surfaces near the computer sample the live displays along reflected rays. The quarter-resolution light shafts store depth in their alpha channel so that the final pass can reject light from across a silhouette.
 
 Both panes share a strip of simulated water. A fixed 60 Hz simulation moves drops, joins them on contact and deposits thin wet tracks. One instanced draw builds the water height field on the GPU. Its slopes bend a copy of the scene behind the glass. The visible rain follows the weather and the player's wipe clears the surface locally. Turning away skips the city and the water pass. The simpler graphics tier uses procedural droplets.
 
 The door viewer renders a separate 9,804-triangle landing only while the eye is at the lens. The apartment keeps the player's position and audio listener at the door. The square view passes through a circular fisheye lens with a brass rim. The grip, fingers, sleeve and cup share their transforms across the camera and shadow passes. Reduced motion skips the camera moves, arm sway and CRT pull.
 
-**Anti-aliasing** defaults to **FXAA**. **Off** skips the edge filter. **High** searches farther along edges and can render at up to 133% of the output width and height, within a 3.8 megapixel budget for supersampling. The extra samples taper off under load. The HUD is drawn after the filter.
+**Anti-aliasing** defaults to **FXAA**. **Off** skips the edge filter. **High** searches farther along edges and can render at up to 133% of the output width and height, within a 3.8 megapixel budget for supersampling. The extra samples taper off under load. In FXAA and High, a stationary camera can accumulate a cycle of eight subpixel samples. Movement, a lens change, resizing and long frame gaps clear the history. This pass skips Reduced Motion, lower render scales, the peephole and the terminal transition. The HUD is drawn after the filter.
+
+The room, glass, shadows and scattering share a 448-byte frame uniform block. A state cache covers all passes on the same WebGL2 context. The main view culls back faces on closed solids while the slats, foliage, thin surfaces and reflected cameras retain both sides. At 921,600 internal pixels and above, the full quality room uses a depth pre-pass before shading the opaque scene. The pass is disabled at the desk transition and in economy mode.
+
+**F9** in the room shows pacing over 60 animation frames and a second line with CPU time, the three GPU intervals and draw count. The GPU timer polls a four-slot ring and drops invalid samples after a disjoint event. A skipped pass reads zero. Without the extension, CPU time and draw count remain available. The measurements can also be inspected with `window.__DAEMON_ZERO__.getProfile()`. Browser and driver scheduling can affect the intervals, especially on tiled GPUs. Use the actual frame interval to judge smoothness.
 
 The renderer adjusts the scene scale after sustained slow frames and recovers more gradually. **G** sets a 70% economy cap or returns to full quality. The lower tier also simplifies the rain, reflections, shadows and skyline. The terminal stays at native resolution. Web Audio pans and filters room, street, appliance and train layers relative to the listener.
 
@@ -135,11 +143,26 @@ No new packages or downloaded assets were used. The existing font is `@fontsourc
 
 ### Automated
 
-- `bun run typecheck` passed. `bun run typecheck:index` passed the ratchet with 496 diagnostics against a baseline of 522. The repository still has unchecked-index debt.
-- `bun run test` passed 184 tests across 14 suites. The controls checks cover saved settings, dimmer dragging, window blinds and coalescing browser Escape events. The opening checks project the station sign into the centre pane and verify clear sight lines, blind clearance and phone framing. The graphics checks cover mesh packing and transfer, the live tube, light occlusion, bounce from static surfaces, curved normals, worker failure, reflection visibility, rain replay, carriage windows and sliding doors, adaptive resolution, supersampling limits and the camera moves.
+- `bun run typecheck` passed. `bun run typecheck:index` passed the ratchet with 483 diagnostics against a baseline of 522. The repository still has unchecked-index debt.
+- `bun run test` passed 212 tests across 16 suites. Renderer checks include state caching, query availability and disjoint events, uniform offsets, independent display damage, the culling ranges, stationary sampling, clearance between the closed blinds and sill fittings, rotor clearance and atlas regions. The controls checks cover saved settings, dimmer dragging, window blinds and coalescing browser Escape events. The opening checks project the station sign into the centre pane and verify clear sight lines, blind clearance and phone framing. The graphics checks cover mesh packing and transfer, the live tube, light occlusion, bounce from static surfaces, curved normals, worker failure, reflection visibility, rain replay, carriage windows and sliding doors, adaptive resolution, supersampling limits and the camera moves.
 - `bun run build` passed the chunk size guard. The worker, apartment and world core stay separate from the fallback builder and TypeScript compiler. `git diff --check` passed.
 
-### Lighting and train playtest
+### WebGL2 comparison
+
+Local headless Edge on an Apple M3 with the Metal backend, 1440 × 900. Each entry is the median frame time from six batches of 16 room draws with four warm-up frames per batch. A one-pixel readback fences each batch. The opening camera stays fixed while time, weather and the train advance. This measures render throughput only. It excludes input, the game loop, terminal composition, the HUD and display refresh limits.
+
+| Mode | Original | Renderer optimizations | New lighting and props |
+| --- | ---: | ---: | ---: |
+| Off | 6.75 ms | 6.14 ms | 6.41 ms |
+| FXAA | 6.94 ms | 6.32 ms | 6.61 ms |
+| High | 10.35 ms | 9.55 ms | 10.06 ms |
+| FXAA at 70% | 3.90 ms | 3.53 ms | 4.04 ms |
+
+During tuning at 1280 × 720, a depth pre-pass lowered the FXAA median from 5.84 to 5.40 ms. At 1440 × 900 the same comparison was 7.16 to 6.76 ms. The final figures above are from a separate run. At 3440 × 1440 with FXAA, new lighting and props took 20.18 ms at full resolution and 11.43 ms at 70%, up from 18.05 and 9.91 ms respectively. The ultrawide run used a browser viewport on the same machine. Windows, other GPUs and physical high-refresh displays remain untested.
+
+The production preview exercised the ultrawide opening, F9, economy mode, typing at the native terminal and returning to the room with the same input. A development run covered Canvas2D fallback and returning to WebGL2. Matched camera captures covered the opening, kitchen, bedroom, archive, window seat and workstation as well as a dimmed room and dawn. Separate checks covered the closed blinds and blackout.
+
+### Earlier lighting and train playtest
 
 In the local production build, [the room at 50%](screenshots/4b/dimmer.jpg) and [the train at Metro East](screenshots/4b/metro-east.jpg) were captured during the same walk with High anti-aliasing. Chrome for Testing on an Apple M3 reported 133% scene scale at 1920 × 1080. The walk averaged 16.7 ms per frame over 120 animation frames, with a 16.8 ms 95th percentile. This is one short desktop sample.
 

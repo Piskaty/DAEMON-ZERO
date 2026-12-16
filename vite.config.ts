@@ -35,13 +35,15 @@ export default defineConfig(() => {
         output: {
           codeSplitting: {
             groups: [
-              { name: 'world-core', test: /src\/world\/(?:space|mesh|print)\.ts$/, priority: 2 },
+              { name: 'world-core', test: /src\/world\/(?:space|mesh|print|printShop)\.ts$/, priority: 2 },
               // The browser only needs the second copy of the builder if workers fail.
               {
                 name: 'scene-fallback',
-                test: /src\/world\/(?:bounce|build|chair|city|desk|galley|interior|irradiance|materials|practicals|room|transit)\.ts$/,
+                test: /src\/world\/(?:bounce|build|chair|city|desk|details|district|galley|hangingPlant|interior|irradiance|keepsakes|materials|practicals|room|transit|windowSeat)\.ts$/,
                 priority: 1,
               },
+              { name: 'render', test: /src\/render\// },
+              { name: 'runtime', test: /src\/(?:sim|langs|audio)\// },
               { name: 'apartment', test: /src\/world\// },
               { name: 'campaign', test: /src\/game\/(?:campaign\/|contracts\.ts$)/ },
               { name: 'ts-compiler', test: /node_modules\/typescript\// },

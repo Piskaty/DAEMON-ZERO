@@ -90,6 +90,14 @@ void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 pa
    slope.y+=.36*(brush.g-.5);
    rough=clamp(.17+.37*paint.a+.51*(brush.b-.5)+.28*chips,.17,.57);
    base*=.54+.92*brush.b;
+   if(P.x< -3.2 && P.y<1.38 && P.y>.78 && P.z<.035 && P.z>-.72){
+     // Brushed basin, polished tap and traces of dried water on the rim.
+     float marks=smoothstep(.57,.72,grease+.44*(sand.b-.5));
+     float rim=1.-smoothstep(.0,.015,abs(P.y-.95));
+     rough=rough*.61+.035+.18*marks+.052*rim;
+     slope*=.41;
+     base*=vec3(1.05,1.14,1.26)*(1.-.32*marks);
+   }
  }else if(fx==4){
    rough=.179+grease*.095;
    // Screen printing is fixed to the ceramic, including during a sip.
@@ -114,16 +122,28 @@ void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 pa
    float tint=hash(floor(st));
    vec2 lip=smoothstep(vec2(.38),vec2(.49),abs(q));
    float edge=max(lip.x,lip.y);
-   slope=slope*.32-sign(q)*lip*.16+q*.029+vec2(.04,-.026)*(tint-.5);
-   base*=vec3(.77,.883,1.03)*(.74+.32*tint-.32*edge);
-   rough=.174+.12*paint.a+.19*edge;
+   vec2 m=vec2(.5)-abs(q);
+   float grout=1.-smoothstep(.01,.027,min(m.x,m.y));
+   float stain=noise(P.zy*vec2(69.,8.)+tint);
+   float crazing=noise(P.zy*12.1+3.*sand.b);
+   float pits=smoothstep(.58,.68,sand.b+.19*(stain-.5));
+   slope=slope*.18-sign(q)*lip*.22+q*.067+vec2(.062,-.037)*(tint-.5);
+   base*=vec3(.74,.906,1.06)*(.81+.33*tint-.16*edge-.53*grout);
+   base*=1.-.24*pits-.33*edge*stain;
+   rough=.119+.119*crazing+.25*edge+.09*pits;
  }else if(P.x< -3.21 && abs(P.y-.939)<.002 && abs(P.z-.19)<1.015){
    vec4 fleck=texture(materials,vec3(P.xz*4.8,4.));
    float chip=smoothstep(.47,.57,fleck.b-.26*sand.a+.27*grease);
-   base*=.92+fleck.b*.25-chip*.46;
-   base*=vec3(.97,.989,1.06);
-   rough=.27+.35*paint.a+.29*chip;
-   slope+=(fleck.rg-.5)*.064;
+   vec2 field=mat2(133.,127.,-127.,133.)*P.xz;
+   float stone=noise(field)+.32*noise(field*2.46)+.41*(sand.b-.5);
+   float inclusion=smoothstep(.87,1.17,stone);
+   float flecks=1.-smoothstep(.13,.41,stone);
+   float burnt=1.-smoothstep(.001,.004,abs(length((P.xz-vec2(-3.419,.456))*vec2(1.,.96))-.052));
+   float residue=burnt*smoothstep(.29,.64,sand.b)*.67;
+   base*=vec3(.92,.958,1.04)*(.93+fleck.b*.25-chip*.24-.42*inclusion+.17*flecks);
+   base*=vec3(1.)-vec3(.48,.71,.83)*residue;
+   rough=.235+.28*paint.a+.14*inclusion+.17*chip;
+   slope=slope*.24+(fleck.rg-.5)*.064;
  }else if(fx==50 && C.r>.3 && C.r<.36){
    // Dark coffee under smoked glass. Level follows the tilted pot.
    float liquid=1.-smoothstep(1.106,1.114,P.y-.078*carafe);

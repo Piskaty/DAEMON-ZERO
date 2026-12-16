@@ -1,3 +1,6 @@
+import { spineUV } from './printShop';
+import { hangingPlant } from './hangingPlant';
+import { windowSeat } from './windowSeat';
 import { type Mesh, M, Fx } from './mesh';
 import { type Vec, desk, deskAngle, origin, random } from './space';
 
@@ -137,6 +140,9 @@ function alcove(b: Mesh) {
   for (let i = 0; i < 3; i++) {
     b.box(i * 0.006, i * 0.018 + 0.009, 0, 0.141, 0.017, 0.089, i === 2 ? paint : 0x49332b, M.Enamel, 0.002);
     b.box(i * 0.006, i * 0.018 + 0.009, 0.045, 0.112, 0.012, 0.002, i ? paper : 0xa94a2a, M.Cloth);
+  }
+  for (const [i, id] of [15, 13].entries()) {
+    b.plate([0.006 * i, 0.009 + i * 0.018, 0.0462], 0.11, 0.012, 0xffffff, M.Print, Fx.None, spineUV(id));
   }
   b.box(0.012, 0.054, 0, 0.103, 0.002, 0.041, rubber, M.Enamel);
   for (const x of [-0.012, 0.036]) {
@@ -286,4 +292,6 @@ export function details(b: Mesh) {
   tickets(b);
   alcove(b);
   fittings(b);
+  windowSeat(b);
+  hangingPlant(b);
 }

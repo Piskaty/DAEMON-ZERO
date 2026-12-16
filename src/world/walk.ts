@@ -1,4 +1,6 @@
-import { carry, CarryMotion } from './carry';
+import type { GpuProfiler } from '../render/gpuProfiler';
+import { glState } from '../render/glState';
+import { carryInto, CarryMotion } from './carry';
 import { doorView, Peephole, behindLens } from './peephole';
 import { Preparation } from './prepare';
 import { WalkMotion } from './motion';
@@ -209,9 +211,14 @@ export class Walk {
   private stop = false;
   private hidden = false;
   private ring = false;
-  private stats = false;
+  stats = false;
+  private profiler?: GpuProfiler;
   private ui = document.createElement('canvas');
-  private uiKey = '--';
+  private previous = {
+    touch: false, theme: '', dpr: 0, w: 0, h: 0, header: '', hint: '', title: '',
+    hidden: false, paused: false, dir: 0, over: false, dot: false, loop: '',
+  };
+  private hud = { pixels: this.ui, changed: false };
   private message = '';
   private until = 0;
   private prep?: Preparation;
@@ -233,7 +240,7 @@ export class Walk {
   private viewer?: Peephole;
   private viewerNote = '';
   private f: Frame = {
-    mug: locations.counter,
+    mug: [...locations.counter],
     grip: 0,
     lag: [0, 0, 0],
     turn: 0,
@@ -607,8 +614,10 @@ export class Walk {
       this.blur();
       return false;
     }
-    if (k === 'f9') this.stats = !this.stats;
-    else if (k === 'g') {
+    if (k === 'f9') {
+      this.stats = !this.stats;
+      this.perf = 'Measuring frame times…';
+    } else if (k === 'g') {
       this.pace.setEconomy((s.economy = !s.economy));
       this.persist();
       this.notice(this.pace.scale === 1 ? 'Full quality' : 'Lower render cost   /   Native text');
@@ -886,7 +895,12 @@ export class Walk {
     );
     this.tapped.clear();
   }
-  update(gl: WebGL2RenderingContext | null, ms: number, menu: 'title' | 'settings' | null = null) {
+  resize(previousPixels: number, pixels: number) {
+    this.pace.resize(previousPixels, pixels);
+    if (this.stats) this.perf = 'Measuring frame times…';
+  }
+  update(gl: WebGL2RenderingContext | null, ms: number, menu: 'title' | 'settings' | null = null, profiler?: GpuProfiler) {
+    this.profiler = profiler;
     const g = this.g,
       n = g.night,
       s = this.s;
@@ -908,14 +922,14 @@ export class Walk {
           this.gpu = new Renderer4B(gl, shaders, prep.scene, prep.label);
           this.compiling = undefined; // renderer owns the programs from here on
           this.cancelLoad();
-          this.uiKey = '';
+          this.previous.w = -1;
           this.failed = undefined;
         }
       } catch (error) {
         console.error('Apartment unavailable. Using the illustrated room.', error);
         this.failed = gl;
         this.cancelLoad();
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        glState(gl).bindFramebuffer(gl.FRAMEBUFFER, null);
       }
     }
     if (this.session !== g.network) {
@@ -947,7 +961,7 @@ export class Walk {
       this.f.wear = Number(s.phones);
       this.f.grip = s.cup === 'hand' ? 1 : 0;
       this.f.tip = 0;
-      Object.assign(this.f, carry(this.pose, s, this.f.grip, 0, 0, 0, true));
+      carryInto(this.f, this.pose, s, this.f.grip, 0, 0, 0, true);
       this.f.lamp = Number(s.lamp);
       this.f.roomLight = s.roomLight / 100;
       this.f.slats = s.blinds;
@@ -1062,13 +1076,18 @@ export class Walk {
       this.after += dt;
       if (this.t === 0 || this.seated) this.since += dt;
     }
-    if (Math.abs(trains(s.rail)) < 16 && forward(this.pose)[2] < -0.3) this.seenTrain = true;
+    if (!this.seenTrain && Math.abs(trains(s.rail)) < 16 && Math.cos(this.pose.yaw) * Math.cos(this.pose.pitch) > 0.3)
+      this.seenTrain = true;
     this.wasDesk = false;
     this.wasActive = true;
     this.elapsed += dt;
     const timing = document.hidden ? undefined : this.pace.observe(ms, !!this.dir);
-    if (timing)
-      this.perf = `${timing}   ${gl.drawingBufferWidth}×${gl.drawingBufferHeight}  ${Math.round(this.gpu!.sceneScale * 100)}% ${s.antialias.toUpperCase()}   ${this.gpu!.prepared}`;
+    if (timing && this.stats && profiler) {
+      const sample = profiler.sample;
+      const gpu = !sample.supported ? 'GPU timer n/a' : sample.worldMs === null ? 'GPU pending' :
+        `GPU 3D ${sample.worldMs.toFixed(2)}   TUI ${sample.tuiMs!.toFixed(2)}   POST ${sample.postMs!.toFixed(2)} ms`;
+      this.perf = `${timing}   ${gl.drawingBufferWidth}×${gl.drawingBufferHeight}  ${Math.round(this.gpu!.sceneScale * 100)}% ${s.antialias.toUpperCase()}   ${this.gpu!.prepared}\nCPU ${sample.cpuMs.toFixed(2)} ms   ${gpu}   DC ${sample.drawCalls}`;
+    }
     const previous = this.pose;
     let lens: Pose | undefined;
     if (this.viewer) {
@@ -1157,7 +1176,7 @@ export class Walk {
       dt,
       !still && f.grip > 0 && !this.viewer && !this.dir && !this.before,
     );
-    Object.assign(f, carry(this.pose, s, f.grip, f.tip, this.t, range(f.peek, 0, 0.46), still, inertia));
+    carryInto(f, this.pose, s, f.grip, f.tip, this.t, range(f.peek, 0, 0.46), still, inertia);
     f.scale = this.pace.scale;
     f.pullIn = g.crtSettings.reducedMotion ? 0 : tubePull(this.t);
     f.focus = range(this.t, 1.68, 2.05);
@@ -1306,25 +1325,32 @@ export class Walk {
     const theme = this.g.activeTheme,
       { fg, bg } = theme;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (this.touchMode) this.captions = { header, title, hit };
-    const key = JSON.stringify([
-      this.touchMode,
-      theme.id,
-      dpr,
-      w,
-      h,
-      header,
-      hint,
-      title,
-      this.hidden,
-      this.paused,
-      this.dir,
-      s.dot && !!name,
-      s.dot,
-      this.loopback && [n.offline, n.notes, this.echo],
-    ]);
-    if (this.uiKey === key) return false;
-    this.uiKey = key;
+    if (this.touchMode) {
+      this.captions.header = header;
+      this.captions.title = title;
+      this.captions.hit = hit;
+    }
+    const old = this.previous;
+    const loop = this.loopback ? `${n.offline}|${n.notes.join(',')}|${this.echo.join(',')}` : '';
+    const over = s.dot && !!name;
+    if (old.touch === this.touchMode && old.theme === theme.id && old.dpr === dpr &&
+        old.w === w && old.h === h && old.header === header && old.hint === hint &&
+        old.title === title && old.hidden === this.hidden && old.paused === this.paused &&
+        old.dir === this.dir && old.over === over && old.dot === s.dot && old.loop === loop) return false;
+    old.touch = this.touchMode;
+    old.theme = theme.id;
+    old.dpr = dpr;
+    old.w = w;
+    old.h = h;
+    old.header = header;
+    old.hint = hint;
+    old.title = title;
+    old.hidden = this.hidden;
+    old.paused = this.paused;
+    old.dir = this.dir;
+    old.over = over;
+    old.dot = s.dot;
+    old.loop = loop;
     const pw = Math.round(w * dpr),
       ph = Math.round(h * dpr);
     if (this.ui.width !== pw || this.ui.height !== ph) {
@@ -1395,21 +1421,14 @@ export class Walk {
     return true;
   }
   renderMenu(hud: HudFrame) {
-    const s = this.s;
-    // A blackout in a saved game also freezes the preview train.
-    const preview = this.previewTime
-      ? {
-          ...s,
-          time: s.time + this.previewTime,
-          rail: lights(s)[0] ? (s.rail + this.previewTime) % 63 : s.rail,
-        }
-      : s;
-    this.gpu!.draw(this.g.night, preview, { ...this.f, scale: this.pace.scale }, hud);
+    this.f.scale = this.pace.scale;
+    this.gpu!.draw(this.g.night, this.s, this.f, hud, this.profiler, this.previewTime);
   }
   render(controls?: (base: HTMLCanvasElement, changed: boolean) => HudFrame | undefined) {
     const changed = this.paint();
     const hud = controls?.(this.ui, changed);
-    this.gpu!.draw(this.g.night, this.s, this.f, hud ?? { pixels: this.ui, changed });
+    this.hud.changed = changed;
+    this.gpu!.draw(this.g.night, this.s, this.f, hud ?? this.hud, this.profiler);
   }
   private cancelLoad() {
     this.compiling?.dispose();

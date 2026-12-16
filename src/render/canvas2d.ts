@@ -1,3 +1,4 @@
+import { glState } from './glState';
 import {
   SCENE_BG,
   ATTR_BOLD,
@@ -187,8 +188,8 @@ export class Canvas2DRenderer implements Renderer {
     if (hud) this.output.drawImage(hud.pixels, 0, this.output.canvas.height - hud.pixels.height);
     const gl = this.film;
     if (!gl || !settings.enabled) return;
-    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-    gl.clearColor(0, 0, 0, 0);
+    glState(gl).viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    glState(gl).clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.crt.render(settings, this.theme, now, trace);
     this.output.drawImage(gl.canvas, 0, 0);

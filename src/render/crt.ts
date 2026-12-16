@@ -1,9 +1,14 @@
+import { glState, type GLStateCache } from './glState';
 import { hexToRgbaFloats, type TuiTheme } from '../tui/palette';
 import { HudTexture } from './hudTexture';
 import type { CrtSettings, HudFrame } from './types';
 
+const inks = new Map<string, [number, number, number, number]>();
 export function crtInk(theme: TuiTheme, mode: CrtSettings['tintMode']) {
-  return hexToRgbaFloats(mode === 'mono' ? theme.fg[1] : theme.crtTint[mode]);
+  const color = mode === 'mono' ? theme.fg[1]! : theme.crtTint[mode];
+  let ink = inks.get(color);
+  if (!ink) inks.set(color, ink = hexToRgbaFloats(color));
+  return ink;
 }
 
 const CRT_VERT = `#version 300 es
@@ -96,6 +101,9 @@ export class TerminalPass {
   private controls?: HudTexture;
   private uHeight: WebGLUniformLocation | null = null;
 
+  private state!: GLStateCache;
+  private previous = new Float64Array(9);
+  private ink?: number[];
   private lastGrainTick = 0;
   private grainSeed = 1;
   private glitchSurge = 0;
@@ -127,6 +135,9 @@ export class TerminalPass {
     }
 
     this.gl = gl;
+    this.state = glState(gl);
+    this.previous.fill(NaN);
+    this.ink = undefined;
     this.prog = prog;
     this.vao = gl.createVertexArray();
     this.uRes = gl.getUniformLocation(prog, 'uResolution');
@@ -138,9 +149,9 @@ export class TerminalPass {
     this.uInk = gl.getUniformLocation(prog, 'uLineInk');
     this.uMotion = gl.getUniformLocation(prog, 'uMotion');
     this.uHeight = gl.getUniformLocation(prog, 'uControlHeight');
-    gl.useProgram(prog);
+    this.state.useProgram(prog);
     gl.uniform1i(gl.getUniformLocation(prog, 'uControls'), 0);
-    gl.activeTexture(gl.TEXTURE0);
+    this.state.activeTexture(gl.TEXTURE0);
     this.controls = new HudTexture(gl);
     return true;
   }
@@ -152,10 +163,12 @@ export class TerminalPass {
   render(settings: CrtSettings, theme: TuiTheme, nowMs: number, traceRatio: number, hud?: HudFrame): void {
     const gl = this.gl;
     if (!gl || !this.prog || !this.vao || (!settings.enabled && !hud)) return;
-    gl.useProgram(this.prog);
-    gl.activeTexture(gl.TEXTURE0);
+    this.state.useProgram(this.prog);
+    this.state.activeTexture(gl.TEXTURE0);
     this.controls!.bind(hud);
-    gl.uniform1i(this.uHeight, hud?.pixels.height ?? 0);
+    const last = this.previous;
+    const height = hud?.pixels.height ?? 0;
+    if (last[0] !== height) gl.uniform1i(this.uHeight, last[0] = height);
 
     const reduced = settings.reducedMotion || !settings.enabled;
     const grainRate = reduced ? 0 : settings.grainRate;
@@ -182,25 +195,35 @@ export class TerminalPass {
       }
     }
 
-    const [ir, ig, ib] = crtInk(theme, settings.tintMode);
-
-    gl.uniform2f(this.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
-    gl.uniform1f(this.uScan, settings.enabled ? settings.scanlines / 100 : 0);
-    gl.uniform1f(this.uPitch, settings.pitch * (window.devicePixelRatio || 1));
-    gl.uniform1f(this.uGrain, reduced ? 0 : settings.grain / 100);
-    gl.uniform1f(this.uVig, settings.enabled ? settings.vignette / 100 : 0);
-    gl.uniform1f(this.uTint, settings.tint / 100);
-    gl.uniform3f(this.uInk, ir, ig, ib);
-    gl.uniform3f(this.uMotion, this.grainSeed, glitchY, glitchAmp);
-
+    const ink = crtInk(theme, settings.tintMode);
+    if (ink !== this.ink) {
+      this.ink = ink;
+      gl.uniform3f(this.uInk, ink[0], ink[1], ink[2]);
+    }
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    if (w !== last[1] || h !== last[2]) gl.uniform2f(this.uRes, last[1] = w, last[2] = h);
+    const scan = settings.enabled ? settings.scanlines / 100 : 0;
+    const pitch = settings.pitch * (window.devicePixelRatio || 1);
+    const grain = reduced ? 0 : settings.grain / 100;
+    const vig = settings.enabled ? settings.vignette / 100 : 0;
+    const tint = settings.tint / 100;
+    if (last[3] !== scan) gl.uniform1f(this.uScan, last[3] = scan);
+    if (last[4] !== pitch) gl.uniform1f(this.uPitch, last[4] = pitch);
+    if (last[5] !== grain) gl.uniform1f(this.uGrain, last[5] = grain);
+    if (last[6] !== vig) gl.uniform1f(this.uVig, last[6] = vig);
+    if (last[7] !== tint) gl.uniform1f(this.uTint, last[7] = tint);
+    if (last[8] !== this.grainSeed || glitchY >= 0) {
+      gl.uniform3f(this.uMotion, this.grainSeed, glitchY, glitchAmp);
+      last[8] = glitchY >= 0 ? NaN : this.grainSeed;
+    }
     // Composite onto the freshly rendered grid, never onto the CRT texture
     // inside the apartment or the browser's previous frame.
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.bindVertexArray(this.vao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
+    this.state.enable(gl.BLEND);
+    this.state.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.state.bindVertexArray(this.vao);
+    this.state.drawArrays(gl.TRIANGLES, 0, 3);
+    this.state.bindVertexArray(null);
+    this.state.disable(gl.BLEND);
   }
 
   dispose(): void {

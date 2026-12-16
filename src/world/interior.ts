@@ -1,3 +1,5 @@
+import { darkroom, records } from './keepsakes';
+import { spineUV, volumes } from './printShop';
 import { sink, stoveDetails } from './galley';
 import { hand } from './hands';
 import { Mesh, M, Fx } from './mesh';
@@ -255,21 +257,32 @@ function alcove(b: Mesh) {
   for (let j = 0; j < 4; j++)
     b.box(-1.257, 0.149 + j * 0.32, 2.386, 0.349, 0.052, 1.165, wood, M.Wood, 0.008);
   for (const z of [1.804, 2.968]) b.box(-1.257, 0.578, z, 0.352, 1.082, 0.04, wood, M.Wood);
-  for (let j = 0; j < 3; j++)
-    for (let i = 0; i < 13; i++) {
-      const h = 0.14 + rng() * 0.136;
-      b.box(
-        -1.274,
-        0.18 + j * 0.32 + h / 2,
-        1.883 + i * 0.048,
-        0.242,
-        h,
-        0.046,
-        [teal, linen, ink, copper, wood][Math.floor(rng() * 5)]!,
-        M.Cloth,
-      );
-      b.box(-1.151, 0.214 + j * 0.32, 1.883 + i * 0.048, 0.006, 0.007, 0.035, tin);
+  // Quarter-bound cloth spines, recessed page blocks and gilded bands.
+  for (let j = 0; j < 3; j++) {
+    const shelf = 0.175 + j * 0.32;
+    let z = 1.825;
+    const count = [19, 14, 19][j]!;
+    for (let i = 0; i < count; i++) {
+      const h = 0.182 + rng() * 0.091, w = 0.029 + rng() * 0.019;
+      if (j < 2 && z + w > 2.67) break;
+      const x = -1.087 - 0.051 * rng();
+      const id = (j * 7 + i * 5 + Math.floor(rng() * 4)) % volumes;
+      const color = [teal, copper, linen, ink, 0xc89249, 0x7d4232][id % 6]!;
+      const center = z + w / 2;
+      b.box(x - 0.121, shelf + h * 0.5, center, 0.24, h, w, color, M.Cloth);
+      b.box(x - 0.123, shelf + h, center, 0.21, 0.001, w - 0.007, linen, M.Cloth);
+      b.plate([x, shelf + h * 0.5, center], h, w, 0xffffff, M.Print, Fx.None, spineUV(id), [0, -1, 0], [0, 0, -1]);
+      z += w + 0.001;
     }
+    for (let i = 0; i < [3, 5, 0][j]!; i++) {
+      const h = 0.055 - 0.005 * j;
+      const y = shelf + (i + 0.5) * h;
+      const x = -1.091 - 0.032 * rng();
+      const id = (i + j * 4) % volumes;
+      b.box(x - 0.106, y, 2.805, 0.211, h - 0.002, 0.263, linen, M.Cloth);
+      b.plate([x, y, 2.805], 0.266, h, 0xffffff, M.Print, Fx.None, spineUV(id), [0, 0, -1]);
+    }
+  }
   b.box(-1.249, 1.216, 2.605, 0.288, 0.149, 0.159, ink, M.Enamel, 0.019);
   b.label([-1.249, 1.216, 2.522], 0.26, 0.105, '02 14', 0xff7442, M.Sign, Fx.Clock, [-1, 0, 0]);
   b.box(-1.248, 1.176, 2.053, 0.218, 0.088, 0.332, tin, M.Enamel, 0.016);
@@ -515,7 +528,9 @@ function entry(b: Mesh) {
 export function furnishings(b: Mesh) {
   kitchen(b);
   alcove(b);
+  records(b);
   archive(b);
+  darkroom(b);
   entry(b);
   b.fx = Fx.Cup;
   b.lathe(

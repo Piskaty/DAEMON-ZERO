@@ -37,12 +37,21 @@ export function sink(b: Mesh) {
       0.408 + (side < 2 ? d - r : r - d) + Math.sin(a) * r,
     ];
   };
+  // The press die rounds over the lip and into the basin. Match the
+  // normals at each ring, including both ends of the long straight sides.
+  function normal(ring: number, side: number, j: number): Vec {
+    const a = side * Math.PI / 2 + j * Math.PI / 10;
+    const around: Vec = [-Math.sin(a), 0, Math.cos(a)];
+    const section = sub(rim(Math.min(ring + 1, lip.length - 1), side, j), rim(Math.max(0, ring - 1), side, j));
+    return unit(cross(around, section));
+  }
   for (let n = 1; n < lip.length; n++)
     for (let s = 0; s < 4; s++) {
       for (let i = 0; i < 6; i++) {
         const t = i === 5 ? (s + 1) % 4 : s,
           k = (i + 1) % 6;
-        b.quad(rim(n - 1, s, i), rim(n - 1, t, k), rim(n, t, k), rim(n, s, i), steel, M.Steel);
+        b.quad(rim(n - 1, s, i), rim(n - 1, t, k), rim(n, t, k), rim(n, s, i), steel, M.Steel, b.fx,
+          undefined, [normal(n - 1, s, i), normal(n - 1, t, k), normal(n, t, k), normal(n, s, i)]);
       }
     }
   b.box(0.357, 0.783, 0.408, 0.537, 0.008, 0.343, 0x747775, M.Steel);
@@ -85,6 +94,7 @@ export function sink(b: Mesh) {
 }
 
 export function stoveDetails(b: Mesh) {
+  rail(b);
   const steel = 0xa49778;
   // Lid with a rolled metal edge, Bakelite grip and crimped spout.
   b.lathe(
@@ -198,4 +208,57 @@ export function stoveDetails(b: Mesh) {
         undefined,
         [n(i, j), n(i, j + 1), n(i + 1, j + 1), n(i + 1, j)],
       );
+}
+
+// A rail hung in front of the tiled return. All five hooks and their
+// utensils clear the kettle bail, moving carafe and the gooseneck tap.
+function rail(b: Mesh) {
+  const brass = 0xbd9054, steel = 0xc3bba4, walnut = 0x844328;
+  for (const x of [-0.596, 0.657]) {
+    b.rod([x, 1.568, 0.021], [x, 1.568, 0.038], 0.033, brass, M.Steel, 18);
+    b.rod([x, 1.568, 0.038], [x, 1.568, 0.099], 0.012, brass, M.Steel, 10);
+    b.rod([x, 1.568, 0.098], [x, 1.568, 0.109], 0.018, 0x484138, M.Steel, 7);
+  }
+  b.rod([-0.633, 1.568, 0.089], [0.694, 1.568, 0.089], 0.011, brass, M.Steel, 12);
+  for (const [j, x] of [-0.493, -0.348, -0.234, 0.077, 0.502].entries()) {
+    b.wire([[x, 1.553, 0.075], [x, 1.577, 0.074], [x, 1.585, 0.087],
+      [x, 1.581, 0.101], [x, 1.531, 0.107], [x, 1.519, 0.119],
+      [x, 1.525, 0.134], [x, 1.54, 0.135]], 0.0032, steel, M.Steel, 6);
+    if (j === 3) continue;
+    const y = [1.291, 1.258, 1.298, 0, 1.289][j]!;
+    b.lathe([x, 1.399, 0.121], [x, 1.537, 0.121],
+      [[0, 0.009], [0.12, 0.013], [0.64, 0.011], [0.85, 0.014], [1, 0.009], [1, 0]],
+      j === 4 ? 0x37534b : walnut, j === 4 ? M.Enamel : M.Wood, 10);
+    b.rod([x, 1.398, 0.121], [x, 1.417, 0.121], 0.013, brass, M.Steel, 10);
+    b.rod([x, 1.522, 0.134], [x, 1.522, 0.136], 0.005, brass, M.Steel, 8);
+    b.rod([x, y + 0.027, 0.121], [x, 1.404, 0.121], 0.005, steel, M.Steel, 7);
+    if (j === 0) {
+      // Rolled rim and polished inside of the soup ladle.
+      b.lathe([x, y, 0.072], [x, y, 0.148],
+        [[0, 0], [0.16, 0.028], [0.37, 0.043], [0.82, 0.055], [1, 0.056],
+          [1, 0.052], [0.76, 0.051], [0.4, 0.039], [0.09, 0]], steel, M.Steel, 24);
+    } else if (j === 1) {
+      for (const dir of [-1, 1]) b.box(x, y + dir * 0.044, 0.121, 0.078, 0.018, 0.008, walnut, M.Wood, 0.002);
+      for (let k = 0; k < 4; k++)
+        b.box(x + (k - 1.5) * 0.021, y, 0.121, 0.015, 0.074, 0.008, walnut, M.Wood, 0.002);
+    } else if (j === 4) {
+      b.lathe([x, y, 0.114], [x, y, 0.159],
+        [[0, 0.091], [0.09, 0.091], [0.87, 0.08], [1, 0.072], [1, 0]],
+        0xb15b30, M.Steel, 26);
+      b.rod([x, y, 0.159], [x, y, 0.161], 0.065, steel, M.Steel, 26);
+      b.rod([x, y, 0.161], [x, y, 0.162], 0.057, 0x564738, M.Steel, 26);
+    } else {
+      // Steel loops around a common axis, ending at the brass ferrule.
+      for (let k = 0; k < 4; k++) {
+        const a = k * 0.7854;
+        const loop: Vec[] = [];
+        for (let l = 0; l <= 16; l++) {
+          const t = l * Math.PI / 8;
+          const r = 0.029 * Math.sin(t) * (1 - 0.35 * Math.cos(t));
+          loop.push([x + r * Math.cos(a), y + 0.059 * Math.cos(t), 0.121 + r * Math.sin(a)]);
+        }
+        b.wire(loop, 0.0016, steel, M.Steel, 4);
+      }
+    }
+  }
 }

@@ -44,15 +44,17 @@ export function caption(
     keys = role === 'keys';
   c.font = font(title ? 12 : keys ? 13 : 14, title);
   const lines: string[] = [];
-  let line = '';
-  for (const word of text.trim().split(keys ? / / : /\s+/)) {
-    const next = line ? line + ' ' + word : word;
-    if (line && c.measureText(next).width > width - 32) {
-      lines.push(line.trimEnd());
-      line = word;
-    } else line = next;
+  for (const paragraph of text.trim().split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(keys ? / / : /\s+/)) {
+      const next = line ? line + ' ' + word : word;
+      if (line && c.measureText(next).width > width - 32) {
+        lines.push(line.trimEnd());
+        line = word;
+      } else line = next;
+    }
+    lines.push(line.trimEnd());
   }
-  lines.push(line.trimEnd());
   const h = lines.length * 19 + 15,
     top = Math.round(title ? y : Math.max(4, y - h));
   const w = Math.min(width, Math.ceil(Math.max(...lines.map((l) => c.measureText(l).width))) + 32);

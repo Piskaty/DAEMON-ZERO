@@ -1,5 +1,6 @@
+import { pothos } from './hangingPlant';
 import { Mesh, M, Fx } from './mesh';
-import { type Vec, random, add, lantern, filament } from './space';
+import { type Vec, random, lantern, filament } from './space';
 
 const brass = 0xb48142,
   ink = 0x1d2829,
@@ -14,21 +15,8 @@ function bedside(b: Mesh) {
   const profile: [number, number][] = [];
   for (let i = 0; i <= 24; i++) profile.push([i / 24, radius(i / 24)]);
   b.lathe([0, -0.224, 0], [0, 0.224, 0], profile, bone, M.Shade, 36, Fx.Bedside);
-  for (let j = 1; j < 24; j++) {
-    const y = (0.448 * j) / 24 - 0.224,
-      r = radius(j / 24) + 0.001;
-    b.lathe(
-      [0, y - 0.00086, 0],
-      [0, y + 0.00086, 0],
-      [
-        [0, r],
-        [1, r],
-      ],
-      0x895430,
-      M.Wood,
-      36,
-    );
-  }
+  // The fragment shader integrates the 23 embedded wire shadows over
+  // the pixel footprint. Separate sub-millimetre rings shimmer at a distance.
   for (const s of [-1, 1]) {
     b.rod([0, 0.22 * s, 0], [0, 0.233 * s, 0], 0.077, ink, M.Wood, 24);
     b.rod([0, 0.233 * s, 0], [0, 0.239 * s, 0], 0.061, brass, M.Steel, 24);
@@ -83,7 +71,7 @@ export function tungsten(b: Mesh, halos = false) {
 
 function creeper(b: Mesh) {
   const rng = random(0xc147);
-  b.at([-2.627, 2.046, -2.617]);
+  b.at([-2.627, 2.046, -2.48]);
   b.lathe(
     [0, 0, 0],
     [0, 0.229, 0],
@@ -109,30 +97,26 @@ function creeper(b: Mesh) {
   }
   b.rod([0, 0.848, 0], [0, 1.25, 0], 0.009, ink);
   b.rod([0, 0.845, 0], [0, 0.894, 0], 0.017, brass, M.Steel, 8);
-  for (let i = 0; i < 11; i++) {
+  b.fx = Fx.Vine;
+  for (let i = 0; i < 9; i++) {
     const a = i * 2.39,
       x = Math.cos(a),
       z = Math.sin(a);
     const length = 0.28 + rng() * 0.78;
     let prev: Vec = [0, 0.222, 0];
-    for (let j = 0; j <= 11; j++) {
-      const t = j / 11;
+    for (let j = 0; j <= 8; j++) {
+      const t = j / 8;
       const reach = 0.22 + 0.121 * Math.sin(t * 3 + i * 8) + 0.089 * rng();
-      const p: Vec = [x * reach, 0.236 + Math.sin((t + 0.093) * 5) * 0.117 - t * length, z * reach * 0.66];
-      if (j === 0) b.curve(prev, [p[0] * 0.78, 0.601, p[2] * 0.74], p, 0.0028, 0x405e25, M.Leaf, 6);
-      else b.rod(prev, p, 0.0029, 0x506334, M.Leaf, 4);
+      const p: Vec = [x * reach, 0.236 + Math.sin((t + 0.093) * 5) * 0.117 - t * length, z * reach * (z < 0 ? 0.42 : 0.66)];
+      if (j === 0) b.curve(prev, [p[0] * 0.78, 0.601, p[2] * 0.74], p, 0.0028, 0x405e25, M.Cloth, 6);
+      else b.rod(prev, p, 0.0029, 0x506334, M.Cloth, 4);
       prev = p;
-      const k = (j % 2 ? 1 : -1) * (0.034 + rng() * 0.044);
-      const vein: Vec = [p[0] + x * 0.032 + z * k, p[1] - 0.026, p[2] + z * 0.032 - x * k];
-      const tip: Vec = [vein[0] + z * k * 0.56, vein[1] - 0.08, vein[2] - x * k * 0.56];
-      const colour = [0x697f30, 0x719038, 0x335939, 0x406c31][(i + j) % 4]!;
-      for (const sign of [-1, 1]) {
-        const mid = add(vein, [sign * 0.042 * x, 0.005, sign * 0.042 * z]);
-        b.quad(p, add(mid, [0, 0.021, 0]), mid, vein, colour, M.Leaf);
-        b.quad(vein, mid, add(tip, [x * 0.004, 0, z * 0.004]), tip, colour, M.Leaf);
-      }
+      const angle = a + (j % 2 ? 1 : -1) * (0.66 + rng() * 0.82);
+      const colour = [0x52632a, 0x688533, 0x335939, 0x406c31][(i + j) % 4]!;
+      pothos(b, p, angle, 0.089 + 0.041 * rng() - 0.027 * t, colour);
     }
   }
+  b.fx = Fx.None;
   b.at([0, 0, 0]);
 }
 export function practicals(b: Mesh) {

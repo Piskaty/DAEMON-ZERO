@@ -17,6 +17,7 @@ export function bakeVolume(data: number[], end: number, bounce?: Uint8Array) {
     const material = data[i + 11]!,
       fx = data[i + 12]!;
     if (
+      fx === Fx.Fan ||
       fx === Fx.Chair ||
       fx === Fx.ChairBase ||
       fx === Fx.Headphones ||

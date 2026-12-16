@@ -1,7 +1,7 @@
 import { terminalSounds } from '../audio/terminalSounds';
 import { lofiMusic } from '../audio/lofiEngine';
 import { type Pose, type Vec, sub, rotate, tv, clamp, random } from './space';
-import { type Flat, climate, lights, trains } from './state';
+import { type Flat, climateInto, lightsInto, trains } from './state';
 
 type Layer = {
   source: AudioScheduledSourceNode;
@@ -26,6 +26,8 @@ const tones = {
   drip: [639, 0.159, 0.012],
 } as const;
 export class Soundscape {
+  private power: [number, number, number, number] = [0, 0, 0, 0];
+  private weather: [number, number, number, number] = [0, 0, 0, 0];
   private layers: Layer[] = [];
   private ctx?: AudioContext;
   private bus?: GainNode;
@@ -122,8 +124,8 @@ export class Soundscape {
     if (muted || Math.abs(this.last - t) < 0.055) return;
     const last = this.last;
     this.last = t;
-    const [rail, , crown, block] = lights(s) as [number, number, number, number];
-    const [rain, fog] = climate(s.seed, t) as [number, number, number, number];
+    const [rail, , crown, block] = lightsInto(this.power, s);
+    const [rain, fog] = climateInto(this.weather, s.seed, t);
     const layer = (i: number, at: Vec, amp: number, cutoff: number) => {
       const { pan, distance, back } = this.relative(at),
         l = this.layers[i]!;

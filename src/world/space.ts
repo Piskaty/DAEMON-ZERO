@@ -1,3 +1,4 @@
+export type Vec4 = [number, number, number, number];
 export type Vec = [number, number, number];
 export const add = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 export const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -31,6 +32,10 @@ export const lantern: Vec = [-1.78, 1.84, 2.52];
 export const lamp = desk(-0.608, 1.376, 0.253);
 // Sleeper and rail height from the viaduct to the carriage wheels.
 export const trackHeight = 0.32;
+export const cafe: Vec = [-4.48, 4.12, -21.76];
+export const fan: Vec = [-1.213, 0.836, -2.702];
+export const shade: Vec = [0.526, 0.818, -2.712];
+export const fanAngle = -0.37;
 export const pilot: Vec = [-0.197, 0.432, -2.79];
 // The lamp cord dips between mullions. Sample the two sockets per bay
 // at their mean height for the diffuse and specular light estimates.
@@ -89,16 +94,23 @@ export const chairSlide = rotate([0, 0, 1], deskAngle);
 // Lift off the left shoulder along the rake of the back before turning the
 // drivers towards the ears. Reversing the same track puts it back on the welt.
 export function headsetPose(p: Pose, wear: number, swivel: number, slide: number): [number, number, number, number] {
+  return headsetPoseInto([0, 0, 0, 0], p, wear, swivel, slide);
+}
+export function headsetPoseInto(out: Vec4, p: Pose, wear: number, swivel: number, slide: number) {
   const tilt = chairAngle * (1 - swivel);
   const lift = range(wear, 0, 0.44);
   const travel = range(wear, 0.32, 1);
-  const rest = add(chairPivot, rotate(sub(headsetOrigin, chairPivot), tilt));
-  const rise = rotate([0, 0.29 * lift, 0.054 * lift], deskAngle + tilt);
-  const ears = add(p.eye, rotate([0, 0.014, 0.076], p.yaw));
-  const pos = lerp(add(add(rest, rise), scale(chairSlide, slide)), ears, travel);
-  pos[1] += 0.18 * Math.sin(Math.PI * travel);
+  const x = headsetOrigin[0] - chairPivot[0], z = headsetOrigin[2] - chairPivot[2];
+  const restX = chairPivot[0] + x * Math.cos(tilt) - z * Math.sin(tilt) -
+    0.054 * lift * Math.sin(deskAngle + tilt) + chairSlide[0] * slide;
+  const restZ = chairPivot[2] + z * Math.cos(tilt) + x * Math.sin(tilt) +
+    0.054 * lift * Math.cos(deskAngle + tilt) + chairSlide[2] * slide;
+  out[0] = mix(restX, p.eye[0] - 0.076 * Math.sin(p.yaw), travel);
+  out[1] = mix(headsetOrigin[1] + 0.29 * lift, p.eye[1] + 0.014, travel) + 0.18 * Math.sin(Math.PI * travel);
+  out[2] = mix(restZ, p.eye[2] + 0.076 * Math.cos(p.yaw), travel);
   const delta = p.yaw - (deskAngle + headsetAngle + tilt);
-  return [...pos, tilt + Math.atan2(Math.sin(delta), Math.cos(delta)) * travel];
+  out[3] = tilt + Math.atan2(Math.sin(delta), Math.cos(delta)) * travel;
+  return out;
 }
 export const chair = (): Pose => ({ eye: desk(-0.44, 1.58, 1.37), yaw: deskAngle + 0.19, pitch: -0.26 });
 export const seat = (): Pose => ({ eye: desk(0, 1.235, 0.803), yaw: deskAngle, pitch: -0.135 });
@@ -188,27 +200,33 @@ export function collide(pos: Vec) {
   return [clamp(pos[0], -3.78, 3.78), pos[1], clamp(pos[2], -2.67, 2.75)] as Vec;
 }
 export function ray(eye: Vec, dir: Vec, b: Bounds) {
-  const p = rotate(sub(eye, b.center), -b.angle),
-    d = rotate(dir, -b.angle);
-  let a = 0,
-    z = Infinity;
-  for (const i of [0, 1, 2] as const) {
-    const h = b.size[i] / 2,
-      inv = 1 / (d[i] || 0.0000001),
-      lo = (-h - p[i]) * inv,
-      hi = (h - p[i]) * inv;
-    a = Math.max(a, Math.min(lo, hi));
-    z = Math.min(z, Math.max(lo, hi));
+  return rayScalar(eye, dir[0], dir[1], dir[2], b);
+}
+export function rayScalar(eye: Vec, dx: number, dy: number, dz: number, b: Bounds) {
+  const x = eye[0] - b.center[0], z = eye[2] - b.center[2];
+  const c = Math.cos(b.angle), s = Math.sin(b.angle);
+  let near = 0, far = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const p = i === 0 ? x * c + z * s : i === 1 ? eye[1] - b.center[1] : z * c - x * s;
+    const d = i === 0 ? dx * c + dz * s : i === 1 ? dy : dz * c - dx * s;
+    const h = b.size[i]! / 2;
+    const inv = 1 / (d || 0.0000001);
+    const lo = (-h - p) * inv, hi = (h - p) * inv;
+    near = Math.max(near, Math.min(lo, hi));
+    far = Math.min(far, Math.max(lo, hi));
+    if (near > far) return Infinity;
   }
-  return a <= z ? a : Infinity;
+  return near;
 }
 export type Target = Bounds & { id: string; reach: number };
 export function pick(p: Pose, targets: Target[]) {
-  const dir = forward(p);
-  let near = Math.min(...blockers.map((b) => ray(p.eye, dir, b))) + 0.14,
-    hit = '';
+  const horizontal = Math.cos(p.pitch);
+  const dx = Math.sin(p.yaw) * horizontal, dy = Math.sin(p.pitch), dz = -Math.cos(p.yaw) * horizontal;
+  let near = Infinity, hit = '';
+  for (const b of blockers) near = Math.min(near, rayScalar(p.eye, dx, dy, dz, b));
+  near += 0.14;
   for (const target of targets) {
-    const t = ray(p.eye, dir, target);
+    const t = rayScalar(p.eye, dx, dy, dz, target);
     if (t < near && t <= target.reach) {
       near = t;
       hit = target.id;
@@ -216,8 +234,11 @@ export function pick(p: Pose, targets: Target[]) {
   }
   return hit;
 }
+export function nextRandomSeed(seed: number) {
+  return (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+}
 export function random(seed: number) {
-  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  return () => (seed = nextRandomSeed(seed)) / 4294967296;
 }
 
 // Start the acceleration just before the glass fills the field of view.

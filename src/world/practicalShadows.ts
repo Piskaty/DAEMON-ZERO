@@ -31,17 +31,26 @@ float fixtureShadow(vec3 p,int face,float blur){
   vec2 origin=vec2(face%4,face/4);
   vec3 st=vec3((origin+sampleAt.xy*.5+.5)*slice,sampleAt.z*.5+.5-.00051);
   if(detail<.8||pass!=0)return mix(.095+.905*texture(practicalDepth,st),1.,smoothstep(.946,.99,edge));
-  vec2 r=slice*min(.29*(1.-edge),blur*min(.014,.0051+.004*q.w));
-  float occlusion=penumbra(practicalDepth,st,r*.52);
-  // A second, stretched footprint softens shadows along the fluorescent
-  // tubes. Confine the extra taps to the actual room view.
-  {
-    vec2 span=face>=6?r*vec2(.48,1.42):r;
-    float ring=texture(practicalDepth,st+vec3(span*vec2(.84,.71),0.));
-    ring+=texture(practicalDepth,st+vec3(span*vec2(.71,-.84),0.));
-    ring+=texture(practicalDepth,st-vec3(span*vec2(.84,.71),0.));
-    ring+=texture(practicalDepth,st-vec3(span*vec2(.71,-.84),0.));
-    occlusion=mix(occlusion,ring*.25,.41);
+  // The galley light is a long diffuser, not a point. Spread the
+  // footprint along its axis, narrowing it as the shadow meets the cup.
+  float radius=blur*min(.014,.004+.005*q.w);
+  if(face>=6){
+    float contact=length(P.xz-mug.xz);
+    radius*=mix(.53,1.43,smoothstep(.044,.136,contact));
+  }
+  vec2 span=face>=6?vec2(.72,2.1):vec2(1.);
+  vec2 r=slice*min(vec2(.205*(1.-edge)),radius*span);
+  vec2 jitter=sampleOffset*view;
+  vec2 axis=vec2(.53,.19)+jitter*.34;
+  vec2 side=vec2(-axis.y,axis.x);
+  float occlusion=texture(practicalDepth,st)*.16;
+  for(int i=0;i<2;i++){
+    vec2 a=i==0?axis:vec2(.75,.72)-jitter*.35;
+    vec2 b=i==0?side:vec2(-a.y,a.x);
+    vec3 u=vec3(r*a,0.),v=vec3(r*b,0.);
+    float ring=texture(practicalDepth,st+u)+texture(practicalDepth,st-u);
+    ring+=texture(practicalDepth,st+v)+texture(practicalDepth,st-v);
+    occlusion+=ring*(i==0?.127:.083);
   }
   return mix(.095+.905*occlusion,1.,smoothstep(.946,.99,edge));
 }

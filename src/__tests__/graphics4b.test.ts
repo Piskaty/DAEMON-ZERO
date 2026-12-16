@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { buffers, buildScene } from '../world/build';
 import { blocks } from '../world/district';
 import { room } from '../world/room';
+import { windowSeat } from '../world/windowSeat';
+import { labelSlots, legendUV, photoUV, sleeveUV, spineUV } from '../world/printShop';
 import { taskChair } from '../world/chair';
 import { speakerReturn } from '../world/desk';
 import { Atlas, Mesh, M, Fx, stride, tileSize, layers, voxels } from '../world/mesh';
@@ -20,6 +22,8 @@ import {
   cross,
   desk,
   deskAngle,
+  fan,
+  fanAngle,
   headsetAngle,
   headsetOrigin,
   headsetPose,
@@ -35,6 +39,49 @@ import {
 import { pixels, windowRects } from '../world/visibility';
 
 describe('4B graphics preparation', () => {
+  it('keeps the rotating brass blades inside the cage and the sill fittings clear of lowered blinds', () => {
+    const mesh = new Mesh(new Atlas(false));
+    windowSeat(mesh);
+    let radius = 0, axial = 0, lampBack = 0, motorBack = 0;
+    for (let i = 0; i < mesh.data.length; i += stride) {
+      const p = mesh.data.slice(i, i + 3) as Vec;
+      const fx = mesh.data[i + 12];
+      if (fx === Fx.Fan) {
+        const [x, y, z] = rotate(sub(p, fan), -fanAngle);
+        radius = Math.max(radius, Math.hypot(x, y));
+        axial = Math.max(axial, Math.abs(z));
+      }
+      if (fx === Fx.Opal) lampBack = Math.min(lampBack, p[2]);
+      if (p[0] < -1 && p[1] > 0.68) motorBack = Math.min(motorBack, p[2]);
+    }
+    expect(radius).toBeCloseTo(0.15, 4);
+    expect(axial).toBeLessThan(0.021);
+    const slatEdge = -3 + blinds.drop + 0.048 * Math.cos(1.21) + 0.0025 * Math.sin(1.21);
+    for (const back of [lampBack, motorBack]) {
+      expect(back).toBeLessThan(-2.78);
+      expect(back).toBeGreaterThan(slatEdge);
+    }
+  });
+
+  it('isolates tiny key legends and printed matter from the signs and rug on the paper atlas', () => {
+    const atlas = new Atlas(false);
+    const tiles = Array.from({ length: labelSlots }, (_, i) => atlas.tile('wide' + i));
+    expect(() => atlas.tile('one more')).toThrow('Full decal atlas');
+    expect(atlas.tile('A')).toEqual(legendUV('A'));
+    for (const ch of 'A~7]Q9/→↓') tiles.push(legendUV(ch));
+    for (let i = 0; i < 16; i++) tiles.push(spineUV(i));
+    for (let i = 0; i < 4; i++) tiles.push(photoUV(i));
+    for (let i = 0; i < 2; i++) tiles.push(sleeveUV(i));
+    for (let i = 0; i < tiles.length; i++) {
+      const [x, bottom, right, y] = tiles[i]! as [number, number, number, number];
+      expect(x >= 0 && x < right && right <= 1 && y >= 0 && y < bottom && bottom < 1792 / 2048).toBe(true);
+      for (let j = 0; j < i; j++) {
+        const other = tiles[j]!;
+        if (right > other[0]! && x < other[2]! && bottom > other[3]! && y < other[1]!)
+          throw new Error('Overlapping print tiles ' + i + ', ' + j);
+      }
+    }
+  });
   it('rests the casters on the rug and hangs the headset with both pads facing inward', () => {
     const b = new Mesh(new Atlas(false));
     taskChair(b);
@@ -173,7 +220,28 @@ describe('4B graphics preparation', () => {
     expect(scene.indices.length - scene.end).toBeLessThan(scene.interior);
     const max = scene.indices.reduce((m, n) => Math.max(m, n), 0);
     expect((max + 1) * 28).toBe(scene.vertices.byteLength);
+    // At least one in five quad corners shares its complete packed vertex.
+    expect(max + 1).toBeLessThan(scene.end / 6 * 4 * 0.8);
     const packed = new Uint8Array(scene.vertices);
+    // Closed batches can be culled only on the main camera. Keep all thin
+    // sheets, moving slats and the sky out of those batches.
+    for (const [begin, split, end] of [
+      [0, scene.roomSplit, scene.interior],
+      [scene.interior, scene.citySplit, scene.horizon],
+      [scene.horizon, scene.railSplit, scene.sky],
+    ] as const) {
+      expect(split % 6).toBe(0);
+      expect(split).toBeGreaterThan(begin);
+      expect(split).toBeLessThanOrEqual(end);
+      let invalid = 0;
+      for (let i = begin; i < split; i += 6) {
+        const base = scene.indices[i]! * 28;
+        const material = packed[base + 15], effect = packed[base + 27];
+        if (material === M.Leaf || material === M.Sky || effect === Fx.Blind || effect === Fx.SideBlind)
+          invalid++;
+      }
+      expect(invalid).toBe(0);
+    }
     const xyz = new Float32Array(scene.vertices);
     const display: Vec[] = [];
     let firstVisitor = Infinity,
@@ -181,7 +249,11 @@ describe('4B graphics preparation', () => {
     const cabins = new Map<number, number>();
     let tube = 0,
       live = 0;
-    for (let i = 0; i < packed.length; i += 28) {
+    // Count each of the four rendered corners of the indexed quad, even
+    // where two faces share a vertex in the compact worker buffer.
+    for (let corner = 0; corner < scene.end / 6 * 4; corner++) {
+      const index = Math.floor(corner / 4) * 6 + (corner % 4 === 3 ? 5 : corner % 4);
+      const i = scene.indices[index]! * 28;
       if (packed[i + 15] === M.Tube && packed[i + 27] === Fx.Computer) tube++;
       if (packed[i + 15] === M.Graph) live++;
       if (packed[i + 15] === M.Cabin) {
@@ -190,8 +262,8 @@ describe('4B graphics preparation', () => {
       }
       if (packed[i + 27] === Fx.SignB) display.push(Array.from(xyz.subarray(i / 4, i / 4 + 3)) as Vec);
       if (packed[i + 27] === Fx.Visitor) {
-        firstVisitor = Math.min(firstVisitor, i / 28);
-        lastVisitor = i / 28;
+        firstVisitor = Math.min(firstVisitor, corner);
+        lastVisitor = corner;
       }
     }
     // Project the four corners of the real sign onto the window. Leave
@@ -235,6 +307,7 @@ describe('4B graphics preparation', () => {
     b.box(0, 1.5, -1, 1.5, 1.5, 0.1, 0, M.Wood);
     b.box(2.4, 1.5, -1, 1.5, 1.5, 0.1, 0, M.Cloth, 0, Fx.Chair);
     b.box(-2.4, 1.5, -1, 1.5, 1.5, 0.1, 0, M.Leather, 0, Fx.Headphones);
+    b.box(2.4, 1.5, -1.31, 1.5, 1.5, 0.1, 0, M.Steel, 0, Fx.Fan);
     const volume = bakeVolume(b.data, b.data.length);
     const cell = (x: number, z: number) => 2 * (w / 2 + x * s + w * (2 + 1.5 * s) + w * h * (d / 2 + z * s));
     expect(volume.length).toBe(w * h * d * 2);
@@ -351,6 +424,19 @@ describe('4B rendering budget', () => {
     expect(scale('high', 1, 1)).toBe(1);
     expect(sceneScale('high', 1, 0, 3840, 2160, 8192)).toBe(1);
     expect(sceneScale('high', 1, 0, 1920, 1080, 2048) * 1920).toBeLessThanOrEqual(2048);
+  });
+  it('starts fresh pacing windows after a resize and restores resolution within the economy cap', () => {
+    const pace = new FramePacing();
+    const wide = 3440 * 1440, small = 1440 * 900;
+    for (let i = 0; i < 119; i++) pace.observe(33);
+    pace.resize(wide, small);
+    expect(pace.observe(16.7)).toBeUndefined();
+    expect(pace.scale).toBe(1);
+    pace.setEconomy(true);
+    for (let i = 0; i < 120; i++) pace.observe(33);
+    expect(pace.scale).toBeLessThan(0.7);
+    pace.resize(wide, small);
+    expect(pace.scale).toBe(0.7);
   });
   it('ignores a single hitch, scales back on sustained load and recovers within the manual cap', () => {
     const pace = new FramePacing();

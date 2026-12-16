@@ -1,3 +1,4 @@
+import { glState } from './glState';
 import type { HudFrame } from './types';
 
 // The room and workstation keep independent copies on the GPU. Reuse storage
@@ -10,7 +11,7 @@ export class HudTexture {
 
   constructor(private gl: WebGL2RenderingContext) {
     this.texture = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    glState(gl).bindTexture(gl.TEXTURE_2D, this.texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -21,7 +22,7 @@ export class HudTexture {
 
   bind(frame?: HudFrame) {
     const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    glState(gl).bindTexture(gl.TEXTURE_2D, this.texture);
     const pixels = frame?.pixels;
     if (pixels && (pixels.width !== this.width || pixels.height !== this.height)) {
       this.width = pixels.width;

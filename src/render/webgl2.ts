@@ -7,7 +7,8 @@ import {
   hexToRgbaFloats,
   type TuiTheme,
 } from '../tui/palette';
-import { computeUploadRanges } from './cellUploads';
+import { glState, type GLStateCache } from './glState';
+import { computeUploadRangesInto, type UploadRange } from './cellUploads';
 import type { Renderer, RenderStats } from './types';
 
 const GRID_VERT = `#version 300 es
@@ -196,6 +197,13 @@ export class WebGL2Renderer implements Renderer {
 
   private packedCells = new Uint32Array(0);
   private themeDirty = true;
+  private state!: GLStateCache;
+  private lastLayout?: GridMetrics;
+  private lastGrid?: AsciiFramebuffer;
+  private ranges: UploadRange[] = [];
+  private swatches = new Float32Array(0);
+  private clear: [number, number, number, number] = [0, 0, 0, 1];
+  private stats = { backend: this.name, drawCalls: 0, uploadedCells: 0, lastFrameMs: 0 };
   private onContextLostCb: (() => void) | null = null;
 
   private uColsLoc: WebGLUniformLocation | null = null;
@@ -238,6 +246,7 @@ export class WebGL2Renderer implements Renderer {
 
     this.canvas = canvas;
     this.gl = gl;
+    this.state = glState(gl);
     this.gridProg = gridProg;
     this.swatchProg = swatchProg;
     this.theme = theme;
@@ -260,28 +269,33 @@ export class WebGL2Renderer implements Renderer {
     this.uRegTexLoc = gl.getUniformLocation(gridProg, 'uRegTex');
     this.uBoldTexLoc = gl.getUniformLocation(gridProg, 'uBoldTex');
 
+    this.state.useProgram(gridProg);
+    gl.uniform1i(this.uSceneLoc, 2);
+    gl.uniform1i(this.uRegTexLoc, 0);
+    gl.uniform1i(this.uBoldTexLoc, 1);
+
     this.gridVao = gl.createVertexArray();
     this.cellBuf = gl.createBuffer();
-    gl.bindVertexArray(this.gridVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.cellBuf);
+    this.state.bindVertexArray(this.gridVao);
+    this.state.bindBuffer(gl.ARRAY_BUFFER, this.cellBuf);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 0, 0);
     gl.vertexAttribDivisor(0, 1);
 
     this.swatchVao = gl.createVertexArray();
     this.swatchBuf = gl.createBuffer();
-    gl.bindVertexArray(this.swatchVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.swatchBuf);
+    this.state.bindVertexArray(this.swatchVao);
+    this.state.bindBuffer(gl.ARRAY_BUFFER, this.swatchBuf);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
-    gl.bindVertexArray(null);
+    this.state.bindVertexArray(null);
 
-    gl.activeTexture(gl.TEXTURE2);
+    this.state.activeTexture(gl.TEXTURE2);
     this.sceneTex = this.createAtlasTexture(gl);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    gl.activeTexture(gl.TEXTURE0);
+    this.state.activeTexture(gl.TEXTURE0);
     this.regTex = this.createAtlasTexture(gl);
     this.boldTex = this.createAtlasTexture(gl);
 
@@ -293,7 +307,7 @@ export class WebGL2Renderer implements Renderer {
   private createAtlasTexture(gl: WebGL2RenderingContext): WebGLTexture | null {
     const tex = gl.createTexture();
     if (!tex) return null;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
+    this.state.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -305,18 +319,19 @@ export class WebGL2Renderer implements Renderer {
     const gl = this.gl;
     if (!gl || !atlas || atlas === this.uploadedAtlas || !this.regTex || !this.boldTex) return;
 
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.regTex);
+    this.state.activeTexture(gl.TEXTURE0);
+    this.state.bindTexture(gl.TEXTURE_2D, this.regTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.regularMask);
 
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.boldTex);
+    this.state.activeTexture(gl.TEXTURE1);
+    this.state.bindTexture(gl.TEXTURE_2D, this.boldTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.boldMask);
     this.uploadedAtlas = atlas;
   }
 
   resize(metrics: GridMetrics): void {
     this.metrics = metrics;
+    this.lastGrid = this.lastLayout = undefined;
     if (this.canvas) {
       this.canvas.width = metrics.pixelW;
       this.canvas.height = metrics.pixelH;
@@ -326,8 +341,8 @@ export class WebGL2Renderer implements Renderer {
     this.atlas = new GlyphAtlas(metrics.cellW, metrics.cellH, metrics.dpr);
 
     if (this.gl && this.cellBuf) {
-      this.gl.viewport(0, 0, metrics.pixelW, metrics.pixelH);
-      this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.cellBuf);
+      this.state.viewport(0, 0, metrics.pixelW, metrics.pixelH);
+      this.state.bindBuffer(this.gl.ARRAY_BUFFER, this.cellBuf);
       this.gl.bufferData(this.gl.ARRAY_BUFFER, this.packedCells.byteLength, this.gl.DYNAMIC_DRAW);
       this.uploadAtlasTextures();
     }
@@ -341,6 +356,7 @@ export class WebGL2Renderer implements Renderer {
   rebuildAtlas(): void {
     if (!this.metrics) return;
     this.tubeAtlas = null;
+    this.lastGrid = this.lastLayout = undefined;
     this.atlas = new GlyphAtlas(this.metrics.cellW, this.metrics.cellH, this.metrics.dpr);
     this.uploadAtlasTextures();
   }
@@ -361,39 +377,43 @@ export class WebGL2Renderer implements Renderer {
     }
 
     this.uploadAtlasTextures(atlas);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target);
-    gl.viewport(0, 0, metrics.pixelW, metrics.pixelH);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.BLEND);
+    this.state.bindFramebuffer(gl.FRAMEBUFFER, target);
+    this.state.viewport(0, 0, metrics.pixelW, metrics.pixelH);
+    this.state.disable(gl.DEPTH_TEST);
+    this.state.disable(gl.BLEND);
     const total = fb.cols * fb.rows;
     if (this.packedCells.length !== total) {
       this.packedCells = new Uint32Array(total);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.cellBuf);
+      this.state.bindBuffer(gl.ARRAY_BUFFER, this.cellBuf);
       gl.bufferData(gl.ARRAY_BUFFER, this.packedCells.byteLength, gl.DYNAMIC_DRAW);
     }
 
-    const ranges = computeUploadRanges(damage, fb.cols, total);
+    // The tube and native targets have independent snapshots but share
+    // this instance buffer. Repack it even for equal-sized grids on a swap.
+    const ranges = this.ranges;
+    const count = computeUploadRangesInto(this.lastGrid === fb ? damage : {
+      full: true, changedCells: total, hasSwatches: false,
+    }, fb.cols, total, ranges);
+    this.lastGrid = fb;
     let uploadedCells = 0;
-    if (ranges.length > 0) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.cellBuf);
-      for (let i = 0; i < ranges.length; i++) {
-        const rng = ranges[i];
+    if (count > 0) {
+      this.state.bindBuffer(gl.ARRAY_BUFFER, this.cellBuf);
+      for (let i = 0; i < count; i++) {
+        const rng = ranges[i]!;
         packCells(fb, this.packedCells, rng.start, rng.end, atlas.tables);
-        const view = this.packedCells.subarray(rng.start, rng.end);
-        gl.bufferSubData(gl.ARRAY_BUFFER, rng.start * 4, view);
+        gl.bufferSubData(gl.ARRAY_BUFFER, rng.start * 4, this.packedCells, rng.start, rng.end - rng.start);
         uploadedCells += rng.end - rng.start;
       }
     }
 
-    const [vr, vg, vb] = hexToRgbaFloats(theme.bg[0]);
-    gl.clearColor(vr, vg, vb, 1.0);
+    if (this.themeDirty) this.clear = hexToRgbaFloats(theme.bg[0]!);
+    const [vr, vg, vb] = this.clear;
+    this.state.clearColor(vr, vg, vb, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    gl.useProgram(this.gridProg);
-    gl.uniform1f(this.uRowsLoc, fb.rows);
-    gl.uniform1i(this.uSceneLoc, 2);
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+    this.state.useProgram(this.gridProg);
+    this.state.activeTexture(gl.TEXTURE2);
+    this.state.bindTexture(gl.TEXTURE_2D, this.sceneTex);
     if (fb.scene) {
       if (this.sceneWidth !== fb.scene.width || this.sceneHeight !== fb.scene.height) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fb.scene);
@@ -403,17 +423,19 @@ export class WebGL2Renderer implements Renderer {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, fb.scene);
       }
     }
-    gl.uniform1i(this.uColsLoc, fb.cols);
-    gl.uniform1f(this.uCellWLoc, metrics.cellW);
-    gl.uniform1f(this.uCellHLoc, metrics.cellH);
-    gl.uniform1f(this.uOffsetXLoc, metrics.offsetX);
-    gl.uniform1f(this.uOffsetYLoc, metrics.offsetY);
-    gl.uniform1f(this.uDprLoc, metrics.dpr);
-    gl.uniform2f(this.uPixelSizeLoc, metrics.pixelW, metrics.pixelH);
-    gl.uniform1i(this.uColsPerSheetLoc, atlas.colsPerSheet);
-    gl.uniform2f(this.uGlyphPxLoc, atlas.cellPxW, atlas.cellPxH);
-    gl.uniform1i(this.uRegTexLoc, 0);
-    gl.uniform1i(this.uBoldTexLoc, 1);
+    if (metrics !== this.lastLayout) {
+      this.lastLayout = metrics;
+      gl.uniform1f(this.uRowsLoc, fb.rows);
+      gl.uniform1i(this.uColsLoc, fb.cols);
+      gl.uniform1f(this.uCellWLoc, metrics.cellW);
+      gl.uniform1f(this.uCellHLoc, metrics.cellH);
+      gl.uniform1f(this.uOffsetXLoc, metrics.offsetX);
+      gl.uniform1f(this.uOffsetYLoc, metrics.offsetY);
+      gl.uniform1f(this.uDprLoc, metrics.dpr);
+      gl.uniform2f(this.uPixelSizeLoc, metrics.pixelW, metrics.pixelH);
+      gl.uniform1i(this.uColsPerSheetLoc, atlas.colsPerSheet);
+      gl.uniform2f(this.uGlyphPxLoc, atlas.cellPxW, atlas.cellPxH);
+    }
 
     if (this.themeDirty) {
       const uniforms = buildPaletteUniforms(theme);
@@ -422,19 +444,21 @@ export class WebGL2Renderer implements Renderer {
       this.themeDirty = false;
     }
 
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.regTex);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.boldTex);
+    this.state.activeTexture(gl.TEXTURE0);
+    this.state.bindTexture(gl.TEXTURE_2D, this.regTex);
+    this.state.activeTexture(gl.TEXTURE1);
+    this.state.bindTexture(gl.TEXTURE_2D, this.boldTex);
 
-    gl.bindVertexArray(this.gridVao);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, total);
+    this.state.bindVertexArray(this.gridVao);
+    this.state.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, total);
     let drawCalls = 1;
 
     // Optional second micro-pass for true-hex custom swatches
     if (fb.customSwatches.length > 0 && this.swatchProg && this.swatchVao && this.swatchBuf) {
       const floatsPerQuad = 6 * 6; // 6 vertices * (x, y, r, g, b, a)
-      const data = new Float32Array(fb.customSwatches.length * floatsPerQuad);
+      const size = fb.customSwatches.length * floatsPerQuad;
+      if (this.swatches.length < size) this.swatches = new Float32Array(size);
+      const data = this.swatches;
       const pad = Math.max(1, Math.round(metrics.dpr * 2));
       let ptr = 0;
 
@@ -452,36 +476,32 @@ export class WebGL2Renderer implements Renderer {
         const ny1 = 1 - (py1 / metrics.pixelH) * 2;
 
         const [r, g, b, a] = hexToRgbaFloats(sw.hex);
-        const verts = [
-          nx0, ny0, r, g, b, a,
-          nx1, ny0, r, g, b, a,
-          nx0, ny1, r, g, b, a,
-          nx1, ny0, r, g, b, a,
-          nx1, ny1, r, g, b, a,
-          nx0, ny1, r, g, b, a,
-        ];
-        data.set(verts, ptr);
-        ptr += floatsPerQuad;
+        for (let v = 0; v < 6; v++) {
+          data[ptr++] = v === 1 || v === 3 || v === 4 ? nx1 : nx0;
+          data[ptr++] = v === 2 || v >= 4 ? ny1 : ny0;
+          data[ptr++] = r;
+          data[ptr++] = g;
+          data[ptr++] = b;
+          data[ptr++] = a;
+        }
       }
 
       if (ptr > 0) {
-        gl.useProgram(this.swatchProg);
-        gl.bindVertexArray(this.swatchVao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.swatchBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, ptr), gl.STREAM_DRAW);
-        gl.drawArrays(gl.TRIANGLES, 0, ptr / 6);
+        this.state.useProgram(this.swatchProg);
+        this.state.bindVertexArray(this.swatchVao);
+        this.state.bindBuffer(gl.ARRAY_BUFFER, this.swatchBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW, 0, ptr);
+        this.state.drawArrays(gl.TRIANGLES, 0, ptr / 6);
         drawCalls++;
       }
     }
 
-    gl.bindVertexArray(null);
+    this.state.bindVertexArray(null);
 
-    return {
-      backend: 'webgl2',
-      drawCalls,
-      uploadedCells,
-      lastFrameMs: performance.now() - t0,
-    };
+    this.stats.drawCalls = drawCalls;
+    this.stats.uploadedCells = uploadedCells;
+    this.stats.lastFrameMs = performance.now() - t0;
+    return this.stats;
   }
 
   dispose(): void {

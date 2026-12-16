@@ -5,8 +5,8 @@ const frame = 0x263336,
 function bay(b: Mesh, w: number, count: number) {
   b.box(0, 0.253, 0, w, 0.506, 0.16, 0x948778, M.Wall);
   b.box(0, 3.151, 0, w, 0.377, 0.225, 0x64645b, M.Wall);
-  b.box(0, 0.519, 0.096, w, 0.102, 0.382, 0x62412b, M.Wood, 0.008);
-  b.box(0, 0.472, 0.196, w, 0.014, 0.159, 0x493729, M.Wood, 0.004);
+  b.box(0, 0.519, 0.145, w, 0.102, 0.48, 0x62412b, M.Wood, 0.008);
+  b.box(0, 0.472, 0.294, w, 0.014, 0.159, 0x493729, M.Wood, 0.004);
   b.box(0, 0.056, 0.092, w, 0.112, 0.076, 0x4d3526, M.Wood, 0.008);
   b.box(0, 0.111, 0.105, w, 0.012, 0.061, 0x806248, M.Wood);
   for (let i = 0; i <= count; i++) {
@@ -110,22 +110,23 @@ export function plant(b: Mesh, p: Vec, s: number) {
       const x = Math.cos(azimuth),
         z = Math.sin(azimuth);
       const length = (window ? 0.242 : 0.163) * (1.36 - 0.66 * t0 + rng() * 0.26);
-      const width = length * (0.213 + rng() * 0.15);
-      const lift = 0.071 + rng() * 0.073;
-      const fall = (window ? 0.154 : 0.097) * (1.2 - t0);
+      const width = length * (0.157 + rng() * 0.119);
+      const lift = 0.047 + rng() * 0.093;
+      const fall = (window ? 0.182 : 0.109) * (1.13 - t0) * (1 + 0.31 * Math.cos(i * 5 + side));
       const tint = [0x365427, 0x4a692d, 0x284f33, 0x526427][Math.floor(rng() * 4)]!;
       const joint = cane(t0);
       // The centre fold, rippled margin and hooked tip share a continuous
       // UV parameterisation so that each lateral vein follows the curl.
       const blade = (t: number, k: number): Vec => {
         const d = 0.045 + length * t;
-        const arc = Math.max(0, Math.sin(Math.PI * t));
-        const u = width * k * arc ** 0.71 * (1.21 - 0.42 * t + 0.062 * Math.sin(17 * t + i + k));
+        const arc = Math.max(0, Math.sin(Math.PI * t ** 0.83));
+        const u = width * k * arc ** 0.78 * (1.12 - 0.31 * t + 0.099 * Math.sin(21 * t + i + k));
         const y =
           0.034 +
           lift * Math.sin(t * 2.82) -
           fall * t * t -
-          width * arc * (0.74 * Math.abs(k) + 0.61 * k * Math.sin(t * 4 + i));
+          width * arc * (0.41 * k * k + 0.62 * k * Math.sin(t * 4 + i + side)
+            + 0.081 * k * k * Math.cos(24 * t + side + i));
         const depth = z * d - x * u;
         // Shoots by the corner bend towards the room, clear of the blinds.
         const lateral = s * (x * d + z * u);
@@ -141,9 +142,10 @@ export function plant(b: Mesh, p: Vec, s: number) {
         );
       };
       const cols = window ? 4 : 2;
-      for (let j = 0; j < 10; j++) {
-        const t = j / 10,
-          r = (j + 1) / 10;
+      const steps = window ? 14 : 10;
+      for (let j = 0; j < steps; j++) {
+        const t = j / steps,
+          r = (j + 1) / steps;
         for (let l = 0; l < cols; l++) {
           const k = (2 * l) / cols - 1,
             q = (2 * (l + 1)) / cols - 1;

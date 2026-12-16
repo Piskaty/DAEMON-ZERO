@@ -33,6 +33,13 @@ export class FramePacing {
     this.scale = this.ceiling = on ? 0.7 : 1;
     this.samples.length = this.stable = this.slow = 0;
   }
+  resize(previousPixels: number, pixels: number) {
+    // A window of slow ultrawide frames must not downscale a smaller view.
+    // On shrink, spend at most the previous pixel budget, within the G cap.
+    this.samples.length = this.stable = this.slow = 0;
+    if (pixels > 0 && pixels < previousPixels)
+      this.scale = Math.min(this.ceiling, this.scale * Math.sqrt(previousPixels / pixels));
+  }
   observe(ms: number, fixed = false) {
     if (ms <= 0 || ms > 250) return;
     const a = this.samples;

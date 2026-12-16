@@ -1,3 +1,4 @@
+import { GpuProfiler } from './gpuProfiler';
 import type { AsciiFramebuffer } from '../tui/framebuffer';
 import type { FrameDamage } from '../tui/damage';
 import type { GridMetrics } from '../tui/grid';
@@ -8,6 +9,7 @@ import { WebGL2Renderer } from './webgl2';
 import type { BackendName, CrtSettings, HudFrame, Renderer, RenderMode, RenderStats } from './types';
 
 export class RendererManager {
+  profiler?: GpuProfiler;
   readonly terminal = new TerminalPass();
   private container: HTMLElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
@@ -64,6 +66,8 @@ export class RendererManager {
   private createBackend(mode: RenderMode): BackendName {
     if (!this.container || !this.metrics || !this.theme) return 'canvas2d';
 
+    this.profiler?.dispose();
+    this.profiler = undefined;
     this.terminal.dispose();
     this.renderer?.dispose();
     if (this.canvas && this.canvas.parentElement === this.container) {
@@ -87,6 +91,7 @@ export class RendererManager {
       });
       if (glRenderer.attach(c, this.metrics, this.theme) && this.terminal.attach(glRenderer.context!)) {
         this.renderer = glRenderer;
+        this.profiler = new GpuProfiler(glRenderer.context!);
         return 'webgl2';
       }
       // Failed WebGL2 init -> swap fresh canvas for Canvas2D
@@ -119,16 +124,20 @@ export class RendererManager {
 
   render(fb: AsciiFramebuffer, damage: FrameDamage, settings: CrtSettings, now: number, trace: number, hud?: HudFrame): RenderStats {
     if (!this.renderer || !this.theme) return this.lastStats;
+    this.profiler?.phase('tui');
     this.lastStats = this.renderer.render(fb, damage);
     if (this.renderer instanceof Canvas2DRenderer) {
       this.renderer.present(settings, now, trace, hud);
     } else {
+      this.profiler?.phase('post');
       this.terminal.render(settings, this.theme, now, trace, hud);
     }
     return this.lastStats;
   }
 
   dispose(): void {
+    this.profiler?.dispose();
+    this.profiler = undefined;
     this.terminal.dispose();
     this.renderer?.dispose();
     if (this.canvas && this.canvas.parentElement) {

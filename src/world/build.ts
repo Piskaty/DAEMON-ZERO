@@ -10,9 +10,42 @@ import { city } from './city';
 import { bakeVolume } from './irradiance';
 import { makeMaterials } from './materials';
 
+// Adjacent facets often share every attribute. Intern the final GPU words,
+// so hard edges, UV seams and independently moving parts stay distinct.
+// Remap all camera ranges together, keeping triangle and blend order intact.
+function weld(vertices: ArrayBuffer, indices: Uint32Array) {
+  const words = new Uint32Array(vertices);
+  const count = words.length / 7;
+  const remap = new Uint32Array(count);
+  const slots = new Uint32Array(2 ** Math.ceil(Math.log2(count * 1.5)));
+  const mask = slots.length - 1;
+  let used = 0;
+  for (let i = 0; i < count; i++) {
+    const src = i * 7;
+    let h = 0;
+    for (let j = 0; j < 7; j++) h = Math.imul(h ^ words[src + j]!, 16777619);
+    let at = (h ^ (h >>> 16)) & mask;
+    while (slots[at]) {
+      const match = (slots[at]! - 1) * 7;
+      let j = 0;
+      while (j < 7 && words[match + j] === words[src + j]) j++;
+      if (j === 7) break;
+      at = (at + 1) & mask;
+    }
+    if (!slots[at]) {
+      for (let j = 0; j < 7; j++) words[used * 7 + j] = words[src + j]!;
+      slots[at] = ++used;
+    }
+    remap[i] = slots[at]! - 1;
+  }
+  for (let i = 0; i < indices.length; i++) indices[i] = remap[indices[i]!]!;
+  return vertices.slice(0, used * 28);
+}
+
 // Quad corners use 28 bytes. Preserve float precision for positions and
 // decal coordinates, pack normal, material, sRGB and animation into 8 bytes.
-function pack(data: number[], interior: number) {
+function pack(mesh: Mesh, interior: number, horizon: number, sky: number) {
+  const { data, closed } = mesh;
   const count = data.length / stride;
   const vertices = new ArrayBuffer(count * 28),
     indices = new Uint32Array(count * 1.5);
@@ -30,14 +63,30 @@ function pack(data: number[], interior: number) {
     f[t + 4] = data[s + 6]!;
     f[t + 5] = data[s + 7]!;
     b[t * 4 + 27] = data[s + 12]!;
-    if (i % 4 === 0) {
-      const o = i * 1.5;
-      indices[o] = indices[o + 3] = i;
-      indices[o + 1] = i + 1;
-      indices[o + 2] = indices[o + 4] = i + 2;
-      indices[o + 5] = i + 3;
-    }
   }
+  // Stable partition within each opaque range. Preserve the vertex order
+  // and every original index offset used by the shadow and reflection passes.
+  let cursor = 0;
+  function emit(q: number) {
+    const i = q * 4;
+    indices[cursor++] = i;
+    indices[cursor++] = i + 1;
+    indices[cursor++] = i + 2;
+    indices[cursor++] = i;
+    indices[cursor++] = i + 2;
+    indices[cursor++] = i + 3;
+  }
+  function partition(begin: number, end: number) {
+    const first = begin / (4 * stride), last = end / (4 * stride);
+    for (let q = first; q < last; q++) if (closed[q]) emit(q);
+    const split = cursor;
+    for (let q = first; q < last; q++) if (!closed[q]) emit(q);
+    return split;
+  }
+  const roomSplit = partition(0, interior);
+  const citySplit = partition(interior, horizon);
+  const railSplit = partition(horizon, sky);
+  for (let q = sky / (4 * stride); q < count / 4; q++) emit(q);
   // Secondary views reuse vertex storage. Skip sub-pixel fittings in
   // reflections, but keep emissive faces regardless of their footprint.
   const coarse: number[] = [];
@@ -55,7 +104,7 @@ function pack(data: number[], interior: number) {
   const combined = new Uint32Array(indices.length + coarse.length);
   combined.set(indices);
   combined.set(coarse, indices.length);
-  return { vertices, indices: combined, end: indices.length };
+  return { vertices: weld(vertices, combined), indices: combined, end: indices.length, roomSplit, citySplit, railSplit };
 }
 
 export function buildScene() {
@@ -79,7 +128,7 @@ export function buildScene() {
   landing(b);
   const index = (floats: number) => (floats / stride) * 1.5;
   return {
-    ...pack(b.data, interior),
+    ...pack(b, interior, horizon, sky),
     labels: [...atlas.ids.keys()],
     volume,
     bounce,
