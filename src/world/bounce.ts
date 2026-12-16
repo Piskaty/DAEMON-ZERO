@@ -11,7 +11,16 @@ export const probeBytes = probes.x * probes.y * probes.z * 4;
 // gets a separate channel so the player can switch it on and off.
 export function bounceLight(solid: Uint32Array, out: Uint8Array) {
   const grid = new Uint32Array(solid.length);
-  const encode = (v: number) => Math.min(255, Math.round(255 * Math.sqrt(v)));
+  const encode = (v: number) => {
+    const n = Math.round(255 * Math.sqrt(v));
+    return n > 255 ? 255 : n;
+  };
+  const inv255 = 1 / 255;
+  const invDensity = 1 / density;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+  const lampX = lamp[0], lampY = lamp[1], lampZ = lamp[2];
+  const lanX = lantern[0], lanY = lantern[1], lanZ = lantern[2];
 
   // Rays start just outside the surface voxel and end at the diffuser,
   // clear of its own shade. Memoise only surfaces reached from a probe.
@@ -20,28 +29,31 @@ export function bounceLight(solid: Uint32Array, out: Uint8Array) {
     if (l2 > 9) return 0;
     const steps = Math.sqrt(l2) * density;
     const stride = density / steps;
-    for (let i = 1.8; i < steps - shade; i += 1.1) {
-      const offset = i * stride;
-      const at =
-        Math.floor(x + 0.5 + dx * offset) +
-        w * Math.floor(y + 0.5 + dy * offset) +
-        slice * Math.floor(z + 0.5 + dz * offset);
+    const ox = x + 0.5, oy = y + 0.5, oz = z + 0.5;
+    const sdx = dx * stride, sdy = dy * stride, sdz = dz * stride;
+    const limit = steps - shade;
+    for (let i = 1.8; i < limit; i += 1.1) {
+      const px = ox + sdx * i;
+      const py = oy + sdy * i;
+      const pz = oz + sdz * i;
+      const at = (px | 0) + w * (py | 0) + slice * (pz | 0);
       if (solid[at]) return 0;
     }
     return 1 / (0.21 + l2);
   }
   function radiance(i: number, x: number, y: number, z: number) {
-    const X = (x + 0.5 - w / 2) / density,
-      Y = (y - 1.5) / density,
-      Z = (z + 0.5 - d / 2) / density;
-    const b = incident(x, y, z, lantern[0] - X, lantern[1] - Y, lantern[2] - Z, 5);
+    const X = (x + 0.5 - halfW) * invDensity,
+      Y = (y - 1.5) * invDensity,
+      Z = (z + 0.5 - halfD) * invDensity;
+    const b = incident(x, y, z, lanX - X, lanY - Y, lanZ - Z, 5);
     const k =
       Y < 1.72 && X < -1.3 ? incident(x, y, z, -3.71 - X, 1.716 - Y, (Z < 0.2 ? -0.365 : 0.785) - Z, 2) : 0;
-    const desk = Y < lamp[1] ? incident(x, y, z, lamp[0] - X, lamp[1] - Y, lamp[2] - Z, 2) : 0;
+    const desk = Y < lampY ? incident(x, y, z, lampX - X, lampY - Y, lampZ - Z, 2) : 0;
     const paint = solid[i]!;
-    const r = ((paint & 255) / 255) ** 2,
-      g = (((paint >> 8) & 255) / 255) ** 2,
-      a = (((paint >> 16) & 255) / 255) ** 2;
+    const r0 = (paint & 255) * inv255;
+    const g0 = ((paint >> 8) & 255) * inv255;
+    const a0 = ((paint >> 16) & 255) * inv255;
+    const r = r0 * r0, g = g0 * g0, a = a0 * a0;
     const red = encode(r * (0.84 * b + 0.82 * k)),
       green = encode(g * (0.34 * b + 0.49 * k)),
       blue = encode(a * (0.091 * b + 0.26 * k));
@@ -52,14 +64,35 @@ export function bounceLight(solid: Uint32Array, out: Uint8Array) {
   // Evenly distributed directions, with a different antipodal orientation
   // at neighbouring probes. Walk in voxel space with a 2.4 m cutoff.
   const rays = 36;
-  const dirs = Array.from({ length: rays }, (_, i) => {
+  const dirX = new Float64Array(rays);
+  const dirY = new Float64Array(rays);
+  const dirZ = new Float64Array(rays);
+  for (let i = 0; i < rays; i++) {
     const y = (2 * (i + 0.5)) / rays - 1,
       r = Math.sqrt(1 - y * y),
       a = i * 2.39996323;
-    return { x: r * Math.cos(a), y, z: r * Math.sin(a) };
-  });
+    dirX[i] = r * Math.cos(a);
+    dirY[i] = y;
+    dirZ[i] = r * Math.sin(a);
+  }
   const { x: nx, y: ny, z: nz } = probes;
+  const cSlice = nx * ny;
+  // 22 KB L1-resident 4×4×4 occupancy mask avoids 5.8 MB DRAM misses in empty air.
+  const coarse = new Uint8Array(nx * ny * nz);
+  for (let z = 0; z < d; z++) {
+    const cz = (z >> 2) * cSlice;
+    const zOff = z * slice;
+    for (let y = 0; y < h; y++) {
+      const cy = cz + (y >> 2) * nx;
+      const yOff = zOff + y * w;
+      for (let x = 0; x < w; x++) {
+        if (solid[yOff + x]) coarse[cy + (x >> 2)] = 1;
+      }
+    }
+  }
   const field = new Float32Array(out.length);
+  const weightScale = 1 / (rays * 255 * 255);
+  const inv49 = 1 / 49;
   let index = 0;
   for (let z = spacing / 2; z < d; z += spacing)
     for (let y = spacing / 2; y < h; y += spacing)
@@ -69,23 +102,31 @@ export function bounceLight(solid: Uint32Array, out: Uint8Array) {
           b = 0,
           a = 0;
         const sign = (x + y + z) & 4 ? 1 : -1;
-        for (const dir of dirs) {
-          const dx = dir.x * sign,
-            dy = dir.y,
-            dz = dir.z * sign;
-          for (let t = 1; t <= 48; t++) {
-            const X = Math.floor(x + t * dx),
-              Y = Math.floor(y + t * dy),
-              Z = Math.floor(z + t * dz);
-            if (X < 0 || X >= w || Y < 0 || Y >= h || Z < 0 || Z >= d) break;
-            const i = X + w * Y + slice * Z;
+        for (let di = 0; di < rays; di++) {
+          const dx = dirX[di]! * sign,
+            dy = dirY[di]!,
+            dz = dirZ[di]! * sign;
+          let tMax = 48;
+          if (dx > 1e-9) { const m = Math.floor((w - x) / dx - 1e-9); if (m < tMax) tMax = m; }
+          else if (dx < -1e-9) { const m = Math.floor(-x / dx); if (m < tMax) tMax = m; }
+          if (dy > 1e-9) { const m = Math.floor((h - y) / dy - 1e-9); if (m < tMax) tMax = m; }
+          else if (dy < -1e-9) { const m = Math.floor(-y / dy); if (m < tMax) tMax = m; }
+          if (dz > 1e-9) { const m = Math.floor((d - z) / dz - 1e-9); if (m < tMax) tMax = m; }
+          else if (dz < -1e-9) { const m = Math.floor(-z / dz); if (m < tMax) tMax = m; }
+          let px = x + dx, py = y + dy, pz = z + dz;
+          for (let t = 1; t <= tMax; t++, px += dx, py += dy, pz += dz) {
+            if (px < 0 || px >= w || py < 0 || py >= h || pz < 0 || pz >= d) break;
+            const ix = px | 0, iy = py | 0, iz = pz | 0;
+            if (!coarse[(ix >> 2) + nx * (iy >> 2) + cSlice * (iz >> 2)]) continue;
+            const i = ix + w * iy + slice * iz;
             if (!solid[i]) continue;
-            const c = grid[i] || radiance(i, X, Y, Z);
-            const weight = (1 - t / 49) / (rays * 255 * 255);
-            r += (c & 255) ** 2 * weight;
-            g += ((c >> 8) & 255) ** 2 * weight;
-            b += ((c >> 16) & 255) ** 2 * weight;
-            a += (c >>> 24) ** 2 * weight;
+            const c = grid[i] || radiance(i, ix, iy, iz);
+            const weight = (1 - t * inv49) * weightScale;
+            const cr = c & 255, cg = (c >> 8) & 255, cb = (c >> 16) & 255, ca = c >>> 24;
+            r += cr * cr * weight;
+            g += cg * cg * weight;
+            b += cb * cb * weight;
+            a += ca * ca * weight;
             break;
           }
         }
@@ -96,19 +137,26 @@ export function bounceLight(solid: Uint32Array, out: Uint8Array) {
       }
   // Suppress sampling variance before the GPU's trilinear interpolation.
   index = 0;
-  for (let z = 0; z < nz; z++)
-    for (let y = 0; y < ny; y++)
-      for (let x = 0; x < nx; x++)
+  const rowStride = nx * 4, sliceStride = nx * ny * 4;
+  for (let z = 0; z < nz; z++) {
+    const zPrev = z ? -sliceStride : 0, zNext = z + 1 < nz ? sliceStride : 0;
+    for (let y = 0; y < ny; y++) {
+      const yPrev = y ? -rowStride : 0, yNext = y + 1 < ny ? rowStride : 0;
+      for (let x = 0; x < nx; x++) {
+        const xPrev = x ? -4 : 0, xNext = x + 1 < nx ? 4 : 0;
         for (let c = 0; c < 4; c++) {
           const i = index++;
           const sum =
             field[i]! * 5 +
-            field[x ? i - 4 : i]! +
-            field[x + 1 < nx ? i + 4 : i]! +
-            field[y ? i - nx * 4 : i]! +
-            field[y + 1 < ny ? i + nx * 4 : i]! +
-            field[z ? i - nx * ny * 4 : i]! +
-            field[z + 1 < nz ? i + nx * ny * 4 : i]!;
+            field[i + xPrev]! +
+            field[i + xNext]! +
+            field[i + yPrev]! +
+            field[i + yNext]! +
+            field[i + zPrev]! +
+            field[i + zNext]!;
           out[i] = encode(sum / 11);
         }
+      }
+    }
+  }
 }

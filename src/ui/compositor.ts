@@ -671,10 +671,11 @@ export class TuiCompositor {
 
     // Keep animations (transitions, packet pulses, phosphor afterglow, live EQ, ambient field) crisp
     const hasFxAnim = !this.scenes.active && this.fx.hasActiveAnimations(nowMs);
+    const ambientInterval = inWorld && onTube ? 350 : 95;
     const ambientTickNeeded =
       !this.game.crtSettings.reducedMotion &&
       (lofiMusic.isPlaying() || this.game.ambientEnabled || this.game.modal === 'none') &&
-      nowMs - this.lastAmbientTickMs >= 95;
+      nowMs - this.lastAmbientTickMs >= ambientInterval;
 
     if (
       (!this.scenes.active && this.transitions.isActive()) ||

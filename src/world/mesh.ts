@@ -2,7 +2,7 @@ import { labelSlots, legendUV } from './printShop';
 import { fieldNotes } from './housewares';
 import { nightMap } from './nightMap';
 import { nightline } from './print';
-import { type Vec, add, sub, cross, dot, scale, unit, rotate, lerp, clamp } from './space';
+import { type Vec, add, sub, cross, dot, scale, unit, lerp } from './space';
 
 export const enum M {
   Plaster,
@@ -119,7 +119,15 @@ export class Mesh {
   readonly closed: boolean[] = [];
   private solid = false;
   offset: Vec = [0, 0, 0];
-  angle = 0;
+  private _angle = 0;
+  private cos = 1;
+  private sin = 0;
+  get angle() { return this._angle; }
+  set angle(a: number) {
+    this._angle = a;
+    this.cos = Math.cos(a);
+    this.sin = Math.sin(a);
+  }
   fx = Fx.None;
   constructor(readonly atlas: Atlas) {}
   at(p: Vec, a = 0) {
@@ -127,9 +135,18 @@ export class Mesh {
     this.angle = a;
   }
   private vertex(p: Vec, n: Vec, u: number, v: number, c: number, m: M, f: number) {
-    this.data.push(
-      ...add(this.offset, rotate(p, this.angle)),
-      ...rotate(n, this.angle),
+    const ox = this.offset[0], oy = this.offset[1], oz = this.offset[2];
+    const ca = this.cos, sa = this.sin;
+    const px = p[0], py = p[1], pz = p[2];
+    const nx = n[0], ny = n[1], nz = n[2];
+    const d = this.data;
+    d.push(
+      ox + px * ca - pz * sa,
+      oy + py,
+      oz + px * sa + pz * ca,
+      nx * ca - nz * sa,
+      ny,
+      nx * sa + nz * ca,
       u,
       v,
       (c >> 16) / 255,
@@ -150,20 +167,24 @@ export class Mesh {
     uv = [0, 0, 1, 1],
     normals?: Vec[],
   ) {
-    const n = unit(cross(sub(b, a), sub(d, a)));
     this.closed.push(this.solid && f !== Fx.Blind && f !== Fx.SideBlind && m !== M.Leaf && m !== M.Sky);
-    const points = [a, b, c, d];
-    // Store each corner once. The shared index pattern is built during scene preparation.
-    for (let k = 0; k < 4; k++)
-      this.vertex(
-        points[k]!,
-        normals?.[k] ?? n,
-        uv[k === 1 || k === 2 ? 2 : 0]!,
-        uv[k > 1 ? 3 : 1]!,
-        color,
-        m,
-        f,
-      );
+    let n0: Vec, n1: Vec, n2: Vec, n3: Vec;
+    if (normals) {
+      n0 = normals[0]!; n1 = normals[1]!; n2 = normals[2]!; n3 = normals[3]!;
+    } else {
+      const bax = b[0] - a[0], bay = b[1] - a[1], baz = b[2] - a[2];
+      const dax = d[0] - a[0], day = d[1] - a[1], daz = d[2] - a[2];
+      const cx = bay * daz - baz * day;
+      const cy = baz * dax - bax * daz;
+      const cz = bax * day - bay * dax;
+      const l = Math.hypot(cx, cy, cz) || 1;
+      n0 = n1 = n2 = n3 = [cx / l, cy / l, cz / l];
+    }
+    const u0 = uv[0]!, v0 = uv[1]!, u1 = uv[2]!, v1 = uv[3]!;
+    this.vertex(a, n0, u0, v0, color, m, f);
+    this.vertex(b, n1, u1, v0, color, m, f);
+    this.vertex(c, n2, u1, v1, color, m, f);
+    this.vertex(d, n3, u0, v1, color, m, f);
   }
   // Each face starts in its lower left corner, as seen from outside.
   plate(
@@ -197,47 +218,69 @@ export class Mesh {
     f = this.fx,
   ) {
     this.solid = w > 0 && h > 0 && d > 0;
-    const half: Vec = [w / 2, h / 2, d / 2];
+    const hx = w * 0.5, hy = h * 0.5, hz = d * 0.5;
     r = Math.min(r, w * 0.49, h * 0.49, d * 0.49);
-    for (const i of [0, 1, 2] as const)
+    if (!r) {
+      // Fast path for unrounded boxes (no bevel subdivision or per-corner closures).
+      const x0 = x - hx, x1 = x + hx, y0 = y - hy, y1 = y + hy, z0 = z - hz, z1 = z + hz;
+      const nx: Vec = [-1, 0, 0], px: Vec = [1, 0, 0], ny: Vec = [0, -1, 0], py: Vec = [0, 1, 0], nz: Vec = [0, 0, -1], pz: Vec = [0, 0, 1];
+      this.quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], c, m, f, undefined, [nx, nx, nx, nx]);
+      this.quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], c, m, f, undefined, [px, px, px, px]);
+      this.quad([x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], c, m, f, undefined, [ny, ny, ny, ny]);
+      this.quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], c, m, f, undefined, [py, py, py, py]);
+      this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], c, m, f, undefined, [nz, nz, nz, nz]);
+      this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], c, m, f, undefined, [pz, pz, pz, pz]);
+      this.solid = false;
+      return;
+    }
+    const half: Vec = [hx, hy, hz];
+    for (const i of [0, 1, 2] as const) {
+      const j = (i + 1) % 3, k = (i + 2) % 3;
+      const hj = half[j]!, hk = half[k]!;
+      const U = [-hj, r - hj, hj - r, hj];
+      const V = [-hk, r - hk, hk - r, hk];
+      const lim0 = hx - r, lim1 = hy - r, lim2 = hz - r;
       for (const s of [-1, 1]) {
-        const j = (i + 1) % 3,
-          k = (i + 2) % 3;
-        const cuts = (v: number) => (r ? [-v, r - v, v - r, v] : [-v, v]);
-        const U = cuts(half[j]!),
-          V = cuts(half[k]!);
+        const ai = s * half[i]!;
         const point = (u: number, v: number) => {
-          const a: Vec = [0, 0, 0];
-          a[i] = s * half[i];
-          a[j] = u * s;
-          a[k] = v;
-          const b = a.map((e, t) => clamp(e, r - half[t]!, half[t]! - r)) as Vec;
-          const n = unit(sub(a, b));
-          if (!r) n[i] = s;
-          return { p: add([x, y, z], add(b, scale(n, r))), n };
+          let a0 = 0, a1 = 0, a2 = 0;
+          if (i === 0) { a0 = ai; a1 = u * s; a2 = v; }
+          else if (i === 1) { a1 = ai; a2 = u * s; a0 = v; }
+          else { a2 = ai; a0 = u * s; a1 = v; }
+          const b0 = a0 < -lim0 ? -lim0 : a0 > lim0 ? lim0 : a0;
+          const b1 = a1 < -lim1 ? -lim1 : a1 > lim1 ? lim1 : a1;
+          const b2 = a2 < -lim2 ? -lim2 : a2 > lim2 ? lim2 : a2;
+          const d0 = a0 - b0, d1 = a1 - b1, d2 = a2 - b2;
+          const len = Math.hypot(d0, d1, d2) || 1;
+          const n0 = d0 / len, n1 = d1 / len, n2 = d2 / len;
+          return { p: [x + b0 + n0 * r, y + b1 + n1 * r, z + b2 + n2 * r] as Vec, n: [n0, n1, n2] as Vec };
         };
-        for (let u = 1; u < U.length; u++)
-          for (let v = 1; v < V.length; v++) {
-            const l = U[u - 1]!,
-              t = V[v - 1]!,
-              right = U[u]!,
-              bottom = V[v]!;
-            const a = point(l, t),
-              b = point(right, t),
-              e = point(right, bottom),
-              g = point(l, bottom);
+        for (let u = 1; u < 4; u++)
+          for (let v = 1; v < 4; v++) {
+            const l = U[u - 1]!, t = V[v - 1]!, right = U[u]!, bottom = V[v]!;
+            const a = point(l, t), b = point(right, t), e = point(right, bottom), g = point(l, bottom);
             this.quad(a.p, b.p, e.p, g.p, c, m, f, undefined, [a.n, b.n, e.n, g.n]);
           }
       }
+    }
     this.solid = false;
   }
   // Revolve a profile along an arbitrary axis. Consecutive radii form rims, flanges and rolled edges.
   lathe(a: Vec, b: Vec, profile: [number, number][], c: number, m = M.Steel, N = 16, f = this.fx) {
+    let sealed = profile.length >= 3 && profile[0]![1] === 0 && profile[profile.length - 1]![1] === 0;
+    if (sealed) {
+      for (let j = 1; j < profile.length; j++) {
+        if (profile[j]![0] < profile[j - 1]![0]) { sealed = false; break; }
+      }
+    }
+    this.solid = sealed;
     const axis = unit(sub(b, a)),
       u = unit(cross(axis, Math.abs(axis[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])),
       v = cross(axis, u);
-    const radial = (i: number) => add(scale(u, Math.cos((i * tau) / N)), scale(v, Math.sin((i * tau) / N)));
-    const length = Math.hypot(...sub(b, a));
+    const radial = Array.from({ length: N }, (_, i) =>
+      add(scale(u, Math.cos((i * tau) / N)), scale(v, Math.sin((i * tau) / N))),
+    );
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     // Smooth only shallow turns in the generating curve. A hard crease
     // remains at the cap, flange or lip. Work in the axial plane so the
     // normals match on both sides of a ring, including the wrap seam.
@@ -246,15 +289,15 @@ export class Mesh {
       return unit([(s - t) * length, x - y, 0]);
     });
     function bend(i: number, next: number) {
-      const a = slopes[i]!,
-        b = slopes[next];
-      return b && dot(a, b) > 0.76 ? unit(add(a, b)) : a;
+      const sa = slopes[i]!,
+        sb = slopes[next];
+      return sb && dot(sa, sb) > 0.76 ? unit(add(sa, sb)) : sa;
     }
     const ends = slopes.map((_, i) => [bend(i, i - 1), bend(i, i + 1)] as const);
     const normal = (d: Vec, s: Vec) => add(scale(d, s[0]), scale(axis, s[1]));
     for (let i = 0; i < N; i++) {
-      const l = radial(i),
-        r = radial((i + 1) % N);
+      const l = radial[i]!,
+        r = radial[(i + 1) % N]!;
       for (let j = 1; j < profile.length; j++) {
         const [t, x] = profile[j - 1]!,
           [s, y] = profile[j]!,
@@ -274,6 +317,7 @@ export class Mesh {
         );
       }
     }
+    this.solid = false;
   }
   rod(a: Vec, b: Vec, r: number, c: number, m = M.Steel, n = 10, f = this.fx) {
     this.solid = true;
@@ -313,6 +357,7 @@ export class Mesh {
     // entire rim and its normals, including where the wire bends sharply.
     const last = points.length - 1;
     if (last < 1) return;
+    this.solid = true;
     const ring = Array.from(
       { length: n },
       (_, j) => [Math.cos((tau * j) / n), Math.sin((tau * j) / n)] as const,
@@ -356,6 +401,7 @@ export class Mesh {
       previous = rim;
       normals = radial;
     }
+    this.solid = false;
   }
   curve(a: Vec, b: Vec, c: Vec, r: number, color: number, m = M.Steel, n = 12) {
     const pts: Vec[] = [];

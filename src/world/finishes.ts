@@ -22,7 +22,9 @@ void grain(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPo
  vec4 dust=texture(materials,vec3(wood*vec2(3.43,10.8),1.));
  vec4 scuff=texture(materials,vec3(mat2(1.79,-.79,.79,1.79)*a,2.));
  float line=wood.y*482.+14.*pores.b+3.*ripple;
- float ring=pow(.5+.5*cos(line),6.)*(1.-smoothstep(1.1,3.8,fwidth(line)));
+ float ringCos=.5+.5*cos(line);
+ float ringCos2=ringCos*ringCos;
+ float ring=ringCos2*ringCos2*ringCos2*(1.-smoothstep(1.1,3.8,fwidth(line)));
  float edge=(.5-abs(heart))*seamWidth;
  float aa=clamp(fwidth(a.y),.0002,.006);
  float split=lineCover(edge,.00064,aa);
@@ -49,20 +51,23 @@ void grain(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPo
  // pixel grid. Keep the worktop slightly more polished than the sill.
  if(mat==13||top||P.z< -2.59){
    vec4 fibres=texture(materials,vec3(a*vec2(.73,7.9),1.));
-   float patchy=texture(materials,vec3(a*vec2(.82,2.1)+id,4.)).b;
-   float cut=texture(materials,vec3(a*vec2(1.38,4.93),2.)).b;
-   float wear=smoothstep(.55,.661,cut+.27*(fibres.b-.5));
+   float patchy=ripple+.5;
+   float wear=smoothstep(.55,.661,scuff.b+.27*(fibres.b-.5));
    float dry=smoothstep(.412,.588,patchy+.32*(grainMap.b-.5));
    float pores=smoothstep(.48,.65,fibres.b);
-   // Tool marks on old boards are broader than the grain, with short
-   // torn sections and abrupt changes of depth where the lacquer wore off.
-   float relief=noise(a*vec2(23.,147.)+id)-.5;
-   float chip=noise(a*vec2(91.,126.)-.5)-.5;
-   float coverage=1.-smoothstep(.007,.023,fwidth(a.y));
-   rough+=.21*chip*coverage;
-   slope+=vec2(.073*chip,.152*relief)*coverage;
-   float dark=mat==13?.59:.91;
-   base*=dark*(.69+.38*dry+.42*pores+(.39*relief+.4*chip)*coverage);
+    // Tool marks on old boards are broader than the grain, with short
+    // torn sections and abrupt changes of depth where the lacquer wore off.
+    float coverage=1.-smoothstep(.007,.023,fwidth(a.y));
+    float microTone=0.;
+    if(coverage>.001){
+      float relief=noise(a*vec2(23.,147.)+id)-.5;
+      float chip=noise(a*vec2(91.,126.)-.5)-.5;
+      rough+=.21*chip*coverage;
+      slope+=vec2(.073*chip,.152*relief)*coverage;
+      microTone=(.39*relief+.4*chip)*coverage;
+    }
+    float dark=mat==13?.59:.91;
+    base*=dark*(.69+.38*dry+.42*pores+microTone);
    base+=vec3(.104,.063,.027)*wear;
    // Long grooves survive even where individual pores disappear.
    slope+=vec2(.31,.71)*(fibres.rg-.5)+vec2(.031,.122)*wave;
@@ -165,9 +170,8 @@ void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 pa
    slope*=.69;
  }
 }
-void limewash(inout vec3 base,inout float rough,inout vec2 slope,vec2 a){
+void limewash(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 skim){
  vec4 grit=texture(materials,vec3(a*3.82,0.));
- vec4 skim=texture(materials,vec3(a*vec2(.36,1.3)+.2,0.));
  float flake=smoothstep(.61,.73,grit.b+.21*(skim.g-.5));
  float streak=texture(materials,vec3(a*vec2(1.63,.081),0.)).b;
  float wet=1.-smoothstep(.0,.48,P.y+.24-.72*streak+.17*(grit.b-.5));

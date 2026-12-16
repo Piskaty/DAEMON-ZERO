@@ -39,15 +39,26 @@ vec3 windows(vec3 n,float lit,vec3 v){
  float opening=max(margin.x,margin.y);
  float win=1.-smoothstep(-.008,.009,opening);
  // Recesses, lintels, alternating brickwork and rain running off the sill.
- vec2 brick=a*vec2(2.5,7.5); brick.x+=floor(brick.y)*.5;
  float stain=noise(a*vec2(4.,.23));
- vec3 wall=C*C*(.057+.058*stain)*(.14+.86*lit+dawn);
- if(fx==21){
-   vec2 grout=smoothstep(vec2(.433),vec2(.49),abs(fract(brick)-.5));
-   wall*=.64+.81*hash(floor(brick))-.29*max(grout.x,grout.y);
+ vec3 tint=mix(vec3(.28,.557,.636),vec3(1.,.482,.142),step(.72,h));
+ if(seed<.17)tint=mix(vec3(.55,.85,.82),vec3(1.,.27,.063),step(.94,h));
+ if(walkup)tint=mix(vec3(.26,.65,.76),vec3(1.,.47,.125),step(.27,seed));
+ vec3 wall=vec3(0.);
+ if(win<.999){
+   wall=C*C*(.057+.058*stain)*(.14+.86*lit+dawn);
+   if(fx==21){
+     vec2 brick=a*vec2(2.5,7.5); brick.x+=floor(brick.y)*.5;
+     vec2 grout=smoothstep(vec2(.433),vec2(.49),abs(fract(brick)-.5));
+     wall*=.64+.81*hash(floor(brick))-.29*max(grout.x,grout.y);
+   }
+   wall*=.48+.52*smoothstep(.03,.13,opening);
+   wall+=vec3(.029,.059,.071)*lit*(1.-smoothstep(.0,.018,abs(q.y+size.y+.017)))*step(abs(q.x),size.x+.03);
+   float lintel=exp(-19.*abs(q.y-size.y-.011))*smoothstep(-.03,.01,size.x-abs(q.x));
+   wall+=tint*lit*occupied*lintel*.049;
+   wall+=vec3(.018,.034,.047)*lit*weather.w*(.14+.38*seed)*smoothstep(.29,.47,q.y)*stain;
+   wall*=.64+.36*smoothstep(.0,.055,abs(q.x+.492));
  }
- wall*=.48+.52*smoothstep(.03,.13,opening);
- wall+=vec3(.029,.059,.071)*lit*(1.-smoothstep(.0,.018,abs(q.y+size.y+.017)))*step(abs(q.x),size.x+.03);
+ if(win<=.001)return wall;
  vec2 ray=vec2(frontFace?v.x:v.z,v.y)/max(.21,dot(n,v))*vec2(.68,.313);
  // Intersect a recessed box, sharing the camera ray at the reveal,
  // blinds, furniture and back wall. Each layer has different parallax.
@@ -78,10 +89,8 @@ vec3 windows(vec3 n,float lit,vec3 v){
    float shape=min(length(person*vec2(.52,1.))-.039,length((person+vec2(0.,.133))*vec2(.79,.49))-.088);
    shade*=.13+.87*smoothstep(-.014,.009,shape);
  }
- vec3 tint=mix(vec3(.28,.557,.636),vec3(1.,.482,.142),step(.72,h));
- if(seed<.17)tint=mix(vec3(.55,.85,.82),vec3(1.,.27,.063),step(.94,h));
- if(walkup)tint=mix(vec3(.26,.65,.76),vec3(1.,.47,.125),step(.27,seed));
- vec3 light=tint*lit*occupied*(.139+1.38*pow(h,8.))*shade*frame;
+ float h2=h*h;float h4=h2*h2;float h8=h4*h4;
+ vec3 light=tint*lit*occupied*(.139+1.38*h8)*shade*frame;
  if(walkup)light*=2.15;
  // Some tenements have sodium walls and the occasional cool TV. Offices
  // have long ceiling fittings, a dark bank of cabinets and late cleaners.
@@ -95,21 +104,18 @@ vec3 windows(vec3 n,float lit,vec3 v){
    light+=lit*roomLight*vec3(.11,.29,.43)*reveal*frame*blinds*shade;
  }
  light+=vec3(.039,.24,.31)*screen*lit*occupied*blinds*frame*.61;
- float lintel=exp(-19.*abs(q.y-size.y-.011))*smoothstep(-.03,.01,size.x-abs(q.x));
- wall+=tint*lit*occupied*lintel*.049;
  vec3 glazing=vec3(.007,.026,.043)*stain*lit*(.35+.65*frame);
  // Narrow reflected strips travel across unoccupied windows as the viewer
  // moves. Broad fascia seams and uneven dirt distinguish the upper floors.
- vec2 refl=reflect(-v,n).xy;
- float strip=pow(max(0.,cos(refl.x*12.+refl.y*.4)),18.);
+ vec3 reflected=reflect(-v,n);
+ float rc=max(0.,cos(reflected.x*12.+reflected.y*.4));
+ float rc2=rc*rc;float rc4=rc2*rc2;float rc8=rc4*rc4;
+ float strip=rc8*rc8*rc2;
  glazing+=vec3(.015,.048,.067)*strip*lit*frame*(.13+.48*seed);
- wall+=vec3(.018,.034,.047)*lit*weather.w*(.14+.38*seed)*smoothstep(.29,.47,q.y)*stain;
- wall*=.64+.36*smoothstep(.0,.055,abs(q.x+.492));
  light*=.42+.58*smoothstep(.0,.065,-opening);
  if(detail>=.8){
    // Wet glazing picks up the metro board and the train in long broken
    // strips. Keep all reflections on the same circuits as their sources.
-   vec3 reflected=reflect(-v,n);
    float path=(-12.93-P.z)/max(.21,reflected.z);
    vec2 reflectedAt=P.xy+reflected.xy*path;
    float rail=exp(-abs(reflectedAt.y-1.42)*.96)*smoothstep(.0,5.,path);

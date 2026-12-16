@@ -26,6 +26,7 @@ export class GLStateCache {
   private flags = new Map<number, boolean>();
   private writeDepth?: boolean;
   private depth = -1;
+  private face = -1;
   private src = -1;
   private dst = -1;
   private equation = -1;
@@ -111,6 +112,9 @@ export class GLStateCache {
   }
   depthFunc(func: number) {
     if (this.depth !== func) this.gl.depthFunc(this.depth = func);
+  }
+  frontFace(mode: number) {
+    if (this.face !== mode) this.gl.frontFace(this.face = mode);
   }
   blendFunc(src: number, dst: number) {
     if (src !== this.src || dst !== this.dst) this.gl.blendFunc(this.src = src, this.dst = dst);

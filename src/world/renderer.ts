@@ -10,7 +10,22 @@ import { Runoff, runoffVertex, runoffFragment, floatsPerDrop } from './runoff';
 import { behindLens } from './peephole';
 import { type Rect, pixelsInto, WindowProjection, windowRectsInto } from './visibility';
 import { Pinboard } from './pinboard';
-import { vertex, depth, fragment, translucent, fullscreen, scatter, highlights, post } from './shaders';
+import {
+  vertex,
+  depth,
+  roomFragment,
+  reflectionFragment,
+  exteriorFragment,
+  skyFragment,
+  hallFragment,
+  translucent,
+  fullscreen,
+  downsampleDepth,
+  scatter,
+  highlights,
+  bloomCombine,
+  post,
+} from './shaders';
 import { Atlas, voxels, probes, tileSize, layers } from './mesh';
 import type { SceneData } from './build';
 import {
@@ -52,16 +67,38 @@ function link(g: GL, v: string, f: string) {
 // parallel linking, querying LINK_STATUS early would stall the UI thread.
 export class ScenePrograms {
   private extension = this.g.getExtension('KHR_parallel_shader_compile');
-  readonly model = link(this.g, vertex, fragment);
+  readonly room = link(this.g, vertex, roomFragment);
+  readonly reflection = link(this.g, vertex, reflectionFragment);
+  readonly exterior = link(this.g, vertex, exteriorFragment);
+  readonly sky = link(this.g, vertex, skyFragment);
+  readonly hall = link(this.g, vertex, hallFragment);
   readonly scope = link(this.g, fullscreen, scopeFragment);
   readonly film = link(this.g, vertex, translucent);
   readonly shade = link(this.g, vertex, depth);
+  readonly downDepth = link(this.g, fullscreen, downsampleDepth);
   readonly scatter = link(this.g, fullscreen, scatter);
   readonly resolve = link(this.g, fullscreen, resolve);
   readonly extract = link(this.g, fullscreen, highlights);
+  readonly bloom = link(this.g, fullscreen, bloomCombine);
   readonly runoff = link(this.g, runoffVertex, runoffFragment);
   readonly finish = link(this.g, fullscreen, post);
-  private programs = [this.model, this.shade, this.extract, this.finish, this.runoff, this.scatter, this.scope, this.resolve, this.film];
+  private programs = [
+    this.room,
+    this.reflection,
+    this.exterior,
+    this.sky,
+    this.hall,
+    this.shade,
+    this.downDepth,
+    this.extract,
+    this.bloom,
+    this.finish,
+    this.runoff,
+    this.scatter,
+    this.scope,
+    this.resolve,
+    this.film,
+  ];
   constructor(readonly g: GL) {}
   ready() {
     const { g, extension } = this;
@@ -141,6 +178,8 @@ class Target {
     private withDepth = false,
     private mip = false,
     private shadow = false,
+    private maxLevel = -1,
+    private format: 'rgba8' | 'rgba16f' | 'r16f' = 'rgba8',
   ) {}
   bind(w: number, h: number) {
     const g = this.g;
@@ -151,6 +190,7 @@ class Target {
     this.h = h;
     glState(g).activeTexture(g.TEXTURE5);
     glState(g).bindTexture(g.TEXTURE_2D, this.tex);
+    if (this.maxLevel >= 0) g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAX_LEVEL, this.maxLevel);
     if (this.shadow) {
       g.texParameteri(g.TEXTURE_2D, g.TEXTURE_COMPARE_MODE, g.COMPARE_REF_TO_TEXTURE);
       g.texParameteri(g.TEXTURE_2D, g.TEXTURE_COMPARE_FUNC, g.LEQUAL);
@@ -158,6 +198,14 @@ class Target {
       g.framebufferTexture2D(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, g.TEXTURE_2D, this.tex, 0);
       g.drawBuffers([g.NONE]);
       g.readBuffer(g.NONE);
+    } else if (this.format === 'r16f') {
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST);
+      g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
+      g.texImage2D(g.TEXTURE_2D, 0, g.R16F, w, h, 0, g.RED, g.HALF_FLOAT, null);
+      g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, this.tex, 0);
+    } else if (this.format === 'rgba16f') {
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA16F, w, h, 0, g.RGBA, g.HALF_FLOAT, null);
+      g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, this.tex, 0);
     } else {
       g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, w, h, 0, g.RGBA, g.UNSIGNED_BYTE, null);
       g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, this.tex, 0);
@@ -220,19 +268,31 @@ export interface Frame {
 }
 export class Renderer4B {
   private state = glState(this.g);
-  private model = this.programs.model;
-  private cameraLoc = locationsFor(this.g, this.model, 'eye', 'front', 'rightV', 'upV', 'pass',
+  private roomProg = this.programs.room;
+  private reflProg = this.programs.reflection;
+  private extProg = this.programs.exterior;
+  private skyProg = this.programs.sky;
+  private hallProg = this.programs.hall;
+  private roomLoc = locationsFor(this.g, this.roomProg, 'eye', 'front', 'rightV', 'upV', 'pass',
     'practicalsOn', 'floorReflection', 'deskReflection');
+  private reflLoc = locationsFor(this.g, this.reflProg, 'eye', 'front', 'rightV', 'upV', 'pass', 'practicalsOn');
+  private extLoc = locationsFor(this.g, this.extProg, 'eye', 'front', 'rightV', 'upV', 'pass');
+  private skyLoc = locationsFor(this.g, this.skyProg, 'eye', 'front', 'rightV', 'upV', 'pass');
+  private hallLoc = locationsFor(this.g, this.hallProg, 'eye', 'front', 'rightV', 'upV', 'pass');
   private filmLoc = locationsFor(this.g, this.programs.film, 'eye', 'front', 'rightV', 'upV', 'pass', 'refractGlass');
   private depthLoc = locationsFor(this.g, this.programs.shade, 'eye', 'front', 'rightV', 'upV', 'pass');
-  private fogLoc = locationsFor(this.g, this.programs.scatter, 'eye', 'front', 'rightV', 'upV');
+  private fogLoc = locationsFor(this.g, this.programs.scatter, 'eye', 'front', 'rightV', 'upV', 'depthIsInvZ');
+  private extractLoc = locationsFor(this.g, this.programs.extract, 'lensHeight', 'depthIsInvZ', 'invScene');
+  private bloomLoc = locationsFor(this.g, this.programs.bloom, 'size', 'encodeScale');
   private postLoc = locationsFor(this.g, this.programs.finish, 'diopters', 'aaLevel', 'shaftsOn',
-    'handoff', 'focus', 'peek', 'pullIn', 'size', 'grain');
+    'handoff', 'focus', 'peek', 'pullIn', 'size', 'invScene', 'depthIsInvZ', 'bloomDecode', 'grain');
   private still = new StillSamples();
   private previous = new Target(this.g);
   private resolved = new Target(this.g);
   private retention = this.g.getUniformLocation(this.programs.resolve, 'retention');
-  private heightLoc = this.g.getUniformLocation(this.programs.extract, 'lensHeight');
+  private hasHalfFloat = !!(this.g.getExtension('EXT_color_buffer_float') || this.g.getExtension('EXT_color_buffer_half_float'));
+  private halfDepth = new Target(this.g, false, false, false, -1, 'r16f');
+  private bloomTarget = new Target(this.g, false, false, false, -1, this.hasHalfFloat ? 'rgba16f' : 'rgba8');
   private ubo = this.g.createBuffer()!;
   private data = new Float32Array(frameFloats);
   private power: Vec4 = [0, 0, 0, 0];
@@ -245,7 +305,7 @@ export class Renderer4B {
   private revision = 0;
   private shade = this.programs.shade;
   private extract = this.programs.extract;
-  private shafts = new Target(this.g, false, true);
+  private shafts = new Target(this.g, false, true, false, 2);
   private glow = new Target(this.g, false, true);
   private finish = this.programs.finish;
   private vao = this.g.createVertexArray()!;
@@ -282,6 +342,7 @@ export class Renderer4B {
   private roomSplit: number;
   private citySplit: number;
   private railSplit: number;
+  private coarseSplit: number;
   private horizon = 0;
   private hall = 0;
   private sky = 0;
@@ -314,22 +375,30 @@ export class Renderer4B {
     state.bindBuffer(g.UNIFORM_BUFFER, this.ubo);
     g.bufferData(g.UNIFORM_BUFFER, this.data.byteLength, g.DYNAMIC_DRAW);
     g.bindBufferBase(g.UNIFORM_BUFFER, 0, this.ubo);
-    for (const p of [this.model, this.shade, programs.scatter, programs.film]) {
+    for (const p of [this.roomProg, this.reflProg, this.extProg, this.skyProg, this.hallProg, this.shade, programs.scatter, programs.film]) {
       const block = g.getUniformBlockIndex(p, 'FrameUniforms');
       const bytes = g.getActiveUniformBlockParameter(p, block, g.UNIFORM_BLOCK_DATA_SIZE);
       if (bytes !== this.data.byteLength) throw Error(`FrameUniforms requires ${bytes} bytes, expected ${this.data.byteLength}`);
       g.uniformBlockBinding(p, block, 0);
     }
-    samplers(g, this.model, {
+    samplers(g, this.roomProg, {
       paper: 0, screen: 1, depthMap: 2, scope: 3, cards: 6, sunMap: 7,
       lightField: 8, materials: 9, varnish: 11, practicalDepth: 12,
       lacquer: 13, bounceField: 14,
     });
+    samplers(g, this.reflProg, {
+      paper: 0, screen: 1, depthMap: 2, scope: 3, cards: 6, sunMap: 7,
+      lightField: 8, materials: 9, practicalDepth: 12, bounceField: 14,
+    });
+    samplers(g, this.extProg, { paper: 0, materials: 9 });
+    samplers(g, this.hallProg, { paper: 0, materials: 9 });
     samplers(g, programs.film, { mirror: 4, backdrop: 10, runoff: 15 });
+    samplers(g, programs.downDepth, { depth: 0 });
     samplers(g, programs.scatter, { depth: 0, depthMap: 2, sunMap: 7 });
     samplers(g, programs.resolve, { currentImage: 0, previousImage: 1 });
     samplers(g, this.extract, { scene: 0, depth: 3 });
-    samplers(g, this.finish, { scene: 0, hud: 1, glow: 2, depth: 3, shafts: 4, workspace: 5 });
+    samplers(g, programs.bloom, { glow: 0 });
+    samplers(g, this.finish, { scene: 0, hud: 1, glow: 2, depth: 3, shafts: 4, workspace: 5, bloom: 6, halfDepth: 7 });
     this.data.set(lamp, u.lamp);
     this.data.set(tv, u.tube);
     this.data.set(oldRing, u.otherRing);
@@ -338,6 +407,7 @@ export class Renderer4B {
     this.roomSplit = mesh.roomSplit;
     this.citySplit = mesh.citySplit;
     this.railSplit = mesh.railSplit;
+    this.coarseSplit = mesh.coarseSplit;
     this.interior = mesh.interior;
     this.horizon = mesh.horizon;
     this.hall = mesh.hall;
@@ -460,13 +530,39 @@ export class Renderer4B {
     }
     if (split < to) this.drawRange(split, to);
   }
-  private drawOpaque(rect: Rect | null, full: boolean) {
+  private drawReflected(from: number, split: number, to: number) {
+    if (from < split) {
+      this.state.frontFace(this.g.CW);
+      this.state.enable(this.g.CULL_FACE);
+      this.drawRange(from, split);
+      this.state.disable(this.g.CULL_FACE);
+      this.state.frontFace(this.g.CCW);
+    }
+    if (split < to) this.drawRange(split, to);
+  }
+  private drawDepthOpaque(rect: Rect | null, full: boolean) {
     this.opaque(0, this.roomSplit, this.interior);
     if (!rect) return;
     this.state.enable(this.g.SCISSOR_TEST);
     this.state.scissor(...rect);
     this.opaque(this.horizon, this.railSplit, this.sky);
     if (full) this.opaque(this.interior, this.citySplit, this.horizon);
+    this.drawRange(this.sky, this.exterior);
+    this.state.disable(this.g.SCISSOR_TEST);
+  }
+  private drawShadedOpaque(eye: Vec, rect: Rect | null, full: boolean) {
+    this.state.useProgram(this.roomProg);
+    this.camera(0, eye, this.roomLoc);
+    this.opaque(0, this.roomSplit, this.interior);
+    if (!rect) return;
+    this.state.enable(this.g.SCISSOR_TEST);
+    this.state.scissor(...rect);
+    this.state.useProgram(this.extProg);
+    this.camera(0, eye, this.extLoc);
+    this.opaque(this.horizon, this.railSplit, this.sky);
+    if (full) this.opaque(this.interior, this.citySplit, this.horizon);
+    this.state.useProgram(this.skyProg);
+    this.camera(0, eye, this.skyLoc);
     this.drawRange(this.sky, this.exterior);
     this.state.disable(this.g.SCISSOR_TEST);
   }
@@ -491,7 +587,7 @@ export class Renderer4B {
     state.drawArrays(g.TRIANGLES, 0, 3);
     this.scope.finish();
   }
-  private camera(mode: 0 | 1 | 4 | 5, eye: Vec, loc: typeof this.depthLoc = this.cameraLoc) {
+  private camera(mode: 0 | 1 | 4 | 5, eye: Vec, loc: typeof this.depthLoc = this.roomLoc) {
     const { look, right, up } = this.projection;
     const g = this.g;
     const y = mode === 4 || mode === 5 ? -1 : 1;
@@ -701,9 +797,7 @@ export class Renderer4B {
       }
       state.disable(g.SCISSOR_TEST);
     }
-    state.useProgram(this.model);
     state.sample(12, fixtures ? this.practicalAtlas.tex : this.shadow.tex);
-    g.uniform1i(this.cameraLoc.practicalsOn, Number(fixtures));
     state.sample(15, wet ? this.rainSurface.tex : this.paper);
     state.sample(0, this.paper);
     state.sample(1, this.terminal.tex);
@@ -731,70 +825,94 @@ export class Renderer4B {
     reflections.add(Number(hall));
     if (reflections.changed()) this.revision++;
     const mirrorKey = this.revision;
-    if (
+    let periodicBudget = true;
+    const mirrorMoved = this.reflected !== mirrorKey;
+    const drawMirror =
       !hall &&
-      main &&
+      !!main &&
       f.focus === 0 &&
-      (this.reflected !== mirrorKey || Math.abs(time - this.refreshed) > 0.137)
-    ) {
+      (mirrorMoved || (periodicBudget && Math.abs(time - this.refreshed) > 0.17));
+    if (drawMirror && !mirrorMoved) periodicBudget = false;
+    // No floor can be seen above this elevation. Render the reflected
+    // frustum at quarter size and blur it with roughness-dependent mips.
+    const floor = !hall && tier > 512 && f.focus === 0 && f.pose.pitch < Math.atan(1 / tan) - 0.142;
+    const floorMoved = this.floorKey !== mirrorKey;
+    const drawFloor = floor && (floorMoved || (periodicBudget && Math.abs(time - this.floorUpdate) > 0.16));
+    if (drawFloor && !floorMoved) periodicBudget = false;
+    // Reflect the actual monitor, chair and lamps across the polished
+    // writing surface. Blur from the mip pyramid follows local roughness.
+    const table = !hall && tier > 512 && f.focus === 0 && top;
+    const tableMoved = this.tableKey !== mirrorKey;
+    const drawTable = !!table && (tableMoved || (periodicBudget && Math.abs(time - this.tableUpdate) > 0.11));
+    if (drawMirror || drawFloor || drawTable) {
+      state.useProgram(this.reflProg);
+      g.uniform1i(this.reflLoc.practicalsOn, Number(fixtures));
+    }
+    if (drawMirror) {
       this.reflected = mirrorKey;
       this.refreshed = time;
       this.mirror.bind(
         Math.max(4, Math.round(W / (tier === 512 ? 4 : 3))),
         Math.max(4, Math.round(H / (tier === 512 ? 4 : 3))),
       );
-      this.camera(1, f.pose.eye);
+      state.useProgram(this.reflProg);
+      this.camera(1, f.pose.eye, this.reflLoc);
       state.enable(g.SCISSOR_TEST);
       state.scissor(...pixelsInto(this.scissorRect, main, this.mirror.w, this.mirror.h));
       state.clearColor(0.014, 0.019, 0.02, 1);
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
-      this.drawRange(this.end, this.reflectedEnd);
+      this.drawReflected(this.end, this.coarseSplit, this.reflectedEnd);
       state.disable(g.SCISSOR_TEST);
     }
-    // No floor can be seen above this elevation. Render the reflected
-    // frustum at quarter size and blur it with roughness-dependent mips.
-    const floor = !hall && tier > 512 && f.focus === 0 && f.pose.pitch < Math.atan(1 / tan) - 0.142;
-    if (floor && (this.floorKey !== mirrorKey || Math.abs(time - this.floorUpdate) > 0.147)) {
+    if (drawFloor) {
       this.floorKey = mirrorKey;
       this.floorUpdate = time;
       // Keep the active target out of the shader’s sampler set.
       state.sample(11, this.paper);
       this.floor.bind(Math.max(4, W >> 2), Math.max(4, H >> 2));
-      this.camera(4, f.pose.eye);
+      state.useProgram(this.reflProg);
+      this.camera(4, f.pose.eye, this.reflLoc);
       state.enable(g.SCISSOR_TEST);
       const above = Math.tan(-f.pose.pitch - 0.123) * tan;
       state.scissor(0, 0, this.floor.w, Math.ceil(this.floor.h * Math.min(1, Math.max(0, 0.51 + above * 0.5))));
       state.clearColor(0.027, 0.053, 0.077, 1);
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
-      this.drawRange(this.end, this.reflectedEnd);
-      if (outside) this.drawRange(this.horizon, this.sky);
+      this.drawReflected(this.end, this.coarseSplit, this.reflectedEnd);
+      if (outside) {
+        state.useProgram(this.extProg);
+        this.camera(4, f.pose.eye, this.extLoc);
+        this.drawReflected(this.horizon, this.railSplit, this.sky);
+      }
       state.disable(g.SCISSOR_TEST);
       this.floor.finish();
     }
-    // Reflect the actual monitor, chair and lamps across the polished
-    // writing surface. Blur from the mip pyramid follows local roughness.
-    const table = !hall && tier > 512 && f.focus === 0 && top;
-    if (table && (this.tableKey !== mirrorKey || Math.abs(time - this.tableUpdate) > 0.088)) {
+    if (drawTable) {
       this.tableUpdate = time;
       this.tableKey = mirrorKey;
       state.sample(13, this.paper);
       this.table.bind(Math.max(4, Math.round(W / 3)), Math.max(4, Math.round(H / 3)));
-      this.camera(5, f.pose.eye);
+      state.useProgram(this.reflProg);
+      this.camera(5, f.pose.eye, this.reflLoc);
       state.clearColor(0.021, 0.036, 0.059, 1);
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
       state.enable(g.SCISSOR_TEST);
       state.scissor(...pixelsInto(this.scissorRect, table, this.table.w, this.table.h));
-      this.drawRange(this.end, this.reflectedEnd);
-      if (outside) this.drawRange(this.horizon, this.sky);
+      this.drawReflected(this.end, this.coarseSplit, this.reflectedEnd);
+      if (outside) {
+        state.useProgram(this.extProg);
+        this.camera(5, f.pose.eye, this.extLoc);
+        this.drawReflected(this.horizon, this.railSplit, this.sky);
+      }
       state.disable(g.SCISSOR_TEST);
       this.table.finish();
     }
+    state.useProgram(this.roomProg);
+    g.uniform1i(this.roomLoc.practicalsOn, Number(fixtures));
     state.sample(13, table ? this.table.tex : this.paper);
-    g.uniform1i(this.cameraLoc.deskReflection, Number(!!table));
+    g.uniform1i(this.roomLoc.deskReflection, Number(!!table));
     state.sample(11, floor ? this.floor.tex : this.paper);
-    g.uniform1i(this.cameraLoc.floorReflection, Number(floor));
+    g.uniform1i(this.roomLoc.floorReflection, Number(floor));
     this.scene.bind(W, H);
-    this.camera(0, f.pose.eye);
     state.clearColor(
       0.047 + yard * 0.087 + f.dawn * 0.48,
       0.081 + yard * 0.24 + f.dawn * 0.25,
@@ -802,21 +920,23 @@ export class Renderer4B {
       1,
     );
     g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
-    if (hall) this.drawRange(this.hall, this.end);
-    else if (W * H >= 1280 * 720 && tier > 512 && !f.focus) {
+    if (hall) {
+      state.useProgram(this.hallProg);
+      this.camera(0, f.pose.eye, this.hallLoc);
+      this.drawRange(this.hall, this.end);
+    } else if (W * H >= 1280 * 720 && tier > 512 && !f.focus) {
       // Amortize a second vertex pass from 720p. Small targets and Eco skip it.
       // Both programs share the invariant vertex projection and sample grid.
       state.useProgram(this.shade);
       this.camera(0, f.pose.eye, this.depthLoc);
       g.colorMask(false, false, false, false);
-      this.drawOpaque(rect, true);
+      this.drawDepthOpaque(rect, true);
       g.colorMask(true, true, true, true);
-      state.useProgram(this.model);
       state.depthFunc(g.EQUAL);
       state.depthMask(false);
-      this.drawOpaque(rect, true);
+      this.drawShadedOpaque(f.pose.eye, rect, true);
       state.depthFunc(g.LEQUAL);
-    } else this.drawOpaque(rect, tier > 512);
+    } else this.drawShadedOpaque(f.pose.eye, rect, tier > 512);
     // Keep the opaque scene entirely on the GPU. Sample it again through
     // individual droplets only while the glazing is in view.
     const refract = wet && f.focus === 0;
@@ -856,14 +976,27 @@ export class Renderer4B {
       this.previous = this.resolved;
       this.resolved = swap;
     }
+    const halfW = Math.max(1, W >> 1), halfH = Math.max(1, H >> 1);
+    const quarterW = Math.max(1, W >> 2), quarterH = Math.max(1, H >> 2);
     const shafts = !hall && tier > 512 && f.focus < 0.92;
+    const lensHeight = tier > 512 ? 0.5 * tan * H : 0;
+    // Only light shafts and contact shadows sample the reduced depth buffer.
+    const useHalfDepth = this.hasHalfFloat && (shafts || lensHeight > 0);
+    if (useHalfDepth) {
+      this.halfDepth.bind(halfW, halfH);
+      state.useProgram(this.programs.downDepth);
+      state.sample(0, this.scene.depth!);
+      state.drawArrays(g.TRIANGLES, 0, 3);
+    }
+    const postDepth = useHalfDepth ? this.halfDepth.tex : this.scene.depth!;
     if (shafts) {
-      this.shafts.bind(Math.max(1, W >> 2), Math.max(1, H >> 2));
+      this.shafts.bind(quarterW, quarterH);
       const fog = this.programs.scatter;
       state.useProgram(fog);
-      state.sample(0, this.scene.depth!);
+      state.sample(0, postDepth);
       state.sample(2, this.shadow.tex);
       state.sample(7, this.skylight.tex);
+      g.uniform1i(this.fogLoc.depthIsInvZ, Number(useHalfDepth));
       g.uniform3fv(this.fogLoc.eye, f.pose.eye);
       g.uniform3fv(this.fogLoc.front, look);
       g.uniform3fv(this.fogLoc.upV, up);
@@ -871,13 +1004,23 @@ export class Renderer4B {
       state.drawArrays(g.TRIANGLES, 0, 3);
       this.shafts.finish();
     }
-    this.glow.bind(Math.max(1, W >> 1), Math.max(1, H >> 1));
+    this.glow.bind(halfW, halfH);
     state.useProgram(this.extract);
     state.sample(0, color);
-    state.sample(3, this.scene.depth!);
-    g.uniform1f(this.heightLoc, tier > 512 ? 0.5 * tan * H : 0);
+    state.sample(3, postDepth);
+    g.uniform1i(this.extractLoc.depthIsInvZ, Number(useHalfDepth));
+    g.uniform2f(this.extractLoc.invScene, 1 / W, 1 / H);
+    g.uniform1f(this.extractLoc.lensHeight, lensHeight);
     state.drawArrays(g.TRIANGLES, 0, 3);
     this.glow.finish();
+    if (!hall) {
+      this.bloomTarget.bind(quarterW, quarterH);
+      state.useProgram(this.programs.bloom);
+      state.sample(0, this.glow.tex);
+      g.uniform2f(this.bloomLoc.size, w, h);
+      g.uniform1f(this.bloomLoc.encodeScale, this.hasHalfFloat ? 1 : 0.25);
+      state.drawArrays(g.TRIANGLES, 0, 3);
+    }
     state.bindFramebuffer(g.FRAMEBUFFER, null);
     state.viewport(0, 0, w, h);
     state.useProgram(this.finish);
@@ -900,6 +1043,11 @@ export class Renderer4B {
     state.sample(4, shafts ? this.shafts.tex : this.paper);
     g.uniform1i(this.postLoc.shaftsOn, Number(shafts));
     state.sample(2, this.glow.tex);
+    state.sample(6, this.bloomTarget.w ? this.bloomTarget.tex : this.paper);
+    state.sample(7, postDepth);
+    g.uniform1i(this.postLoc.depthIsInvZ, Number(useHalfDepth));
+    g.uniform1f(this.postLoc.bloomDecode, this.hasHalfFloat ? 1 : 4);
+    g.uniform2f(this.postLoc.invScene, 1 / W, 1 / H);
     state.sample(0, color);
     state.sample(5, this.focusedTerminal.w ? this.focusedTerminal.tex : this.terminal.tex);
     g.uniform1f(this.postLoc.handoff, f.off ? 0 : range(f.focus, 0.42, 1));
@@ -922,6 +1070,8 @@ export class Renderer4B {
       this.rainSurface,
       this.scope,
       this.glow,
+      this.halfDepth,
+      this.bloomTarget,
       this.shafts,
       this.floor,
       this.practicalAtlas,

@@ -30,68 +30,82 @@ export function makeMaterials() {
       (field[x0 + y1]! * (1 - u) + field[x1 + y1]! * u) * v
     );
   }
+  const invN = 1 / n;
   for (let layer = 0; layer < layers; layer++) {
     const offset = area * 4 * layer;
-    for (let i = 0; i < area; i++) {
-      const x = (i % n) / n,
-        y = Math.floor(i / n) / n;
-      const grain = field[i]!,
-        broad = noise(x, y, 4),
-        pits = noise(x, y, 64);
-      let h = 0,
-        rough = 0,
-        tone = 0;
-      if (layer === 0) {
-        // Travertine plaster, pits and hairline crazing along the old skim.
-        const ridge = noise(x + 0.018 * pits, y, 8) + noise(x, y, 32) * 0.17;
-        const crack = (1 - clamp(Math.abs(ridge) * 52)) * clamp(3 * broad);
-        h = broad * 0.44 + pits * 0.22 + grain * 0.074 + ridge * 0.3 - crack * 0.045;
-        tone = 0.17 * broad + h * 0.47 - crack * 0.09;
-        rough = 0.82 + grain * 0.19;
-      } else if (layer === 1) {
-        // Growth rings bend around two oval knots, with long pores running
-        // down the fibre and islands of worn lacquer.
-        const dx = (x - 0.33) * 0.72,
-          dy = (y - 0.28) * 1.6;
-        const r = Math.sqrt(dx * dx + dy * dy),
-          knot = Math.exp(-r * r * 86);
-        const t = y + 0.032 * noise(x, y, 4, 8) + 0.052 * broad + dy * knot * 0.67;
-        const latewood = Math.pow(0.5 + 0.5 * Math.cos(t * tau * 27 + noise(x, t, 8, 32) * 3.2), 5);
-        const fibre = noise(x, t, 4, 128) * 0.31 + noise(x, t, 4, 32) * 0.42 + noise(x, t, 16, 128) * 0.2;
-        const swirl = knot * (0.22 * Math.cos(192 * r) + 0.49 * Math.exp(-r * 36));
-        tone = fibre * 0.68 - 0.16 * latewood - swirl + grain * 0.092;
-        h = tone * 0.33 + pits * 0.027;
-        rough = 0.37 + 0.23 * noise(x, y, 16, 8) - tone * 0.38;
-      } else if (layer === 2) {
-        // Brushed metal and enamel. Scuffs break up the reflection.
-        const scratch = clamp((-noise(x + y * 0.031, y, 4, 256) - 0.295) * 7);
-        h = grain * 0.037 + scratch * 0.07 + pits * 0.02;
-        tone = grain * 0.065 + scratch * 0.14 + broad * 0.083;
-        rough = 0.27 + broad * 0.26 + scratch * 0.4 + pits * 0.16;
-      } else if (layer === 3) {
-        const warp = Math.cos(x * tau * 64),
-          weft = Math.cos(y * tau * 64);
-        const twill = Math.sin((x + y) * tau * 32);
-        h = 0.066 * (warp + weft + (warp - weft) * twill) + grain * 0.19 + pits * 0.041;
-        tone = h * 0.85 + noise(x, y, 32) * 0.22 + broad * 0.17;
-        rough = 0.84 + grain * 0.155;
-      } else {
-        const crease = Math.abs(noise(x + 0.01 * pits, y, 32) + 0.28 * pits);
-        h = Math.min(0.158, crease * 1.52) + grain * 0.03 + broad * 0.11;
-        tone = h * 0.71 + grain * 0.074 + broad * 0.14 - 0.08;
-        rough = 0.57 + 0.18 * broad - crease * 0.46;
+    for (let iy = 0; iy < n; iy++) {
+      const y = iy * invN;
+      const row = iy * n;
+      for (let ix = 0; ix < n; ix++) {
+        const i = row + ix;
+        const x = ix * invN;
+        const grain = field[i]!,
+          broad = noise(x, y, 4),
+          pits = noise(x, y, 64);
+        let h = 0,
+          rough = 0,
+          tone = 0;
+        if (layer === 0) {
+          // Travertine plaster, pits and hairline crazing along the old skim.
+          const ridge = noise(x + 0.018 * pits, y, 8) + noise(x, y, 32) * 0.17;
+          const crack = (1 - clamp(Math.abs(ridge) * 52)) * clamp(3 * broad);
+          h = broad * 0.44 + pits * 0.22 + grain * 0.074 + ridge * 0.3 - crack * 0.045;
+          tone = 0.17 * broad + h * 0.47 - crack * 0.09;
+          rough = 0.82 + grain * 0.19;
+        } else if (layer === 1) {
+          // Growth rings bend around two oval knots, with long pores running
+          // down the fibre and islands of worn lacquer.
+          const dx = (x - 0.33) * 0.72,
+            dy = (y - 0.28) * 1.6;
+          const r2 = dx * dx + dy * dy,
+            r = Math.sqrt(r2),
+            knot = Math.exp(-r2 * 86);
+          const t = y + 0.032 * noise(x, y, 4, 8) + 0.052 * broad + dy * knot * 0.67;
+          const lw = 0.5 + 0.5 * Math.cos(t * tau * 27 + noise(x, t, 8, 32) * 3.2);
+          const lw2 = lw * lw;
+          const latewood = lw2 * lw2 * lw;
+          const fibre = noise(x, t, 4, 128) * 0.31 + noise(x, t, 4, 32) * 0.42 + noise(x, t, 16, 128) * 0.2;
+          const swirl = knot * (0.22 * Math.cos(192 * r) + 0.49 * Math.exp(-r * 36));
+          tone = fibre * 0.68 - 0.16 * latewood - swirl + grain * 0.092;
+          h = tone * 0.33 + pits * 0.027;
+          rough = 0.37 + 0.23 * noise(x, y, 16, 8) - tone * 0.38;
+        } else if (layer === 2) {
+          // Brushed metal and enamel. Scuffs break up the reflection.
+          const scratch = clamp((-noise(x + y * 0.031, y, 4, 256) - 0.295) * 7);
+          h = grain * 0.037 + scratch * 0.07 + pits * 0.02;
+          tone = grain * 0.065 + scratch * 0.14 + broad * 0.083;
+          rough = 0.27 + broad * 0.26 + scratch * 0.4 + pits * 0.16;
+        } else if (layer === 3) {
+          const warp = Math.cos(x * tau * 64),
+            weft = Math.cos(y * tau * 64);
+          const twill = Math.sin((x + y) * tau * 32);
+          h = 0.066 * (warp + weft + (warp - weft) * twill) + grain * 0.19 + pits * 0.041;
+          tone = h * 0.85 + noise(x, y, 32) * 0.22 + broad * 0.17;
+          rough = 0.84 + grain * 0.155;
+        } else {
+          const crease = Math.abs(noise(x + 0.01 * pits, y, 32) + 0.28 * pits);
+          h = Math.min(0.158, crease * 1.52) + grain * 0.03 + broad * 0.11;
+          tone = h * 0.71 + grain * 0.074 + broad * 0.14 - 0.08;
+          rough = 0.57 + 0.18 * broad - crease * 0.46;
+        }
+        height[i] = h;
+        const p = offset + i * 4;
+        bytes[p + 2] = 128 + tone * 137;
+        bytes[p + 3] = 255 * rough;
       }
-      height[i] = h;
-      const p = offset + i * 4;
-      bytes[p + 2] = 128 + tone * 137;
-      bytes[p + 3] = 255 * rough;
     }
-    for (let i = 0; i < area; i++) {
-      const p = offset + i * 4;
-      const left = i % n === 0 ? i + n - 1 : i - 1,
-        right = i % n === n - 1 ? i - n + 1 : i + 1;
-      bytes[p] = 128 + (height[left]! - height[right]!) * 170;
-      bytes[p + 1] = 128 + (height[(i + area - n) % area]! - height[(i + n) % area]!) * 170;
+    for (let iy = 0; iy < n; iy++) {
+      const row = iy * n;
+      const up = ((iy - 1) & (n - 1)) * n;
+      const dn = ((iy + 1) & (n - 1)) * n;
+      for (let ix = 0; ix < n; ix++) {
+        const i = row + ix;
+        const p = offset + i * 4;
+        const left = row + ((ix - 1) & (n - 1));
+        const right = row + ((ix + 1) & (n - 1));
+        bytes[p] = 128 + (height[left]! - height[right]!) * 170;
+        bytes[p + 1] = 128 + (height[up + ix]! - height[dn + ix]!) * 170;
+      }
     }
   }
   return new Uint8Array(bytes.buffer);

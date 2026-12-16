@@ -49,22 +49,29 @@ export function bakeVolume(data: number[], end: number, bounce?: Uint8Array) {
     const j = i + stride,
       k = j + stride,
       l = k + stride;
-    const length = (s: number, t: number) =>
-      Math.hypot(data[s]! - data[t]!, data[s + 1]! - data[t + 1]!, data[s + 2]! - data[t + 2]!);
-    const rows = Math.max(1, Math.ceil(Math.max(length(i, l), length(j, k)) * scale * 1.35));
-    const cols = Math.max(1, Math.ceil(Math.max(length(i, j), length(l, k)) * scale * 1.35));
+    const x0 = data[i]!, y0 = data[i + 1]!, z0 = data[i + 2]!;
+    const x1 = data[j]!, y1 = data[j + 1]!, z1 = data[j + 2]!;
+    const x2 = data[k]!, y2 = data[k + 1]!, z2 = data[k + 2]!;
+    const x3 = data[l]!, y3 = data[l + 1]!, z3 = data[l + 2]!;
+    const lenIL = Math.hypot(x0 - x3, y0 - y3, z0 - z3);
+    const lenJK = Math.hypot(x1 - x2, y1 - y2, z1 - z2);
+    const lenIJ = Math.hypot(x0 - x1, y0 - y1, z0 - z1);
+    const lenLK = Math.hypot(x3 - x2, y3 - y2, z3 - z2);
+    const rows = Math.max(1, Math.ceil(Math.max(lenIL, lenJK) * scale * 1.35));
+    const cols = Math.max(1, Math.ceil(Math.max(lenIJ, lenLK) * scale * 1.35));
+    const halfW = w * 0.5, halfD = d * 0.5, invRows = 1 / rows, invCols = 1 / cols;
     for (let r = 0; r <= rows; r++) {
-      const t = r / rows,
+      const t = r * invRows,
         u = 1 - t;
-      let x = (data[i]! * u + data[l]! * t) * scale + w / 2;
-      let y = (data[i + 1]! * u + data[l + 1]! * t) * scale + 2;
-      let z = (data[i + 2]! * u + data[l + 2]! * t) * scale + d / 2;
-      const dx = ((data[j]! * u + data[k]! * t) * scale + w / 2 - x) / cols;
-      const dy = ((data[j + 1]! * u + data[k + 1]! * t) * scale + 2 - y) / cols;
-      const dz = ((data[j + 2]! * u + data[k + 2]! * t) * scale + d / 2 - z) / cols;
+      let x = (x0 * u + x3 * t) * scale + halfW;
+      let y = (y0 * u + y3 * t) * scale + 2;
+      let z = (z0 * u + z3 * t) * scale + halfD;
+      const dx = ((x1 * u + x2 * t) * scale + halfW - x) * invCols;
+      const dy = ((y1 * u + y2 * t) * scale + 2 - y) * invCols;
+      const dz = ((z1 * u + z2 * t) * scale + halfD - z) * invCols;
       for (let c = 0; c <= cols; c++, x += dx, y += dy, z += dz) {
         if (x >= 0 && x < w && y >= 0 && y < h && z >= 0 && z < d)
-          solid[Math.floor(x) + w * Math.floor(y) + slice * Math.floor(z)] = pigment;
+          solid[(x | 0) + w * (y | 0) + slice * (z | 0)] = pigment;
       }
     }
   }

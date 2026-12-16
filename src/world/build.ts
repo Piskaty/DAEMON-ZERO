@@ -22,21 +22,33 @@ function weld(vertices: ArrayBuffer, indices: Uint32Array) {
   let used = 0;
   for (let i = 0; i < count; i++) {
     const src = i * 7;
-    let h = 0;
-    for (let j = 0; j < 7; j++) h = Math.imul(h ^ words[src + j]!, 16777619);
+    const w0 = words[src]!, w1 = words[src + 1]!, w2 = words[src + 2]!, w3 = words[src + 3]!,
+      w4 = words[src + 4]!, w5 = words[src + 5]!, w6 = words[src + 6]!;
+    let h = Math.imul(w0, 16777619);
+    h = Math.imul(h ^ w1, 16777619);
+    h = Math.imul(h ^ w2, 16777619);
+    h = Math.imul(h ^ w3, 16777619);
+    h = Math.imul(h ^ w4, 16777619);
+    h = Math.imul(h ^ w5, 16777619);
+    h = Math.imul(h ^ w6, 16777619);
     let at = (h ^ (h >>> 16)) & mask;
-    while (slots[at]) {
-      const match = (slots[at]! - 1) * 7;
-      let j = 0;
-      while (j < 7 && words[match + j] === words[src + j]) j++;
-      if (j === 7) break;
+    let slot = slots[at]!;
+    while (slot) {
+      const m = (slot - 1) * 7;
+      if (
+        words[m] === w0 && words[m + 1] === w1 && words[m + 2] === w2 && words[m + 3] === w3 &&
+        words[m + 4] === w4 && words[m + 5] === w5 && words[m + 6] === w6
+      ) break;
       at = (at + 1) & mask;
+      slot = slots[at]!;
     }
-    if (!slots[at]) {
-      for (let j = 0; j < 7; j++) words[used * 7 + j] = words[src + j]!;
-      slots[at] = ++used;
+    if (!slot) {
+      const dst = used * 7;
+      words[dst] = w0; words[dst + 1] = w1; words[dst + 2] = w2; words[dst + 3] = w3;
+      words[dst + 4] = w4; words[dst + 5] = w5; words[dst + 6] = w6;
+      slot = slots[at] = ++used;
     }
-    remap[i] = slots[at]! - 1;
+    remap[i] = slot - 1;
   }
   for (let i = 0; i < indices.length; i++) indices[i] = remap[indices[i]!]!;
   return vertices.slice(0, used * 28);
@@ -89,7 +101,9 @@ function pack(mesh: Mesh, interior: number, horizon: number, sky: number) {
   for (let q = sky / (4 * stride); q < count / 4; q++) emit(q);
   // Secondary views reuse vertex storage. Skip sub-pixel fittings in
   // reflections, but keep emissive faces regardless of their footprint.
-  const coarse: number[] = [];
+  // Partition closed solids first so mirror cameras can cull backfaces with CW winding.
+  const coarseClosed: number[] = [];
+  const coarseOpen: number[] = [];
   for (let i = 0; i < interior; i += 4 * stride) {
     const material = data[i + 11]!;
     if (material !== M.Light && material !== M.Sign && material !== M.Tube) {
@@ -98,13 +112,16 @@ function pack(mesh: Mesh, interior: number, horizon: number, sky: number) {
         (data[i]! - data[a]!) ** 2 + (data[i + 1]! - data[a + 1]!) ** 2 + (data[i + 2]! - data[a + 2]!) ** 2;
       if (extent < 0.036 ** 2) continue;
     }
-    const v = i / stride;
-    coarse.push(v, v + 1, v + 2, v, v + 2, v + 3);
+    const q = i / (4 * stride);
+    const v = q * 4;
+    (closed[q] ? coarseClosed : coarseOpen).push(v, v + 1, v + 2, v, v + 2, v + 3);
   }
-  const combined = new Uint32Array(indices.length + coarse.length);
+  const coarseSplit = indices.length + coarseClosed.length;
+  const combined = new Uint32Array(coarseSplit + coarseOpen.length);
   combined.set(indices);
-  combined.set(coarse, indices.length);
-  return { vertices: weld(vertices, combined), indices: combined, end: indices.length, roomSplit, citySplit, railSplit };
+  combined.set(coarseClosed, indices.length);
+  combined.set(coarseOpen, coarseSplit);
+  return { vertices: weld(vertices, combined), indices: combined, end: indices.length, coarseSplit, roomSplit, citySplit, railSplit };
 }
 
 export function buildScene() {

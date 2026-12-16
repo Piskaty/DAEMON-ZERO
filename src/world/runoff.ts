@@ -96,10 +96,12 @@ export class Runoff {
             other = b[l + 2]!;
           const dx = b[l]! - x,
             dy = b[l + 1]! - y;
-          if (!other || dx * dx + dy * dy > (r + other) ** 2) continue;
-          const mass = r ** 3 + other ** 3;
-          x += (dx * other ** 3) / mass;
-          y += (dy * other ** 3) / mass;
+          const sumR = r + other;
+          if (!other || dx * dx + dy * dy > sumR * sumR) continue;
+          const r3 = r * r * r, o3 = other * other * other;
+          const mass = r3 + o3;
+          x += (dx * o3) / mass;
+          y += (dy * o3) / mass;
           r = Math.min(0.014, Math.cbrt(mass));
           speed = Math.max(speed, b[l + 3]!);
           hold = 0;

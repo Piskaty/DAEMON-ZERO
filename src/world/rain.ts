@@ -16,6 +16,32 @@ vec4 rivulets(vec2 p,out float wake){
  float gleam=(1.-smoothstep(.0,.42,length(slope-vec2(-.34,.44))))*cap;
  return vec4(slope*(.61+cap),cap+.31*wake,caustic*.94+gleam+h.b*.09+wake*.076);
 }
+vec4 staticBeads(vec2 p,float pxScale){
+ float lane=floor(p.x);
+ float seed=hash(vec2(lane,17.6));
+ p.y+=seed*39.;
+ vec2 id=floor(p);
+ float h=hash(id);
+ if(h<.26)return vec4(0.);
+ vec2 q=fract(p)-.5;
+ q.x+=(hash(id+7.)-.5)*.57;
+ q.y+=(hash(id-3.)-.5)*.36;
+ float size=.033+.137*h*h;
+ q.x+=q.y*(h-.52)*.28;
+ q.y*=.7+.39*hash(id+11.);
+ vec2 k=q/size;
+ float d2=dot(k,k);
+ if(d2>2.56)return vec4(0.);
+ float d=sqrt(d2)+.047*sin(4.*k.x+h*13.)*sin(3.*k.y+seed*9.);
+ float aa=clamp(.65*pxScale/size,.09,.53);
+ float mask=1.-smoothstep(1.-aa,1.+aa,d);
+ if(mask<=.001)return vec4(0.);
+ float rim=smoothstep(.57,.98,d)*mask;
+ float glint=1.-smoothstep(.031,.236+aa*.4,length(k-vec2(.31-.7*seed,.48)));
+ float sparkle=glint*mask*smoothstep(.28,.76,h);
+ float caustic=rim*sat(-k.y+.52*k.x)*(.28+.56*seed);
+ return vec4(k*mask*(.46+.57*d),mask,sparkle+caustic);
+}
 vec4 beads(vec2 p,float t,float slide){
  float lane=floor(p.x);
  float seed=hash(vec2(lane,17.6));
@@ -51,10 +77,10 @@ vec4 beads(vec2 p,float t,float slide){
  return vec4(k*mask*(.46+.57*d)+vec2(k.x*tail,.0),mask+.44*tail,sparkle+caustic);
 }
 
-float falling(vec2 p,float layer,float t){
+float falling(vec2 p,float layer,float t,float gustBase){
  // Vary trajectory with distance and gusts. A drop retains its own speed,
  // width and shutter length for the entire fall.
- float gust=.032*sin(t*.71+layer*2.7)+.018*sin(t*1.72);
+ float gust=.032*sin(t*.71+layer*2.7)+gustBase;
  p.x+=p.y*(weather.z*.65+gust+.019*layer);
  p.x*=16.+layer*3.;
  float column=hash(vec2(floor(p.x),layer*61.));
@@ -86,14 +112,16 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
    // the pane. Their contrast drops off below a pixel, preventing shimmer.
    float clearPath=1.-smoothstep(.0,.41,wake);
    float footprint=length(fwidth(p));
-   float near=1.-smoothstep(.0012,.011,footprint);
-   float clustered= .38+.62*smoothstep(.19,.62,noise(p*vec2(4.5,2.1)));
-   // The coarse layer is resolved even from the far side of the room.
-   // Condensation between the large drops resolves as you approach.
-   vec4 layer=beads(wetUV*vec2(23.4,19.5),time,0.);
-   layer+=beads(wetUV*vec2(42.,35.2)+41.,time,.0)*(.46+.38*near);
-   if(detail>=.8)layer+=beads(p*87.+4.,time,.0)*.43*near;
-   drop+=clearPath*layer*clustered*(.56+.79*focus);
+   if(clearPath>.001){
+     float near=1.-smoothstep(.0012,.011,footprint);
+     float clustered=.38+.62*smoothstep(.19,.62,noise(p*vec2(4.5,2.1)));
+     // The coarse layer is resolved even from the far side of the room.
+     // Condensation between the large drops resolves as you approach.
+     vec4 layer=staticBeads(wetUV*vec2(23.4,19.5),footprint*21.5);
+     layer+=staticBeads(wetUV*vec2(42.,35.2)+41.,footprint*38.6)*(.46+.38*near);
+     if(detail>=.8&&near>.001)layer+=staticBeads(p*87.+4.,footprint*87.)*.43*near;
+     drop+=clearPath*layer*clustered*(.56+.79*focus);
+   }
  }else{
    drop=beads(wetUV*vec2(13.1,2.7),time,1.);
    drop+=beads(wetUV*vec2(24.6,20.8),time,0.)*.87;
@@ -116,15 +144,16 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
  drop.x+=sign(side)*channel*.38;
  drop.w+=channel*(.041+.19*micro);
  // A moving highlight runs along the thinning edges of older tracks.
- drop.w+=wake*smoothstep(.37,.84,noise(p*vec2(111.,6.)+vec2(.0,time*.39)))*.163;
+ if(wake>.001)drop.w+=wake*smoothstep(.37,.84,noise(p*vec2(111.,6.)+vec2(.0,time*.39)))*.163;
  float fres=square(1.-abs(dot(n,v)));
  float streak=0.;
  vec2 dir=vec2(frontPane?v.x:v.z,v.y)/max(.21,abs(dot(n,v)));
+ float gustBase=.018*sin(time*1.72);
  for(int i=1;i<=3;i++){
    if(detail<.8&&i==3)break;
    float z=float(i);
    vec2 world=p-dir*(z*z*.59);
-   streak+=falling(world,z,time)*(.72-.088*z);
+   streak+=falling(world,z,time,gustBase)*(.72-.088*z);
  }
  // Keep both samples inside the padding used in windowRects.
  vec2 bend=clamp(drop.xy*wet,vec2(-1.),vec2(1.))*vec2(.009,.013);
