@@ -1,22 +1,48 @@
 import { bounceLight } from './bounce';
 import { Fx, M, stride, voxels } from './mesh';
 
+// File layout only. Separate the two fields and predict each voxel from
+// the same position in the previous XY slice. Unsigned byte wraparound
+// preserves negative differences exactly, including at thin occluders.
+const sliceBytes = 2 * voxels.x * voxels.y;
+export function encodeVolume(volume: Uint8Array, dst: Uint8Array) {
+  const plane = volume.length / 2;
+  for (let i = 0, j = 0; i < volume.length; i += 2, j++) {
+    dst[j] = volume[i]! - (i < sliceBytes ? 0 : volume[i - sliceBytes]!);
+    dst[plane + j] = volume[i + 1]! - (i < sliceBytes ? 0 : volume[i + 1 - sliceBytes]!);
+  }
+}
+
+export function decodeVolume(src: Uint8Array) {
+  const volume = new Uint8Array(src.length);
+  const plane = src.length / 2;
+  for (let i = 0, j = 0; i < volume.length; i += 2, j++) {
+    volume[i] = src[j]! + (i < sliceBytes ? 0 : volume[i - sliceBytes]!);
+    volume[i + 1] = src[plane + j]! + (i < sliceBytes ? 0 : volume[i + 1 - sliceBytes]!);
+  }
+  return volume;
+}
+
 // A two-channel 3D texture for the 8 × 6 metre room. The extra voxels on
 // each side include the shell. Movable objects receive this light but never
 // leave an imprint behind. Their shadows come from the live depth passes.
-export function bakeVolume(data: number[], end: number, bounce?: Uint8Array) {
+export function bakeVolume(data: ArrayLike<number>, end: number, bounce?: Uint8Array, rays?: number) {
   const { x: w, y: h, z: d, density: scale } = voxels;
   const slice = w * h,
     count = slice * d;
   const solid = new Uint32Array(count);
   const a = new Float32Array(count);
   const out = new Uint8Array(count * 2);
+  let globe = false, string = false;
   // Scan along the two edges of each quad, then between the edges. This
   // also covers bent faces (leaves, shade, upholstery, bevels).
   for (let i = 0; i < end; i += stride * 4) {
     const material = data[i + 11]!,
       fx = data[i + 12]!;
+    if (fx === Fx.Opal) globe = true;
+    if (fx === Fx.String && data[i + 1]! > 2) string = true;
     if (
+      (fx >= Fx.CatBody && fx <= Fx.CatFace) ||
       fx === Fx.Fan ||
       fx === Fx.Chair ||
       fx === Fx.ChairBase ||
@@ -119,6 +145,6 @@ export function bakeVolume(data: number[], end: number, bounce?: Uint8Array) {
         }
       }
   }
-  if (bounce) bounceLight(solid, bounce);
+  if (bounce) bounceLight(solid, bounce, rays, globe, string);
   return out;
 }

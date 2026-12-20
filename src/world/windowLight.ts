@@ -1,9 +1,26 @@
+import { blinds } from './space';
+
+export const lightning = `
+const vec3 coldKey=vec3(.69,.814,1.);
+float blindOpening(vec2 atPane){
+ float y=atPane.y-.514*(.012+${blinds.drop});
+ float row=clamp(round((${blinds.top}-y)/blindPose.z),0.,${blinds.count-1}.);
+ float distance=abs(y-(${blinds.top}-row*blindPose.z));
+ return smoothstep(blindPose.w-.0035,blindPose.w+.0035,distance);
+}
+float portal(vec2 atPane){
+ vec2 edge=abs(atPane-vec2(0.,1.614))-vec2(3.96,1.027);
+ return (1.-smoothstep(-.012,.012,max(edge.x,edge.y)))*blindOpening(atPane);
+}
+`;
+
 // Project the beams with the same basis as the street shadow camera.
 // Both the participating medium and the surface it hits use this aperture.
 export const windowLight = `
 vec3 platformLight(vec2 atPane,float travel){
  float night=(1.-dawn)*power.x;
  float aperture=smoothstep(.57,.84,atPane.y)*(1.-smoothstep(2.42,2.77,atPane.y));
+ if(aperture<=.0||night<=.0)return vec3(0.);
  float bay=abs(fract(atPane.x*.625)-.5);
  float edge=.042+.015*travel;
  float open=smoothstep(.008,edge,bay);
@@ -46,5 +63,51 @@ vec3 reflectedNeon(vec3 ray,float rough,float cover){
  float board=exp(-length((station-vec2(1.84,2.1))*vec2(.51,.43))/(1.+spread*2.7));
  light+=power.x*(vec3(.16,.93,1.31)*tube+mix(vec3(1.51,.344,.05),vec3(.12,.95,1.),fixedSign)*board);
  return light*visibility/(.52+distance*.21+rough*2.3);
+}
+`;
+
+// The wet pane scatters the light coming up from the track. Use a
+// virtual strip of emitters behind the glass for the transmitted light.
+export const trainImage = { height: 1.29, distance: 3.45 } as const;
+
+// Project in pane space so the bright lip follows the window. The
+// normal already sampled for the receiver scatters it.
+export const paneProjection = `
+float caustic(vec2 pane,vec2 grain,float travel){
+ vec2 p=pane*vec2(21.3,4.7);
+ float lane=floor(p.x);
+ float seed=hash(vec2(lane,147.));
+ float y=p.y+paneSource.z+seed;
+ float offset=.064*sin(pane.y*9.13+seed*31.);
+ vec2 q=vec2(fract(p.x)-.5+offset,fract(y)-.5);
+ q+=(grain-.5)*.136;
+ q.x+=weather.z*q.y;
+ vec2 r=q*vec2(6.6,2.38);
+ float rim=abs(dot(r,r)-.57);
+ float focus=1.-smoothstep(.02,.31+.084*travel,rim);
+ float trail=1.-smoothstep(.006,.069,abs(q.x));
+ return (focus*(.31+.83*smoothstep(-.35,.17,q.y))+.23*trail)*seed/(1.+travel*travel);
+}
+float carriageSweep(vec3 p,vec3 n){
+ float travel=max(.0,p.z+3.012);
+ // Project the four 7.96 m cars, including the narrower light through
+ // each pair of doors. Nearby blinds see the highest-contrast edges.
+ float x=p.x*(1.46-.076*travel)-train*.62;
+ float car=mod(x,7.96)-3.98;
+ float local=abs(car-round(car));
+ float glass=1.-smoothstep(.294,.436+.019*travel,local);
+ float doorLight=abs(round(car))==2.?.48:1.;
+ float opening=glass*doorLight*(1.-smoothstep(3.21,3.55,abs(car)));
+ // A fixed upward direction misses the bed. Intersect the line from
+ // each receiver to the virtual source with the window instead.
+ float rise=(${trainImage.height}-p.y)/(${trainImage.distance}+travel);
+ vec2 pane=vec2(p.x-.18*travel,p.y+rise*travel);
+ float height=abs(pane.y-${trainImage.height});
+ float stripe=1.-smoothstep(.33,.51+.058*travel,height);
+ float muntin=smoothstep(.011,.081,abs(fract(pane.x*.625)-.5));
+ float through=travel<.24?1.:portal(pane);
+ float cosine=sat(dot(n,vec3(-.18,rise,-1.)));
+ float beam=paneSource.x*through*stripe*opening*muntin*(1.-smoothstep(14.98,15.92,abs(x)));
+ return beam*(.105+cosine);
 }
 `;

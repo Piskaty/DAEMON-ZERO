@@ -42,8 +42,10 @@ export class Preparation {
     this.worker?.terminate();
     this.worker = undefined;
     try {
-      const { buildScene } = await import('./build');
-      if (!this.cancelled) this.finish(buildScene(), 'local');
+      const { prepareScene } = await import('./build');
+      if (this.cancelled) return;
+      const scene = await prepareScene();
+      if (!this.cancelled) this.finish(scene, 'local');
     } catch (error) {
       this.failed = true;
       console.error('Scene preparation failed', error);

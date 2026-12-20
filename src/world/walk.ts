@@ -1,3 +1,4 @@
+import { Storm } from './frameUniforms';
 import type { GpuProfiler } from '../render/gpuProfiler';
 import { glState } from '../render/glState';
 import { carryInto, CarryMotion } from './carry';
@@ -240,6 +241,7 @@ export class Walk {
   private viewer?: Peephole;
   private viewerNote = '';
   private f: Frame = {
+    storm: new Storm(),
     mug: [...locations.counter],
     grip: 0,
     lag: [0, 0, 0],
@@ -899,6 +901,11 @@ export class Walk {
     this.pace.resize(previousPixels, pixels);
     if (this.stats) this.perf = 'Measuring frame times…';
   }
+  // Start the independent geometry job as soon as the renderer is
+  // attached. The first animation callback can queue shaders concurrently.
+  prepare() {
+    return this.prep ??= new Preparation();
+  }
   update(gl: WebGL2RenderingContext | null, ms: number, menu: 'title' | 'settings' | null = null, profiler?: GpuProfiler) {
     this.profiler = profiler;
     const g = this.g,
@@ -913,7 +920,7 @@ export class Walk {
     if (this.compiling && gl !== this.compiling.g) this.cancelLoad();
     if (gl && !this.gpu && gl !== this.failed) {
       try {
-        const prep = (this.prep ??= new Preparation());
+        const prep = this.prepare();
         const shaders = (this.compiling ??= new ScenePrograms(gl));
         if (prep.failed) {
           this.failed = gl;
@@ -983,6 +990,7 @@ export class Walk {
         this.previewTime += Math.min(0.08, ms / 1000);
       }
       this.roomSound.update(
+        this.f.storm.advance(s.seed, s.time + this.previewTime, g.crtSettings.reducedMotion),
         this.pose,
         s,
         !this.active,
@@ -1036,6 +1044,7 @@ export class Walk {
       (Number(this.testUntil > s.time || !!(s.rule && n.samples.get(s.rule)?.alert)) - f.alert) *
       Math.min(1, dt * 2.6);
     this.roomSound.update(
+      f.storm.advance(s.seed, s.time, g.crtSettings.reducedMotion),
       this.active ? this.pose : focus(),
       s,
       !this.active || this.t === 2.05,

@@ -35,6 +35,7 @@ export class GLStateCache {
   constructor(private gl: GL) {}
 
   beginFrame() { this.draws = 0; }
+  get drawCount() { return this.draws; }
   endFrame() { return this.draws; }
 
   useProgram(program: WebGLProgram | null) {

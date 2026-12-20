@@ -1,10 +1,11 @@
 import { random, clamp } from './space';
 
-import { tileSize, layers } from './mesh';
+import { detailMaps, tileBytes } from './detailMaps';
+import { tileSize, layers, Tile } from './mesh';
 
 // Make periodic height fields once, then store the two slopes, colour
 // variation and roughness in one mipmapped RGBA layer per material.
-export function makeMaterials() {
+export function makeMaterials(contacts?: Uint8Array) {
   const n = tileSize,
     area = n * n,
     tau = 2 * Math.PI;
@@ -31,7 +32,7 @@ export function makeMaterials() {
     );
   }
   const invN = 1 / n;
-  for (let layer = 0; layer < layers; layer++) {
+  for (let layer = 0; layer < Tile.Contact; layer++) {
     const offset = area * 4 * layer;
     for (let iy = 0; iy < n; iy++) {
       const y = iy * invN;
@@ -66,15 +67,15 @@ export function makeMaterials() {
           const latewood = lw2 * lw2 * lw;
           const fibre = noise(x, t, 4, 128) * 0.31 + noise(x, t, 4, 32) * 0.42 + noise(x, t, 16, 128) * 0.2;
           const swirl = knot * (0.22 * Math.cos(192 * r) + 0.49 * Math.exp(-r * 36));
-          tone = fibre * 0.68 - 0.16 * latewood - swirl + grain * 0.092;
-          h = tone * 0.33 + pits * 0.027;
-          rough = 0.37 + 0.23 * noise(x, y, 16, 8) - tone * 0.38;
+          tone = fibre * 0.79 - 0.18 * latewood - swirl + grain * 0.077;
+          h = tone * 0.27 + pits * 0.034;
+          rough = 0.37 + 0.34 * noise(x, y, 8, 16) - tone * 0.48;
         } else if (layer === 2) {
           // Brushed metal and enamel. Scuffs break up the reflection.
           const scratch = clamp((-noise(x + y * 0.031, y, 4, 256) - 0.295) * 7);
           h = grain * 0.037 + scratch * 0.07 + pits * 0.02;
           tone = grain * 0.065 + scratch * 0.14 + broad * 0.083;
-          rough = 0.27 + broad * 0.26 + scratch * 0.4 + pits * 0.16;
+          rough = 0.29 + broad * 0.32 + scratch * 0.49 + pits * 0.19;
         } else if (layer === 3) {
           const warp = Math.cos(x * tau * 64),
             weft = Math.cos(y * tau * 64);
@@ -108,5 +109,11 @@ export function makeMaterials() {
       }
     }
   }
+  if (contacts) bytes.set(contacts, Tile.Contact * tileBytes);
+  detailMaps(bytes);
+  // One bilinear read replaces four hashes and a mix tree in the moving
+  // fog. The other three channels are independent rainfall cell parameters.
+  const storm = random(0x71a1);
+  for (let i = Tile.Weather * tileBytes; i < bytes.length; i++) bytes[i] = storm() * 255;
   return new Uint8Array(bytes.buffer);
 }

@@ -1,6 +1,6 @@
 import { darkroom, records } from './keepsakes';
 import { spineUV, volumes } from './printShop';
-import { sink, stoveDetails } from './galley';
+import { coffeePot, sink, stoveDetails } from './galley';
 import { hand } from './hands';
 import { Mesh, M, Fx } from './mesh';
 import { plant } from './room';
@@ -122,9 +122,11 @@ function kitchen(b: Mesh) {
   b.box(-0.865, 1.157, 0.242, 0.359, 0.433, 0.182, ink, M.Enamel, 0.017);
   b.box(-0.865, 0.961, 0.368, 0.364, 0.038, 0.428, ink, M.Enamel, 0.014);
   b.rod([-0.866, 0.979, 0.449], [-0.866, 0.981, 0.449], 0.127, tin, M.Steel, 36);
-  b.rod([-0.866, 0.981, 0.449], [-0.866, 0.982, 0.449], 0.114, 0x252327, M.Steel, 36);
+  b.rod([-0.866, 0.981, 0.449], [-0.866, 0.982, 0.449], 0.124, 0x979994, M.Steel, 36, Fx.Grate);
   for (let k = 0; k < 5; k++) b.box(-0.865, 1.017 + k * 0.021, 0.334, 0.292, 0.006, 0.003, 0x090c0d, M.Steel);
-  b.box(-0.865, 1.339, 0.37, 0.354, 0.141, 0.428, 0xb7af8a, M.Enamel, 0.024);
+  b.box(-0.865, 1.339, 0.37, 0.354, 0.141, 0.428, 0xbdb6a0, M.Steel, 0.017);
+  for (let k = -3; k <= 3; k++)
+    b.box(-0.865 + k * 0.012, 1.41, 0.384, 0.005, 0.002, 0.036, ink);
   b.box(-0.865, 1.307, 0.37, 0.353, 0.004, 0.432, tin, M.Steel);
   b.box(-0.76, 1.345, 0.586, 0.041, 0.054, 0.009, ink, M.Enamel, 0.004);
   b.lathe(
@@ -140,24 +142,8 @@ function kitchen(b: Mesh) {
     M.Enamel,
     24,
   );
+  coffeePot(b, false);
   b.fx = Fx.Carafe;
-  b.lathe(
-    [-0.866, 0.98, 0.449],
-    [-0.866, 1.182, 0.449],
-    [
-      [0, 0],
-      [0, 0.108],
-      [0.09, 0.12],
-      [0.36, 0.129],
-      [0.84, 0.086],
-      [0.88, 0.098],
-      [1, 0.098],
-      [1, 0],
-    ],
-    0x56352a,
-    M.Enamel,
-    44,
-  );
   b.rod([-0.866, 1.148, 0.449], [-0.866, 1.17, 0.449], 0.105, tin, M.Steel, 44);
   b.rod([-0.866, 1.144, 0.449], [-0.866, 1.15, 0.449], 0.096, ink, M.Enamel, 44);
   b.rod([-0.866, 0.981, 0.449], [-0.866, 0.993, 0.449], 0.117, ink, M.Enamel, 44);
@@ -187,7 +173,8 @@ function kitchen(b: Mesh) {
   b.at([-4, 0, 0], -Math.PI / 2);
   b.rod([-0.43, 0.956, 0.586], [-0.43, 1.216, 0.586], 0.0045, 0x71391c, M.Water, 7, Fx.Pour);
   b.label([-0.916, 1.34, 0.586], 0.206, 0.063, 'Nº  8|MORNING STAR');
-  b.box(-0.76, 1.345, 0.591, 0.027, 0.039, 0.018, 0xe36124, M.Light, 0.004, Fx.Brew);
+  b.box(-0.76, 1.345, 0.591, 0.027, 0.039, 0.018, 0xff7222, M.Light, 0.004, Fx.Brew);
+  b.box(-0.76, 1.354, 0.601, 0.002, 0.009, 0.001, 0xffe6a3, M.Light, 0, Fx.Brew);
   b.curve([-0.904, 1.2, 0.19], [-1.171, 0.72, 0.24], [-1.074, 1.17, 0.04], 0.006, ink);
   b.box(-1.084, 1.173, 0.042, 0.097, 0.128, 0.03, linen);
   // Biscuit tin, sugar spoon, dangling tea towel and the drying rack.
@@ -596,6 +583,9 @@ export function furnishings(b: Mesh) {
   hand(b, false);
 }
 export function translucent(b: Mesh) {
+  b.at([-4, 0, 0], -Math.PI / 2);
+  coffeePot(b, true);
+  b.at([0, 0, 0], 0);
   tungsten(b, true);
   const dust = random(0xd057);
   for (let i = 0; i < 88; i++) {
@@ -607,6 +597,13 @@ export function translucent(b: Mesh) {
       0xffdb94,
       M.Motes,
     );
+  }
+  // Dust is world-space geometry. The translucent shader gates it by
+  // window aperture and cone, and opaque depth hides it behind objects.
+  for (let i = 0; i < 204; i++) {
+    const size = .0019 + .0021 * dust();
+    b.plate([dust() * 6.7 - 3.42, .65 + dust() * 1.64, -2.72 + dust() * 2.8],
+      size, size, 0xd4e8ff, M.Motes);
   }
   for (const [x, z, r] of [
     [-2.89, -2.14, 0.91],

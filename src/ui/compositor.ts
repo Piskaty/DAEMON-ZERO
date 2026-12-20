@@ -164,6 +164,7 @@ export class TuiCompositor {
     document.addEventListener('visibilitychange', this.visibilityChanged);
     this.renderer.attach(this.stageEl, this.metrics, this.game.activeTheme, this.game.renderMode);
 
+    if (this.renderer.gridGL) this.world.prepare();
     this.detachInput = this.input.attach();
     this.touch.attach();
     this.detachPointer = this.attachPointerListeners();
@@ -210,7 +211,9 @@ export class TuiCompositor {
     this.lastTickMs = performance.now();
     this.fpsWindowStart = this.lastTickMs;
     this.dirty = true;
-    this.loop(this.lastTickMs);
+    // Give module workers and font loads a turn before the first atlas
+    // and editor upload. Use the same presentation clock as later frames.
+    this.rafId = requestAnimationFrame(this.loop);
     void sharedTsEngine.preload().then(() => { this.dirty = true; }).catch(() => {
       if (this.disposed) return;
       this.game.appendShellLine({ text: 'TypeScript compiler unavailable. Run ts-check to retry.', tone: 'yellow' });
@@ -611,6 +614,7 @@ export class TuiCompositor {
     display.bind(metrics.pixelW, metrics.pixelH);
     grid.render(fb, dmg, display.fb, metrics);
     display.finish();
+    if (onTube) gpu.terminalChanged();
   }
 
   private loop = (nowMs: number): void => {

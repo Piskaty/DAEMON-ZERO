@@ -38,7 +38,7 @@ describe('Apartment light transport', () => {
       M.Enamel,
       9,
     );
-    const normal = (vertex: number) => b.data.slice(vertex * stride + 3, vertex * stride + 6) as Vec;
+    const normal = (vertex: number) => Array.from(b.data.subarray(vertex * stride + 3, vertex * stride + 6)) as Vec;
     expect(normal(7)).toEqual(normal(8));
     expect(Math.abs(dot(normal(3), normal(4)))).toBeLessThan(0.35);
     expect(Math.hypot(...normal(8))).toBeCloseTo(1, 8);

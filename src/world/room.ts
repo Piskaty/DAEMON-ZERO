@@ -118,9 +118,9 @@ export function plant(b: Mesh, p: Vec, s: number) {
       // The centre fold, rippled margin and hooked tip share a continuous
       // UV parameterisation so that each lateral vein follows the curl.
       const blade = (t: number, k: number): Vec => {
-        const d = 0.045 + length * t;
+        const d = 0.045 + length * t * (1 - 0.064 * k * k * Math.sin(t * Math.PI));
         const arc = Math.max(0, Math.sin(Math.PI * t ** 0.83));
-        const u = width * k * arc ** 0.78 * (1.12 - 0.31 * t + 0.099 * Math.sin(21 * t + i + k));
+        const u = width * k * arc ** 0.78 * (1.12 - 0.31 * t + 0.075 * Math.sin(21 * t + i + k) + 0.044 * Math.sin(41 * t + k * 3));
         const y =
           0.034 +
           lift * Math.sin(t * 2.82) -

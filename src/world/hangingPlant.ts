@@ -7,9 +7,10 @@ export function pothos(b: Mesh, node: Vec, angle: number, size: number, color: n
   const x = Math.cos(angle), z = Math.sin(angle);
   const blade = (t: number, k: number): Vec => {
     const arc = Math.max(0, Math.sin(Math.PI * t ** 0.63)) ** 0.73;
-    const width = 0.42 * k * size * arc;
+    const curl = 1 + 0.099 * Math.sin(angle * 3 + t * 9) * k + 0.052 * Math.cos(t * 15 + k);
+    const width = 0.42 * k * size * arc * curl;
     const reach = size * (0.32 + t * (0.89 - 0.39 * t) + 0.13 * arc * k * k);
-    const fall = size * (0.79 * t ** 1.65 - 0.12 + k * arc * (0.12 * Math.sin(angle * 4) - 0.14 * k));
+    const fall = size * (0.79 * t ** 1.65 - 0.12 + k * arc * (0.12 * Math.sin(angle * 4 + t * 2.1) - 0.14 * k));
     return add(node, [x * reach - z * width, -fall, z * reach + x * width]);
   };
   const normal = (t: number, k: number) => {

@@ -1,7 +1,8 @@
+import type { Storm } from './frameUniforms';
 import { terminalSounds } from '../audio/terminalSounds';
 import { lofiMusic } from '../audio/lofiEngine';
-import { type Pose, type Vec, sub, rotate, tv, clamp, random } from './space';
-import { type Flat, climateInto, lightsInto, trains } from './state';
+import { type Pose, type Vec, sub, rotate, tv, clamp, random, range } from './space';
+import { type Flat, lightsInto, trains } from './state';
 
 type Layer = {
   source: AudioScheduledSourceNode;
@@ -27,12 +28,13 @@ const tones = {
 } as const;
 export class Soundscape {
   private power: [number, number, number, number] = [0, 0, 0, 0];
-  private weather: [number, number, number, number] = [0, 0, 0, 0];
+  private noise?: AudioBuffer;
   private layers: Layer[] = [];
   private ctx?: AudioContext;
   private bus?: GainNode;
   private pose?: Pose;
   private last = -1;
+  private lastWeather = -1;
   private rnd = random(307);
   private muted = false;
   private block = 1;
@@ -45,6 +47,7 @@ export class Soundscape {
     bus.gain.value = 0.0001;
     bus.connect(ctx.destination);
     const noise = ctx.createBuffer(1, ctx.sampleRate * 8, ctx.sampleRate);
+    this.noise = noise;
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = this.rnd() * 2 - 1;
     for (const frequency of [0, 0, 0, 58, 78, 0, 0, 0, 0, 0, 101]) {
@@ -102,7 +105,39 @@ export class Soundscape {
     src.start(start);
     src.stop(start + length + 0.01);
   }
+  private thunder(storm: Storm, volume: number, when: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.bus || !this.noise || !storm.intensity || terminalSounds.isMuted()) return;
+    const strength = volume * storm.intensity / (1 + (storm.distance / 880) ** 2);
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = clamp(Math.sin(Math.atan(storm.azimuth) - (this.pose?.yaw ?? 0)), -.88, .88);
+    panner.connect(this.bus);
+    // Air absorbs the crack first. A much shorter band-pass resonance
+    // rattles the sash only on the nearest strikes.
+    for (const [delay, hz, duration, level, q] of [
+      [0, 136 - .038 * storm.distance, 1.3, .46, .74],
+      [.17, 47, 4.7, .82, 1.06],
+      [.69, 34, 3.8, .53, 1.31],
+      [.04, 478, .47, .026 * (1 - range(storm.distance, 600, 1330)), 4.7],
+    ] as const) {
+      if (!level) continue;
+      const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), env = ctx.createGain();
+      const onset = when + delay;
+      src.buffer = this.noise;
+      src.playbackRate.value = .67;
+      filter.type = hz > 200 ? 'bandpass' : 'lowpass';
+      filter.frequency.value = hz;
+      filter.Q.value = q;
+      env.gain.setValueAtTime(0, onset);
+      env.gain.linearRampToValueAtTime(level * strength, onset + duration * .067);
+      env.gain.exponentialRampToValueAtTime(.00001, onset + duration);
+      src.connect(filter).connect(env).connect(panner);
+      src.start(onset, delay * 2);
+      src.stop(onset + duration);
+    }
+  }
   update(
+    storm: Storm,
     pose: Pose,
     s: Flat,
     focused: boolean,
@@ -121,11 +156,21 @@ export class Soundscape {
     const now = ctx.currentTime,
       t = s.time;
     this.bus.gain.setTargetAtTime(muted ? 0.0001 : s.phones ? 0.31 : 1, now, 0.08);
+    // Schedule on the audio clock just ahead of arrival. Crossing this
+    // short window only once avoids duplicates when the visuals pause.
+    const out = (focused ? 0.49 : 1) * (1 - 0.69 * peek) * (1 - 0.6 * pull);
+    const arrival = storm.arrival;
+    const previous = this.lastWeather;
+    this.lastWeather = storm.time;
+    if (!muted && previous >= 0 && storm.time - previous < 0.25 &&
+        previous < arrival - 0.04 && storm.time >= arrival - 0.04) {
+      this.thunder(storm, out, now + Math.max(0, arrival - storm.time));
+    }
     if (muted || Math.abs(this.last - t) < 0.055) return;
     const last = this.last;
     this.last = t;
     const [rail, , crown, block] = lightsInto(this.power, s);
-    const [rain, fog] = climateInto(this.weather, s.seed, t);
+    const [rain, fog] = storm.weather;
     const layer = (i: number, at: Vec, amp: number, cutoff: number) => {
       const { pan, distance, back } = this.relative(at),
         l = this.layers[i]!;
@@ -133,8 +178,7 @@ export class Soundscape {
       l.filter.frequency.setTargetAtTime(cutoff * (back ? 0.63 : 1), now, 0.1);
       l.level.gain.setTargetAtTime(amp / (1 + distance * 0.19), now, i === 3 ? 0.6 : 0.16);
     };
-    const out = (focused ? 0.49 : 1) * (1 - 0.69 * peek) * (1 - 0.6 * pull),
-      train = trains(s.rail);
+    const train = trains(s.rail);
     layer(0, [-1, 1.42, -3], rain * 0.074 * out, 3650);
     layer(1, [2.64, 0.3, -3], rain * 0.087 * out * (0.87 + 0.13 * Math.sin(t * 0.94)), 1120);
     layer(2, [1, -3, -5], out * 0.094 * (0.46 + 0.54 * crown), 412 - fog * 149);

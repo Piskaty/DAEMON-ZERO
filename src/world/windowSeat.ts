@@ -1,3 +1,4 @@
+import { sleepingCat } from './cat';
 import { snapshots } from './keepsakes';
 import { Fx, M, type Mesh } from './mesh';
 import { add, cross, fan, fanAngle, shade, sub, unit, type Vec } from './space';
@@ -112,4 +113,5 @@ export function windowSeat(b: Mesh) {
   snapshots(b);
   ventilator(b);
   books(b);
+  sleepingCat(b);
 }

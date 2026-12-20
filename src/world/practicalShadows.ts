@@ -42,7 +42,12 @@ float fixtureShadow(vec3 p,int face,float blur){
   vec2 span=face>=6?vec2(.72,2.1):vec2(1.);
   vec2 r=slice*min(vec2(.205*(1.-edge)),radius*span);
   vec2 jitter=sampleOffset*view;
-  vec2 a1=vec2(.75,.72)-jitter*.35;
+  if(jitter!=vec2(0.)){
+    vec3 pair=vec3(r*jitter*1.1,0.);
+    float soft=.2*center+.4*(texture(practicalDepth,st+pair)+texture(practicalDepth,st-pair));
+    return mix(.095+.905*soft,1.,smoothstep(.946,.99,edge));
+  }
+  vec2 a1=vec2(.75,.72);
   vec2 b1=vec2(-a1.y,a1.x);
   vec3 u1=vec3(r*a1,0.),v1=vec3(r*b1,0.);
   float outer=texture(practicalDepth,st+u1)+texture(practicalDepth,st-u1)+
@@ -56,7 +61,7 @@ float fixtureShadow(vec3 p,int face,float blur){
   }else if(probe>=4.999){
     occlusion=1.;
   }else{
-    vec2 a0=vec2(.53,.19)+jitter*.34;
+    vec2 a0=vec2(.53,.19);
     vec2 b0=vec2(-a0.y,a0.x);
     vec3 u0=vec3(r*a0,0.),v0=vec3(r*b0,0.);
     float inner=texture(practicalDepth,st+u0)+texture(practicalDepth,st-u0)+

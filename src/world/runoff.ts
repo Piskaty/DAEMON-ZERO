@@ -8,8 +8,9 @@ const capacity = 896,
   step = 1 / 60,
   buckets = 300;
 export const floatsPerDrop = 6;
+export const dropCapacity = floatsPerDrop * (capacity + trails);
 export class Runoff {
-  readonly instances = new Float32Array(floatsPerDrop * (capacity + trails));
+  instances = new Float32Array(dropCapacity);
   private beads = new Float32Array(capacity * 6);
   private traces = new Float32Array(trails * 6);
   private head = new Int16Array(buckets);
@@ -61,7 +62,8 @@ export class Runoff {
         if (r < 0.0057 && speed === 0) r -= 0.000049;
         else {
           speed = Math.min(0.91, speed + step * (0.5 + 208 * (r - 0.004) - speed * 1.35));
-          lean = lean * 0.96 + wind * 0.006 + (random() - 0.5) * 0.014;
+          // Small beads pin readily while larger rivulets bend with the gust.
+          lean = lean * 0.96 + wind * (.004 + r * .64) + (random() - 0.5) * 0.014;
           const dy = speed * step,
             dx = dy * lean;
           if (speed > 0.055) {

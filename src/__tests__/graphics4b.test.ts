@@ -44,7 +44,7 @@ describe('4B graphics preparation', () => {
     windowSeat(mesh);
     let radius = 0, axial = 0, lampBack = 0, motorBack = 0;
     for (let i = 0; i < mesh.data.length; i += stride) {
-      const p = mesh.data.slice(i, i + 3) as Vec;
+      const p = Array.from(mesh.data.subarray(i, i + 3)) as Vec;
       const fx = mesh.data[i + 12];
       if (fx === Fx.Fan) {
         const [x, y, z] = rotate(sub(p, fan), -fanAngle);
@@ -88,7 +88,7 @@ describe('4B graphics preparation', () => {
     let bottom = Infinity, shoulder = -Infinity, crown = -Infinity, lowest = Infinity;
     const pads = [Infinity, Infinity], caps = [-Infinity, -Infinity];
     for (let i = 0; i < b.data.length; i += stride) {
-      const point = b.data.slice(i, i + 3) as Vec;
+      const point = Array.from(b.data.subarray(i, i + 3)) as Vec;
       const fx = b.data[i + 12], material = b.data[i + 11];
       if (fx === Fx.ChairBase) bottom = Math.min(bottom, point[1]);
       if (fx === Fx.Chair) shoulder = Math.max(shoulder, point[1]);
@@ -162,7 +162,7 @@ describe('4B graphics preparation', () => {
     const quad = 4 * stride;
     expect(mesh.data.length / quad).toBe(n + 2 * Math.ceil((n - 2) / 2));
     for (let i = n * quad; i < mesh.data.length; i += quad) {
-      const p = (j: number) => mesh.data.slice(i + j * stride, i + j * stride + 3) as Vec;
+      const p = (j: number) => Array.from(mesh.data.subarray(i + j * stride, i + j * stride + 3)) as Vec;
       const side = p(0)[1];
       const normal = side === 1 ? 1 : -1;
       expect(mesh.data[i + 4]).toBeCloseTo(normal);

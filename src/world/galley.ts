@@ -1,4 +1,4 @@
-import { Mesh, M } from './mesh';
+import { Mesh, M, Fx } from './mesh';
 import { type Vec, cross, sub, unit } from './space';
 
 // Counter in kitchen-local coordinates. A cutout accepts the rolled rim
@@ -260,5 +260,22 @@ function rail(b: Mesh) {
         b.wire(loop, 0.0016, steel, M.Steel, 4);
       }
     }
+  }
+}
+
+// Both shells rotate around the same pouring lip. Only the liquid writes
+// depth, leaving a clear neck and a thin air gap around the meniscus.
+export function coffeePot(b: Mesh, glass: boolean) {
+  const centre: Vec = [-0.866, 0.982, 0.449];
+  if (glass) {
+    b.lathe(centre, [-0.866, 1.18, 0.449], [
+      [0, 0.109], [0.09, 0.12], [0.36, 0.129], [0.84, 0.086],
+      [0.88, 0.098], [0.994, 0.098], [1, 0.094], [0.965, 0.093],
+    ], 0xb9d1c9, M.Glass, 52, Fx.Carafe);
+  } else {
+    b.lathe(centre, [-0.866, 1.114, 0.449], [
+      [0, 0], [0, 0.104], [0.135, 0.115], [0.54, 0.124],
+      [1, 0.096], [0.975, 0.092], [0.968, 0.083], [0.968, 0],
+    ], 0x351b0e, M.Water, 52, Fx.Carafe);
   }
 }

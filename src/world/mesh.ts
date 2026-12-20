@@ -33,6 +33,7 @@ export const enum M {
   Shade,
   Motes,
   Cabin,
+  Fur,
 }
 export const enum Fx {
   None,
@@ -103,17 +104,42 @@ export const enum Fx {
   Cafe,
   Vine,
   Opal,
+  CatBody,
+  CatTail,
+  CatPaw,
+  CatHead,
+  CatEar,
+  CatEye,
+  CatFace,
+  Drive,
+  Link,
+  Braid,
+  Grate,
 }
 export const stride = 13;
 // CPU and GPU agree on these dimensions for every quality tier.
 export const voxels = { x: 164, y: 72, z: 124, density: 20 } as const;
 export const probeSpacing = 4;
 export const probes = { x: voxels.x / probeSpacing, y: voxels.y / probeSpacing, z: voxels.z / probeSpacing };
+// Each channel is one horizontal receiver. Project the underside of the
+// actual geometry, including narrow feet and wires, onto the four planes.
+export const receivers = [
+  { y: 0.8, x: -1.2, z: -0.5, width: 2.66, depth: 1.03 },
+  { y: 0.939, x: -4.01, z: -0.85, width: 0.81, depth: 2.08 },
+  { y: 0.57, x: -4.1, z: -3.1, width: 8.2, depth: 0.5 },
+  { y: 0, x: -4.1, z: -3.1, width: 8.2, depth: 6.2 },
+] as const;
+
 export const tileSize = 256;
-export const layers = 5;
+export const enum Tile { Contact = 5, Glass, Leaf, Rooms, Beads, Weather }
+export const layers = Tile.Weather + 1;
 const tau = Math.PI * 2;
 export class Mesh {
-  data: number[] = [];
+  private storage: Float64Array;
+  private used = 0;
+  get data() {
+    return this.storage.subarray(0, this.used);
+  }
   // One flag per quad during build only. Open profiles, fabric, decals,
   // moving slats and leaves are never assumed to have a sealed back.
   readonly closed: boolean[] = [];
@@ -129,7 +155,9 @@ export class Mesh {
     this.sin = Math.sin(a);
   }
   fx = Fx.None;
-  constructor(readonly atlas: Atlas) {}
+  constructor(readonly atlas: Atlas, quads = 256) {
+    this.storage = new Float64Array(Math.max(1, quads) * 4 * stride);
+  }
   at(p: Vec, a = 0) {
     this.offset = p;
     this.angle = a;
@@ -139,22 +167,22 @@ export class Mesh {
     const ca = this.cos, sa = this.sin;
     const px = p[0], py = p[1], pz = p[2];
     const nx = n[0], ny = n[1], nz = n[2];
-    const d = this.data;
-    d.push(
-      ox + px * ca - pz * sa,
-      oy + py,
-      oz + px * sa + pz * ca,
-      nx * ca - nz * sa,
-      ny,
-      nx * sa + nz * ca,
-      u,
-      v,
-      (c >> 16) / 255,
-      ((c >> 8) & 255) / 255,
-      (c & 255) / 255,
-      m,
-      f,
-    );
+    const d = this.storage;
+    let j = this.used;
+    d[j++] = ox + px * ca - pz * sa;
+    d[j++] = oy + py;
+    d[j++] = oz + px * sa + pz * ca;
+    d[j++] = nx * ca - nz * sa;
+    d[j++] = ny;
+    d[j++] = nx * sa + nz * ca;
+    d[j++] = u;
+    d[j++] = v;
+    d[j++] = (c >> 16) / 255;
+    d[j++] = ((c >> 8) & 255) / 255;
+    d[j++] = (c & 255) / 255;
+    d[j++] = m;
+    d[j++] = f;
+    this.used = j;
   }
   quad(
     a: Vec,
@@ -167,6 +195,11 @@ export class Mesh {
     uv = [0, 0, 1, 1],
     normals?: Vec[],
   ) {
+    if (this.used === this.storage.length) {
+      const larger = new Float64Array(this.used * 2);
+      larger.set(this.storage);
+      this.storage = larger;
+    }
     this.closed.push(this.solid && f !== Fx.Blind && f !== Fx.SideBlind && m !== M.Leaf && m !== M.Sky);
     let n0: Vec, n1: Vec, n2: Vec, n3: Vec;
     if (normals) {
@@ -179,6 +212,14 @@ export class Mesh {
       const cz = bax * day - bay * dax;
       const l = Math.hypot(cx, cy, cz) || 1;
       n0 = n1 = n2 = n3 = [cx / l, cy / l, cz / l];
+    }
+    // Unwrapped surfaces can supply an independent UV per corner.
+    if (uv.length === 8) {
+      this.vertex(a, n0, uv[0]!, uv[1]!, color, m, f);
+      this.vertex(b, n1, uv[2]!, uv[3]!, color, m, f);
+      this.vertex(c, n2, uv[4]!, uv[5]!, color, m, f);
+      this.vertex(d, n3, uv[6]!, uv[7]!, color, m, f);
+      return;
     }
     const u0 = uv[0]!, v0 = uv[1]!, u1 = uv[2]!, v1 = uv[3]!;
     this.vertex(a, n0, u0, v0, color, m, f);

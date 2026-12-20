@@ -1,5 +1,5 @@
 import { legendUV, spineUV } from './printShop';
-import { type Vec, deskAngle, origin, speakerJack, tubeSize } from './space';
+import { type Vec, deskAngle, origin, speakerJack, tubeSize, unit } from './space';
 import { Mesh, M, Fx } from './mesh';
 import { taskChair } from './chair';
 const iron = 0x323839,
@@ -8,6 +8,44 @@ const iron = 0x323839,
   brass = 0xc38a49;
 const up: Vec = [0, 0, -1],
   right: Vec = [1, 0, 0];
+
+function fastener(b: Mesh, x: number, y: number, z: number) {
+  b.rod([x, y, z - 0.001], [x, y, z + 0.001], 0.0045, 0x918e81, M.Steel, 8);
+  b.plate([x, y, z + 0.0013], 0.006, 0.0014, 0x222020, M.Enamel);
+}
+
+function vents(b: Mesh, x: number, y: number, z: number, width: number, pitch: number, count: number) {
+  b.plate([x, y + (count - 1) * pitch * 0.5, z], width, count * pitch, 0x0c1012, M.Enamel);
+  for (let k = 0; k < count; k++) {
+    b.plate([x, y + k * pitch, z + 0.003], width, pitch * 0.72, 0x726f61,
+      M.Steel, Fx.None, undefined, right, [0, 0.84, -0.54]);
+  }
+}
+
+function harness(b: Mesh) {
+  // A hanging loop from the back of the monitor to the row of plugs
+  // on the tower. The hyperbolic cosine is evaluated only at build time.
+  for (let i = 0; i < 6; i++) {
+    const x = 0.454 + i * 0.034;
+    const points: Vec[] = [];
+    const a = 0.218 + i * 0.016;
+    const bottom = 0.054 + 0.013 * i;
+    const left = Math.acosh(1 + (0.983 - bottom) / a);
+    const right = Math.acosh(1 + (0.224 - bottom) / a);
+    for (let j = 0; j <= 18; j++) {
+      const t = j / 18;
+      points.push([(-0.219 + i * 0.081) * (1 - t) + x * t,
+        bottom + a * (Math.cosh((left + right) * t - left) - 1),
+        -0.514 - (0.148 + i * 0.013) * Math.sin(Math.PI * t)]);
+    }
+    b.fx = Fx.Braid;
+    b.wire(points, 0.006, i === 3 ? 0x98482d : iron, M.Leather, 6);
+    b.fx = Fx.None;
+    b.lathe([x, 0.224, -0.439], [x, 0.224, -0.522],
+      [[0, 0.014], [0.42, 0.014], [0.5, 0.01], [0.65, 0.008], [0.7, 0.01], [1, 0.006]],
+      black, M.Enamel, 8);
+  }
+}
 
 function crt(b: Mesh) {
   b.box(0, 0.824, -0.16, 0.47, 0.054, 0.4, iron, M.Enamel, 0.02);
@@ -18,7 +56,13 @@ function crt(b: Mesh) {
   b.box(0, 1.144, -0.012, 0.784, 0.585, 0.05, cream, M.Enamel, 0.018);
   b.box(0, 1.165, 0.013, 0.712, 0.475, 0.034, 0x867c66, M.Enamel, 0.016);
   b.box(0, 1.165, 0.024, 0.691, 0.456, 0.027, black, M.Enamel, 0.013);
-  // Subdivided active phosphor follows the bow of the tube.
+  // Differentiate the bow at each shared vertex so light travels
+  // smoothly over the glass, including beside the bezel.
+  function normal(i: number, j: number): Vec {
+    const x = i / 32 - 0.5, y = j / 20 - 0.5;
+    return unit([0.12 * x * (1 - 4 * y * y) / tubeSize.width,
+      0.12 * y * (1 - 4 * x * x) / tubeSize.height, 1]);
+  }
   for (let i = 0; i < 32; i++)
     for (let j = 0; j < 20; j++) {
       const p = (u: number, v: number): Vec => [
@@ -31,7 +75,7 @@ function crt(b: Mesh) {
         j / 20,
         (i + 1) / 32,
         (j + 1) / 20,
-      ]);
+      ], [normal(i, j), normal(i + 1, j), normal(i + 1, j + 1), normal(i, j + 1)]);
     }
   for (let i = 0; i < 19; i++) {
     b.box((i - 9) * 0.026, 1.443, -0.131, 0.013, 0.002, 0.112, iron);
@@ -89,11 +133,13 @@ function keyboard(b: Mesh) {
         y = 0.85 + (4 - j) * 0.002;
       const c =
         (i === 0 && j === 0) || (i === 13 && j === 2)
-          ? 0xcd6138
+          ? 0xb55936
           : i > 13 || key === ' '
             ? 0x676f6b
-            : 0xe1dbc5;
-      b.box(x, y, z, w, 0.017, 0.032, c, M.Enamel);
+            : [0xbab59f, 0xc4baa6, 0xbcb8a4, 0xbcb49d, 0xc1b7a4][(i * 13 + j * 7 + i * j) % 5]!;
+      // The moulded skirts sit in the dark recess between the keys.
+      const skirt = (((c & 0xfefefe) >> 1) + ((c & 0xfcfcfc) >> 2)) >>> 0;
+      b.box(x, y, z, w, 0.017, 0.032, skirt, M.Enamel);
       // The angled shoulders catch light from the phosphor and the lamp.
       const corners = (t: number): Vec[] =>
         [
@@ -109,7 +155,11 @@ function keyboard(b: Mesh) {
         cap = corners(1);
       for (let k = 0; k < 4; k++) {
         const l = (k + 1) % 4;
-        b.quad(rim[k]!, cap[k]!, cap[l]!, rim[l]!, c, M.Enamel);
+        const nx = k === 0 ? -1 : k === 2 ? 1 : 0;
+        const nz = k === 1 ? 1 : k === 3 ? -1 : 0;
+        const outer: Vec = [nx * 0.94, 0.342, nz * 0.94];
+        const inner: Vec = [nx * 0.36, 0.933, nz * 0.36];
+        b.quad(rim[k]!, cap[k]!, cap[l]!, rim[l]!, c, M.Enamel, Fx.None, undefined, [outer, inner, inner, outer]);
       }
       b.quad(cap[0]!, cap[1]!, cap[2]!, cap[3]!, c, M.Enamel);
       if (key !== ' ' && key !== '⎵')
@@ -446,17 +496,13 @@ export function workstation(b: Mesh) {
   b.box(0.98, 0.173, 0.227, 0.232, 0.003, 0.198, cream, M.Cloth, 0, Fx.Drawer);
   b.plate([0.98, 0.176, 0.227], 0.217, 0.166, 0xffffff, M.Board, Fx.Drawer, [0, 1, 0.25, 0.75], right, up);
   for (const x of [0.779, 1.18]) b.box(x, 0.217, 0.207, 0.019, 0.113, 0.39, 0x604e36, M.Wood, 0, Fx.Drawer);
-  for (let i = 0; i < 6; i++)
-    b.curve(
-      [-0.3 + i * 0.14, 0.807, -0.422],
-      [-0.76 + i * 0.25, -0.155, -0.7],
-      [0.53, 0.145, -0.232],
-      0.007,
-      i === 3 ? 0xaa5537 : iron,
-    );
-  b.box(0.54, 0.249, -0.241, 0.258, 0.495, 0.398, iron, M.Enamel, 0.011);
-  b.box(0.54, 0.404, -0.037, 0.192, 0.036, 0.014, black);
-  for (let i = 0; i < 9; i++) b.box(0.54, 0.09 + i * 0.017, -0.039, 0.176, 0.009, 0.009, black);
+  harness(b);
+  b.box(0.54, 0.249, -0.241, 0.258, 0.495, 0.398, iron, M.Steel, 0.011);
+  b.box(0.54, 0.404, -0.037, 0.192, 0.036, 0.014, black, M.Enamel, 0.004);
+  vents(b, 0.54, 0.09, -0.0413, 0.176, 0.017, 9);
+  for (const x of [0.433, 0.647]) for (const y of [0.027, 0.468]) fastener(b, x, y, -0.042);
+  b.label([0.554, 0.33, -0.041], 0.059, 0.017, 'DISK 0|SCSI');
+  b.box(0.602, 0.33, -0.04, 0.014, 0.006, 0.006, 0xff9726, M.Light, 0, Fx.Drive);
   b.box(0.459, 0.329, -0.039, 0.025, 0.01, 0.008, 0xffbc41, M.Light, 0, Fx.Backup);
   crt(b);
   keyboard(b);
@@ -576,7 +622,13 @@ export function workstation(b: Mesh) {
   }
   speakerReturn(b);
   b.box(1.279, 1.053, -0.081, 0.162, 0.502, 0.503, cream, M.Enamel, 0.012);
-  for (let i = 0; i < 16; i++) b.box(1.277, 0.839 + i * 0.011, 0.171, 0.118, 0.004, 0.004, iron);
+  vents(b, 1.277, 0.839, 0.171, 0.118, 0.011, 16);
+  for (const x of [1.216, 1.342]) for (const y of [0.822, 1.283]) fastener(b, x, y, 0.1705);
+  b.label([1.311, 1.107, 0.1712], 0.052, 0.013, 'TX  •  LINK|10 BASE T', cream);
+  b.box(1.307, 1.084, 0.173, 0.031, 0.021, 0.009, 0x99978a, M.Steel, 0.002);
+  b.box(1.307, 1.084, 0.178, 0.026, 0.016, 0.002, black);
+  for (let i = 0; i < 8; i++) b.plate([1.297 + i * 0.0028, 1.079, 0.1794], 0.001, 0.005, brass, M.Steel);
+  b.box(1.333, 1.084, 0.172, 0.006, 0.005, 0.006, 0x46ff96, M.Light, 0, Fx.Link);
   b.box(1.28, 1.213, 0.173, 0.129, 0.024, 0.012, iron);
   b.label([1.267, 1.265, 0.171], 0.107, 0.023, 'K-74|ARCHIVE', cream);
   b.plate([1.292, 1.054, 0.1714], 0.081, 0.021, 0xffffff, M.Print, Fx.None, spineUV(14),

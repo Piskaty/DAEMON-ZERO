@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { glState } from '../render/glState';
-import { GpuProfiler } from '../render/gpuProfiler';
+import { GpuProfiler, queryLatency } from '../render/gpuProfiler';
 import { computeUploadRangesInto, type UploadRange } from '../render/cellUploads';
 import { AsciiFramebuffer } from '../tui/framebuffer';
 import { FrameDamageTracker } from '../tui/damage';
@@ -93,7 +93,7 @@ describe('F9 timing', () => {
   it('keeps CPU, draw count and GPU timings together and never reads a busy query', () => {
     const { gl, mock, state } = context();
     const p = new GpuProfiler(gl);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < queryLatency; i++) {
       p.beginFrame(true);
       p.phase('world');
       p.phase('world');
@@ -101,7 +101,7 @@ describe('F9 timing', () => {
       p.phase('post');
       p.endFrame();
     }
-    expect(mock.beginQuery).toHaveBeenCalledTimes(8);
+    expect(mock.beginQuery).toHaveBeenCalledTimes(2 * queryLatency);
     expect(mock.getQueryParameter).not.toHaveBeenCalled();
     mock.getQueryParameter.mockReturnValueOnce(false);
     p.beginFrame(true);
@@ -109,15 +109,15 @@ describe('F9 timing', () => {
     p.endFrame();
     expect(mock.getQueryParameter).toHaveBeenCalledTimes(1);
     expect(mock.getQueryParameter).toHaveBeenCalledWith(expect.anything(), gl.QUERY_RESULT_AVAILABLE);
-    expect(mock.beginQuery).toHaveBeenCalledTimes(8);
+    expect(mock.beginQuery).toHaveBeenCalledTimes(2 * queryLatency);
     p.beginFrame(true);
     p.phase('world');
     p.endFrame();
     expect(p.sample).toMatchObject({ frame: 2, worldMs: 2.5, postMs: 2.5, tuiMs: 0, drawCalls: 1 });
-    expect(mock.createQuery).toHaveBeenCalledTimes(8);
+    expect(mock.createQuery).toHaveBeenCalledTimes(2 * queryLatency);
     mock.getParameter.mockReturnValueOnce(true);
     mock.getQueryParameter.mockClear();
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < queryLatency; i++) {
       p.beginFrame(true);
       p.phase('world');
       p.endFrame();
@@ -125,7 +125,7 @@ describe('F9 timing', () => {
     expect(mock.getQueryParameter).not.toHaveBeenCalled();
     expect(p.sample.worldMs).toBeNull();
     p.dispose();
-    expect(mock.deleteQuery).toHaveBeenCalledTimes(8);
+    expect(mock.deleteQuery).toHaveBeenCalledTimes(2 * queryLatency);
     expect(mock.endQuery.mock.calls.length).toBe(mock.beginQuery.mock.calls.length);
   });
 });
@@ -146,7 +146,7 @@ describe('frame data layout and reuse', () => {
       }
     }
     expect(seen).toEqual(Object.keys(offsets));
-    expect(bytes).toBe(448);
+    expect(bytes).toBe(624);
     expect(frameFloats * Float32Array.BYTES_PER_ELEMENT).toBe(bytes);
   });
 

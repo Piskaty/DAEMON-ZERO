@@ -19,10 +19,13 @@ function slot(): Slot {
   };
 }
 
+// Include the compositor queue and the async delivery of all three
+// intervals. Reuse slots only after QUERY_RESULT_AVAILABLE succeeds.
+export const queryLatency = 10;
 export class GpuProfiler {
   private state = glState(this.gl);
   private timer?: Timer | null;
-  private ring = Array.from({ length: 4 }, slot);
+  private ring = Array.from({ length: queryLatency }, slot);
   private current?: Slot;
   private active?: Phase;
   private started = 0;
@@ -59,7 +62,7 @@ export class GpuProfiler {
     this.state.beginFrame();
     const s = this.ring[this.frame++ % this.ring.length]!;
     if (!this.timer) return;
-    // Revisit a slot only after four frames. Skip the new measurement if
+    // Revisit a slot only after the full ring. Skip the new measurement if
     // even one interval is still in flight, never wait on QUERY_RESULT.
     if (s.frame) {
       for (const phase of phases) {

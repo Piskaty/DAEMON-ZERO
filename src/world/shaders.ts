@@ -1,8 +1,14 @@
-import { windowLight } from './windowLight';
+import { probeLighting } from './probe';
+import { mirrorScale } from './reflections';
+import { stormSky } from './stormSky';
+import { crossBilateral, horizonAO, indirectVisibility } from './occlusion';
+import { gradeSize } from './filmStock';
+import { poseCat, shadeCat } from './catShader';
+import { lightning, windowLight } from './windowLight';
 import { frameBlock } from './frameUniforms';
 import { practicalProjection, practicalShadows, practicalShadowsFast } from './practicalShadows';
 import { behindLens, stairLight } from './peephole';
-import { Fx, M } from './mesh';
+import { Fx, M, Tile, tileSize } from './mesh';
 import { carriageInterior } from './carriage';
 import { streets } from './streets';
 import { rain } from './rain';
@@ -13,8 +19,12 @@ import { cafe, fan, fanAngle, shade, blinds, chairAngle, chairPivot, chairSlide,
 const frameHeader = `
 precision highp float;
 ${frameBlock}
-uniform vec3 eye,front,rightV,upV;
 uniform highp int pass;
+uniform mat4 secondaryCamera;
+#define eye (pass==0?cameraEye:secondaryCamera[0].xyz)
+#define front (pass==0?cameraLook:secondaryCamera[1].xyz)
+#define rightV (pass==0?cameraRight:secondaryCamera[2].xyz)
+#define upV (pass==0?cameraUp:secondaryCamera[3].xyz)
 `;
 
 const constants = `
@@ -118,13 +128,12 @@ void main(){
     // Their pitch progressively closes off the sky in the shadow camera.
     float row=round((${blinds.top}-P.y)/${blinds.spacing});
     float y=${blinds.top}-row*${blinds.spacing};
-    float angle=mix(.28,1.21,slats);
-    float ca=cos(angle),sa=sin(angle);
+    float ca=blindPose.x,sa=blindPose.y;
     mat2 rot=mat2(ca,sa,-sa,ca);
     float plane=fx==3?-3.:4.;
     float z=fx==3?P.z-plane:plane-P.x;
     vec2 local=rot*vec2(P.y-y,z-${blinds.drop});
-    P.y=${blinds.top}-row*mix(${blinds.spacing},${blinds.extended},slats)+local.x;
+    P.y=${blinds.top}-row*blindPose.z+local.x;
     if(fx==3){P.z=plane+${blinds.drop}+local.y;${depthOnly ? '' : 'N.yz=rot*N.yz;'}}
     else{P.x=plane-${blinds.drop}-local.y;${depthOnly ? '' : 'N.xy=rot*N.xy;'}}
   }else if(fx==6){
@@ -145,6 +154,28 @@ void main(){
     vec3 lip=vec3(-3.551,1.18,.99);
     vec3 delta=vec3(.236*smoothstep(.12,.45,carafe)-.099*across,
         .034*across+.218*sin(across*3.14159),-.56*across);
+    if(mat==17 && tilt>0.){
+      // A horizontal free surface in world space intersects the two
+      // tapered sides of the pot. Collapse dry rings onto that surface.
+      vec2 axis=vec2(-3.551,.866);
+      vec2 radial=P.xz-axis;
+      float radius=length(radial);
+      vec2 radialDir=radial/max(.0001,radius);
+      float dy=radialDir.y*st/ct;
+      float level=min(1.11-.023*st,1.18-.088*st/ct);
+      float cap=min((.124+.46*(1.053-level))/max(.05,1.+.46*dy),
+                    (.124+.17*(level-1.053))/(1.-.17*dy));
+      cap=clamp(cap,.076,.124);
+      if(P.y>1.10){
+        float r=cap*min(1.,radius/.096);
+        P.xz=axis+radialDir*r;
+        P.y=clamp(level+r*dy+P.y-1.11,.983,1.148);
+        ${depthOnly ? '' : 'if(normal.y>.4)N=vec3(0.,ct,-st);'}
+      }else if(P.y>level+radius*dy){
+        P.xz=axis+radialDir*cap;
+        P.y=max(.983,level+cap*dy);
+      }
+    }
     P.yz=hinge*(P.yz-lip.yz)+lip.yz;
     ${depthOnly ? '' : 'N.yz=hinge*N.yz;'}
     P+=delta;
@@ -234,6 +265,8 @@ void main(){
     P.y-=.009*(1.-switched);
   }else if(fx==13){
     if(calm<.5)P.x+=.003*ringing*sin(time*59.);
+  }else if(fx>=${Fx.CatBody}&&fx<=${Fx.CatFace}){
+    ${poseCat(depthOnly)}
   }else if(fx==23){
     float row=round((4.3-P.y)/3.18);
     float center=4.3-row*3.18;
@@ -246,7 +279,8 @@ void main(){
    P+=drift*.019*(1.-calm);
  }
  vec3 q=P-eye;
- vec2 xy=vec2(dot(q,rightV),dot(q,upV))*lens;
+ vec2 xy=vec2(dot(q,rightV),dot(q,upV))*(pass<0?vec2(1.):lens);
+ if(pass==4||pass==5)xy*=${mirrorScale};
  float z=dot(q,front);
  gl_Position=vec4(xy,1.00035*z-.069,z);
  // The main view alone is jittered. Keep the phosphor and its
@@ -281,16 +315,26 @@ precision highp float;
 void main(){}
 `;
 
-const noiseAndHelpers = `
+const hashFunctions = `
 float sat(float v){return clamp(v,0.,1.);}
 float hash(vec2 p){
  vec3 p3=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
  p3+=dot(p3,p3.yzx+33.33);
  return fract((p3.x+p3.y)*p3.z);
 }
+`;
+const noiseAndHelpers = hashFunctions + `
 float noise(vec2 p){
  vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+`;
+
+const weatherNoise = hashFunctions + `
+float noise(vec2 p){
+ vec2 f=fract(p);
+ vec2 grid=floor(p)+f*f*(3.-2.*f);
+ return textureLod(materials,vec3((grid+.5)/${tileSize}.,${Tile.Weather}.),0.).r;
 }
 `;
 
@@ -300,8 +344,8 @@ vec3 curve(vec3 c){
  // gently bring very saturated highlights back towards the illuminant.
  c=max(vec3(0.),c);
  float light=dot(c,vec3(.255,.65,.095));
- c=mix(c,vec3(light),.21*smoothstep(1.05,6.,light));
- return sqrt(c*(1.65*c+.135)/(c*(1.65*c+.92)+.163));
+ c=mix(c,vec3(light),.30*smoothstep(.78,4.6,light));
+ return sqrt(c*(1.62*c+.115)/(c*(1.66*c+.91)+.162));
 }
 `;
 
@@ -313,7 +357,13 @@ float powerFor(int f){
  if(f==33)return .06+.94*ringing;
  if(f==${Fx.Backup})return 1.;
  if(f==44)return .12+watch;
- if(f==54)return power.w*(.14+.86*brewing);
+ if(f==${Fx.Brew})return power.w*(.29+1.31*brewing);
+ if(f==${Fx.Link}||f==${Fx.Drive}){
+   bool disk=f==${Fx.Drive};
+   float pulse=fract(floor(time*(disk?11.:17.))*.618+float(f)*.27);
+   float busy=disk?recorded:watch;
+   return (1.-off)*(.18+mix(1.95*step(.81-.52*busy,pulse),.48,calm));
+ }
  if(f==${Fx.Bedside}||f==${Fx.String}||f==${Fx.Opal})return roomLight;
  if(f==${Fx.Kitchen} && mat==5)return roomLight*(P.z<0.?1.:.9+.1*sin(time*1.1));
  if(f==41)return .26+ringing;
@@ -348,8 +398,14 @@ float powerFor(int f){
 const interiorShadowsFull = `
 float penumbra(highp sampler2DShadow tex,vec3 st,vec2 span){
  float s=texture(tex,st);
- // Rotate the kernel across subpixel samples to integrate a soft edge.
- vec2 axis=vec2(1.,.42)+sampleOffset*view*.68;
+ // The stationary resolve integrates eight alternating pairs. Keep
+ // both axes together when the camera moves or history is disabled.
+ vec2 j=sampleOffset*view;
+ vec2 axis=vec2(1.,.42);
+ if(j!=vec2(0.)){
+   vec3 pair=vec3(span*(length(j)>.68?j*1.36:vec2(-j.y,j.x)*1.57),0.);
+   return .2*s+.4*(texture(tex,st+pair)+texture(tex,st-pair));
+ }
  vec2 other=vec2(-axis.y,axis.x);
  s+=texture(tex,st+vec3(span*other,0.));
  s+=texture(tex,st-vec3(span*other,0.));
@@ -393,13 +449,14 @@ ${practicalShadowsFast}
 function makeInteriorFragment(forReflection: boolean) {
   return `#version 300 es
 ${frameHeader}
-uniform sampler2D paper,screen,scope,cards${forReflection ? '' : ',varnish,lacquer'};
+uniform sampler2D paper,screen,scope,tabby,cards${forReflection ? '' : ',varnish,lacquer'};
 uniform highp sampler2DShadow depthMap,sunMap;
 uniform highp sampler3D lightField,bounceField;
 uniform highp sampler2DArray materials;
 ${forReflection ? '' : 'uniform bool floorReflection,deskReflection;'}
 ${constants}
-${forReflection ? '' : windowLight}
+${lightning}
+${forReflection ? '' : windowLight + probeLighting}
 ${projections}
 in vec3 P,N,C,restP;
 in vec2 uv;
@@ -413,17 +470,30 @@ ${makeLighting(forReflection)}
 void main(){
  vec3 n=normalize(N),v=normalize(eye-P);
  if(dot(v,n)<0.)n=-n;
- float yard=power.w*.28+power.x*.25+power.y*.25+power.z*.22;
+ float yard=windowTint.a;
+ ${forReflection ? `
+ float path=max(0.,P.y-(pass==5?.8:0.))/max(.02,abs(v.y));
+ float coverage=path/(path+.5);` : 'const float coverage=1.;'}
+ if(mat==${M.Fur}){${shadeCat(forReflection)}}
  if(mat==9){
    // Resolve four points across the curved pixel footprint before applying
    // scanlines. Reflections and reduced resolution use the cheaper mip sample.
+   // An 8 mm face plate. The phosphors slide under the stationary
+   // fingerprint layer at oblique angles. Match the UI at handoff.
+   vec3 glassRay=refract(-v,n,1./1.52);
+   vec2 shift=vec2(dot(glassRay,vec3(.873,0,.488)),glassRay.y);
+   vec2 phosphor=clamp(uv+shift*vec2(.012,.018)*(1.-focus)/max(.6,-dot(glassRay,n)),.0001,.9999);
    vec3 pix;
-   ${forReflection ? `pix=texture(screen,uv,-.45).rgb;` : `
+   ${forReflection ? `pix=texture(screen,phosphor,-.45).rgb;` : `
    if(detail>.78){
-     vec2 dx=.22*dFdx(uv),dy=.22*dFdy(uv);
-     pix=.25*(texture(screen,uv-dx-dy,-1.45).rgb+texture(screen,uv+dx-dy,-1.45).rgb+
-              texture(screen,uv-dx+dy,-1.45).rgb+texture(screen,uv+dx+dy,-1.45).rgb);
-   }else pix=texture(screen,uv,-.45).rgb;
+     vec2 dx=.22*dFdx(phosphor),dy=.22*dFdy(phosphor);
+     vec3 left=texture(screen,phosphor-dx-dy,-1.45).rgb+texture(screen,phosphor-dx+dy,-1.45).rgb;
+     vec3 right=texture(screen,phosphor+dx-dy,-1.45).rgb+texture(screen,phosphor+dx+dy,-1.45).rgb;
+     pix=.25*(left+right);
+     // Warm electron spill at the subpixel boundary, using the same
+     // four footprint taps. Vanishes on solid colours and at handoff.
+     pix+=vec3(.078,.039,.014)*abs(left-right)*(.5-.5*focus)*max(pix.r,pix.g);
+   }else pix=texture(screen,phosphor,-.45).rgb;
    `}
    pix*=1.-off;
    float eLen=length((uv-.5)*1.32);
@@ -434,7 +504,7 @@ void main(){
    float coat=(1.-smoothstep(.0,.06,abs(curveUV.y-.862)))*blinds;
    float falloff=smoothstep(.44,.9,curveUV.y)*smoothstep(.0,.29,curveUV.x);
    // Fix the lines to the glass and fade them before they alias at a distance.
-   float line=uv.y*tubeRaster.x;
+   float line=phosphor.y*tubeRaster.x;
    float scans=1.-smoothstep(.40,.50,fwidth(line));
    // Resolve the phosphor grille only at close range. The last part of
    // the move fades every optical treatment out of the live texture.
@@ -443,18 +513,28 @@ void main(){
    float scan=scans*min(.65,tubeRaster.y*2.7);
    pix*=1.-scan*(1.-beam);
    pix+=tubeInk.rgb*tubeInk.a*(1.-off)*(.1+scan*beam+pix*.65);
-   float grille=1.-smoothstep(.00051,.0015,fwidth(uv.x));
-   pix*=1.+grille*.069*cos(uv.x*2010.62+vec3(0.,2.094,4.189));
+   float grille=1.-smoothstep(.00051,.0015,fwidth(phosphor.x));
+   pix+=vec3(.048,.019,.006)*square(max(pix.r,max(pix.g,pix.b)));
+   pix*=1.+grille*.091*cos(phosphor.x*2010.62+vec3(0.,2.094,4.189));
    float sweep=1.-smoothstep(.0,.21,abs(uv.y-1.25+1.65*focus));
    pix+=pullIn*scans*sweep*(.029+pix*.34)*vec3(.48,1.,.92);
    vec3 room=vec3(.06,.094,.11)*square(1.-abs(dot(v,n)))+.031*vec3(.6,.95,1.)*step(.5,sin(uv.y*71.+v.y*11.))*smoothstep(.6,.95,uv.y);
    room+=vec3(.041,.085,.118)*(coat*.39+falloff*blinds)*yard;
-   float grime=texture(materials,vec3(uv*vec2(1.38,.95),2.)).b;
+   vec4 glass=texture(materials,vec3(.006+.988*uv,${Tile.Glass}.));
    float lampImage=length((curveUV-vec2(.114,.921))*vec2(1.,.67));
    room+=vec3(.18,.072,.019)*exp(-lampImage*16.)*switched*power.w;
-   room*=.63+.83*grime;
+   // A fingertip contact is most visible when it crosses a light source.
+   float rake=.18+.82*square(1.-abs(dot(v,n)))+.51*coat;
+   vec3 scatter=vec3(.086,.145,.186)*yard*rake+vec3(.34,.18,.073)*switched*power.w*exp(-lampImage*5.);
+   room*=.65+.78*glass.a;
+   room+=scatter*(.74*glass.r+.39*glass.g+.91*glass.b);
+   room+=vec3(.04,.035,.021)*glass.g*roomLight;
+   ${forReflection ? '' : `
+   vec3 reflected=roomRadiance(P,reflect(-v,n),.09+.18*glass.g);
+   room+=reflected*(.047+.24*fifth(1.-sat(dot(v,n))))*(1.-focus);
+   `}
    // Zero scene alpha marks the already filtered glyphs for the FXAA pass.
-   frag=vec4(mix(pix*1.51*(1.-edge*.33)+room*.77+.011,terminal,focus),0.);return;
+   frag=vec4(mix(pix*1.51*(1.-edge*.33)+room*.77+.011,terminal,focus),${forReflection ? 'coverage' : '0.'});return;
  }
  if(mat==12){
    vec2 xy=uv-.5;
@@ -466,7 +546,7 @@ void main(){
    float coating=.022+.132*fifth(1.-sat(dot(v,n)));
    vec3 glass=vec3(.11,.38,.48)*coating*yard+vec3(.072,.037,.014)*switched*power.w*
      exp(-5.*length(xy+vec2(.53,-.42)));
-   frag=vec4((trace*raster*1.24+spill*.28)*(1.-off)+glass,1.);return;
+   frag=vec4((trace*raster*1.24+spill*.28)*(1.-off)+glass,coverage);return;
  }
  vec3 albedo=C*C;
  if(mat==17&&fx==4){
@@ -503,7 +583,10 @@ void main(){
    float rib=lineCover(fract(fold+.5)-.5,.057,max(.026,fwidth(fold)*.57));
    float fibre=texture(materials,vec3(uv*vec2(2.4,.78),0.)).b;
    float paper=washi*(.74+.55*fibre-.39*rib+.052*cos(fold*6.28318));
-   l=vec3(1.,.42,.106)*paper*(.011+lit*(.61+3.1*filament*filament));
+   float through=sat(dot(normalize(P-vec3(${lantern.join(',')})),v));
+   float rim=1.-sat(dot(n,v));
+   l=vec3(1.,.42,.106)*paper*(.011+lit*(.54+2.42*filament*filament));
+   l+=vec3(1.,.56,.235)*lit*(.65*through*through+.38*rim*rim)*paper;
  }else if(mat==5||mat==11){
    float glow=lit;
    if(fx==34){
@@ -526,6 +609,10 @@ void main(){
      float wire=vn4*vn4*filament;
      albedo+=vec3(.17,.24,.21)*wire;
      glow*=1.33+6.04*filament;
+   }else if(fx==${Fx.Link}||fx==${Fx.Drive}||fx==${Fx.Brew}){
+     float lens=1.-smoothstep(.0,.56,distance(uv,vec2(.5)));
+     glow*=.52+2.46*lens;
+     albedo+=vec3(.19,.12,.064)*lens;
    }else if(fx==44){
      glow+=recorded*.33;
    }else if(fx==30){
@@ -539,7 +626,7 @@ void main(){
  }else{
    l=shadeInterior(albedo,n,v,yard,lit);
  }
- frag=vec4(curve(l),1.);
+ frag=vec4(curve(l),coverage);
 }
 `;
 }
@@ -557,7 +644,7 @@ in vec2 uv;
 flat in int mat,fx;
 out vec4 frag;
 float square(float x){return x*x;}
-${noiseAndHelpers}
+${weatherNoise}
 ${powerExterior}
 ${curveHelper}
 ${streets}
@@ -569,7 +656,7 @@ void main(){
  vec3 n=normalize(N);
  if(dot(v,n)<0.)n=-n;
  float lit=powerFor(fx);
- float yard=power.w*.28+power.x*.25+power.y*.25+power.z*.22;
+ float yard=windowTint.a;
  vec3 albedo=C*C;
  if(mat==10||mat==11||mat==18){
    vec2 coord=uv;
@@ -692,7 +779,15 @@ void main(){
      l+=w*lit*vec3(.6,.083,.012)*exp(-abs(P.x+2.2))*(.25+noise(uvw*vec2(.6,39.)));
    }
  }
+ if(storm.x>.0001){
+   float wet=max(n.y,0.)*weather.w;
+   float facing=sat(dot(n,vec3(.354,.427,-.832)));
+   l+=storm.x*vec3(.69,.814,1.)*(albedo*(.14+facing)+wet*(.12+.55*pow(1.-sat(dot(v,n)),4.)));
+ }
  l=cityAir(l,v,dist,yard);
+ // The capture sees the station through a wet window. Integrate the
+ // small streaks into its low frequency blue transmission.
+ if(pass<0)l=mix(l,vec3(.058,.136,.19)*yard,.11*weather.x);
  frag=vec4(curve(l),1.);
 }
 `;
@@ -705,18 +800,10 @@ flat in int mat,fx;
 out vec4 frag;
 ${noiseAndHelpers}
 ${curveHelper}
+${stormSky}
 void main(){
- vec3 ray=normalize(P-eye);
- float yard=power.w*.28+power.x*.25+power.y*.25+power.z*.22;
- vec2 p=ray.xz/max(.125,ray.y+.09)+time*vec2(.004,.001);
- float cloud=noise(p*1.23)*.53+noise(p*2.7)*.29+noise(p*6.6)*.14+noise(p*13.4)*.04;
- float low=exp(-max(0.,ray.y)*3.3);
- vec3 night=mix(vec3(.001,.006,.02),vec3(.045,.148,.253),low);
- night*=.14+1.5*cloud;
- night+=vec3(.012,.036,.091)*low*power.x*(.46+smoothstep(.26,.65,cloud));
- night+=vec3(.058,.024,.009)*low*power.z*smoothstep(.35,.8,cloud)*exp(-abs(ray.x+.12)*3.6);
- vec3 sunrise=mix(vec3(.099,.205,.28),vec3(1.,.612,.331),low)*(.55+.97*cloud);
- frag=vec4(curve(mix(night*(.21+yard),sunrise,dawn)),1.);
+ float yard=windowTint.a;
+ frag=vec4(curve(skyRadiance(normalize(P-eye),yard)),1.);
 }
 `;
 
@@ -749,6 +836,7 @@ void main(){
 export const translucent = `#version 300 es
 ${frameHeader}
 uniform sampler2D mirror,backdrop;
+${probeLighting}
 uniform bool refractGlass;
 ${constants}
 in vec3 P,N,C,restP;
@@ -758,19 +846,51 @@ out vec4 frag;
 float square(float x){return x*x;}
 ${noiseAndHelpers}
 ${powerInterior}
+${lightning}
 ${rain}
 void main(){
  if(mat==8){
    vec3 v=normalize(eye-P);
-   float yard=dot(power,vec4(.25,.25,.22,.28));
+   float yard=windowTint.a;
+   if(fx==${Fx.Carafe}){
+     vec3 n=normalize(N);
+     float facing=dot(n,v);
+     if(facing<=0.){frag=vec4(0.);return;}
+     vec3 r=reflect(-v,n);
+     float fresnel=.042+.958*pow(1.-min(facing,1.),5.);
+     vec3 bar=vec3(-3.66,1.72,clamp(P.z+r.z*.62,-.51,1.09))-P;
+     float strip=roomLight*smoothstep(.979,.999,dot(normalize(bar),r));
+     float window=yard*smoothstep(.73,.96,-r.z);
+     vec3 tint=vec3(.22,.31,.35)+vec3(.2,.37,.45)*window+roomLight*vec3(.25,.136,.04);
+     vec3 glaze=roomRadiance(P,r,.083);
+     vec3 reflection=glaze/(.26+glaze);
+     // The pane is tall and near. Its projected sill runs along the
+     // meniscus, with a second return through the curved rear wall.
+     float image=smoothstep(.22,.86,-r.z)*(1.-slats*.86)*yard;
+     float band=1.-smoothstep(.09,.165,abs(r.y+.076));
+     float sill=(1.-smoothstep(.005,.022,abs(r.y+.197)))*image;
+     tint+=vec3(.116,.329,.524)*image*band+vec3(.23,.64,.86)*sill;
+     frag=vec4(tint*.77+reflection*.58+vec3(.72,.58,.34)*strip,
+               min(.96,.047+.62*fresnel+.36*strip+.12*image+.27*sill));
+     return;
+   }
    frag=wetGlass(normalize(N),v,gl_FragCoord.xy/view,yard);
    return;
  }
  float lit=powerFor(fx);
  if(mat==26){
-   float spot=1.-smoothstep(.06,.49,distance(uv,vec2(.5)));
-   float scatter=square(sat(1.-length(P.xz-lamp.xz)*3.1));
-   frag=vec4(C,spot*(.18+scatter*.59)*switched*power.w);return;
+   float radius=distance(uv,vec2(.5));
+   float sparkle=smoothstep(.48,.96,sin(dot(restP,vec3(71.,149.,13.))+time*2.7*(1.-calm)));
+   float spot=(1.-smoothstep(.04,.48,radius))*.63+(1.-smoothstep(.03,.213,radius))*(.54+.81*sparkle);
+   vec3 toLamp=lamp-P;
+   float cone=smoothstep(.59,.91,normalize(toLamp).y)*(1.-smoothstep(.41,.89,length(toLamp)));
+   float travel=P.z+3.012;
+   vec2 projected=P.xy+travel*vec2(.425,.514);
+   float carriage=power.x*exp(-abs(projected.x-train*.37)*.87);
+   float beam=portal(projected)*(.12*power.x+.21*carriage+storm.x+.4*storm.y);
+   float depthFade=smoothstep(.12,.47,distance(P,eye))*(1.-smoothstep(2.4,5.6,distance(P,eye)));
+   vec3 light=C*cone*switched*power.w+coldKey*beam;
+   frag=vec4(normalize(light+.0001),min(.89,depthFade*spot*max(light.r,light.b)*.64));return;
  }
  if(mat==15||mat==16||mat==20){
  float r=length(uv-.5)*2.;
@@ -821,6 +941,7 @@ export const scatter = `#version 300 es
 ${frameHeader}
 ${constants}
 ${windowLight}
+${lightning}
 ${projections}
 in vec2 uv;
 uniform highp sampler2D depth;
@@ -847,7 +968,7 @@ void main(){
  float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
  float yard=dot(power,vec4(.34,.18,.27,.21));
  vec3 blue=mix(vec3(.26,.64,.76)*yard,vec3(1.,.72,.46),dawn);
- vec3 reading=mix(vec3(1.,.49,.18),vec3(1.,.16,.031),alert)*switched*power.w;
+ vec3 reading=mix(vec3(1.,.51,.196),vec3(1.,.16,.031),alert)*switched*power.w;
  float phase=max(.0,dot(ray,vec3(.35,.43,-.831)));
  float phase2=phase*phase;
  float dust=(.014+.027*phase2)*(.74+weather.y*.46);
@@ -857,8 +978,8 @@ void main(){
  float along=clamp(dot(toBulb,ray),.0,extent);
  vec3 deltaBulb=toBulb-along*ray;
  float aura=exp(-length(deltaBulb)*10.7);
- float stepLength=extent/12.;
- float forwardScatter=.032+.129*(phase2*phase2*phase);
+ float stepLength=extent/9.;
+ float forwardScatter=.039+.14*(phase2*phase2*phase);
  float moisture=.45+.59*weather.x+.38*weather.y;
  float drift=time*.24*(1.-calm);
  bool hasLamp=switched*power.w>.001;
@@ -872,7 +993,7 @@ void main(){
  vec3 p=eye+stepVec*jitter;
  vec3 st=windowPosition(p).xyz*.5+.5;
  vec3 dSt=vec3((stepVec.x+.425*stepVec.z)*.225,(stepVec.y+.514*stepVec.z)*.568,stepVec.z*.301)*.5;
- for(int i=0;i<12;i++){
+ for(int i=0;i<9;i++){
    if(max(abs(st.x-.5),abs(st.y-.5))<.493){
      float visibility=texture(sunMap,st);
      if(visibility>.001){
@@ -881,8 +1002,10 @@ void main(){
        float carriage=exp(-abs(p.x-train*.37)*.68)*power.x;
        radiance+=dust*beam*(blue+vec3(.59,.294,.096)*carriage);
        vec2 projection=p.xy+travel*vec2(.425,.514);
-       float shafts=sin(projection.x*8.6+sin(projection.y+drift)*.27);
-       radiance+=visibility*platformLight(projection,travel)*(.57+.43*shafts*shafts)*moisture*forwardScatter;
+       float slatted=portal(projection);
+       vec3 shaft=platformLight(projection,travel);
+       shaft+=coldKey*(storm.x*.52+storm.y*.19)*(.38+.66*phase2);
+       radiance+=visibility*slatted*shaft*moisture*forwardScatter;
      }
    }
    if(hasLamp){
@@ -895,7 +1018,7 @@ void main(){
          vec4 q=shadowPosition(p);
          float lampVis=texture(depthMap,q.xyz/q.w*.5+.5);
          if(lampVis>.001){
-           float scatter=.083+.022*sin(17.*p.x+sin(21.*p.z+drift)+drift*2.);
+           float scatter=.072+.015*sin(17.*p.x+21.*p.z+drift*2.);
            radiance+=reading*lampVis*cone*scatter/(.039+d2);
          }
        }
@@ -905,6 +1028,32 @@ void main(){
    st+=dSt;
  }
  radiance*=stepLength;
+ if(brewing>.0 && power.w>.0){
+   // Integrate only the 20 cm column over the boiler vent. Its axis
+   // follows the curl of a pair of travelling waves in the rising air.
+   vec3 vent=vec3(-3.616,1.411,.865);
+   vec3 centre=vent+vec3(0.,.102,0.)-eye;
+   float t0=clamp(dot(centre,ray),0.,extent);
+   vec3 miss=centre-ray*t0;
+   if(dot(miss,miss)<.019){
+     // Shorten the interval for a horizontal view so narrow filaments
+     // at the vent still receive several integration samples.
+     float span=.063+.082*abs(ray.y);
+     float nearT=max(0.,t0-span);
+     float stride=(min(extent,t0+span)-nearT)/8.;
+     float vapour=0.;
+     for(int i=0;i<8;i++){
+       vec3 q=eye-vent+ray*(nearT+stride*(float(i)+jitter));
+       float h=clamp(q.y*4.85,0.,1.);
+       vec2 phase=vec2(8.,13.)*h-time*vec2(2.4,3.8)*(1.-calm);
+       vec2 curl=vec2(cos(phase.y)*sin(phase.x),-cos(phase.x)*sin(phase.y));
+       vec2 radius=(q.xz-.059*h*curl)/(.008+.025*h);
+       radius.x+=.39*sin(phase.x+radius.y*1.72);
+       vapour+=exp(-dot(radius,radius))*smoothstep(.0,.16,h)*(1.-smoothstep(.49,1.,h));
+     }
+     radiance+=vec3(1.,.839,.65)*vapour*stride*brewing*(1.12+9.32*roomLight);
+   }
+ }
  if(roomLight>.001){
    vec3 toLantern=vec3(${lantern.join(',')})-eye;
    float t0=dot(toLantern,ray);
@@ -919,11 +1068,12 @@ void main(){
  vec3 toOpal=opal-eye;
  vec3 offset=toOpal-ray*clamp(dot(toOpal,ray),0.,extent);
  vec3 halo=roomLight*vec3(.204,.067,.009)*exp(-dot(offset,offset)*22.);
- frag=vec4(radiance+reading*aura*.38+halo,min(opaque*.125,1.));
+ frag=vec4(radiance+reading*aura*.455+halo,min(opaque*.125,1.));
 }`;
 // Extract highlights before filtering. Reads 1.6 MB half-res R16F depth when available.
 export const highlights = `#version 300 es
 precision highp float;
+${frameBlock}
 in vec2 uv;
 uniform sampler2D scene;
 uniform highp sampler2D depth;
@@ -931,81 +1081,48 @@ uniform bool depthIsInvZ;
 uniform vec2 invScene;
 uniform float lensHeight;
 out vec4 frag;
-float contactInvZ(vec2 delta,float invZ,float scale){
- float p=textureLod(depth,uv+delta,0.).x-invZ;
- float q=textureLod(depth,uv-delta,0.).x-invZ;
- vec2 v=vec2(p,q)*scale;
- float bend=smoothstep(.015,.39,v.x+v.y);
- vec2 close=1.-smoothstep(vec2(.39),vec2(1.48),abs(v));
- return bend*dot(close,smoothstep(vec2(.0),vec2(.18),v));
-}
-float contactRaw(vec2 delta,float d,float radius){
- float p=d-textureLod(depth,uv+delta,0.).x;
- float q=d-textureLod(depth,uv-delta,0.).x;
- vec2 v=vec2(p,q)*radius;
- float bend=smoothstep(.015,.39,v.x+v.y);
- vec2 close=1.-smoothstep(vec2(.39),vec2(1.48),abs(v));
- return bend*dot(close,smoothstep(vec2(.0),vec2(.18),v));
-}
-float obscurance(){
- if(lensHeight==0.)return 0.;
- float raw=textureLod(depth,uv,0.).r;
- float z=depthIsInvZ?1./max(.0001,raw):.0345/max(.0001,1.000175-raw);
- if(z>7.)return 0.;
- float px=clamp(lensHeight*.022/z,2.,14.);
- vec2 delta=px*invScene;
- float ao;
- if(depthIsInvZ){
-   float scale=z*z/.13;
-   ao=contactInvZ(delta*vec2(.61,.15),raw,scale)+contactInvZ(delta*vec2(-.15,.61),raw,scale);
-   ao+=contactInvZ(delta*vec2(.96,-1.23),raw,scale)+contactInvZ(delta*vec2(1.23,.96),raw,scale);
-   if(z<4.2){
-     float far=contactInvZ(delta*vec2(2.13,.77),raw,scale*.62)+contactInvZ(delta*vec2(-.77,2.13),raw,scale*.62);
-     ao+=far*.86*(1.-smoothstep(3.,4.2,z));
-   }
- }else{
-   float scale=z*z/(.0345*.13);
-   ao=contactRaw(delta*vec2(.61,.15),raw,scale)+contactRaw(delta*vec2(-.15,.61),raw,scale);
-   ao+=contactRaw(delta*vec2(.96,-1.23),raw,scale)+contactRaw(delta*vec2(1.23,.96),raw,scale);
-   if(z<4.2){
-     float far=contactRaw(delta*vec2(2.13,.77),raw,scale*.62)+contactRaw(delta*vec2(-.77,2.13),raw,scale*.62);
-     ao+=far*.86*(1.-smoothstep(3.,4.2,z));
-   }
- }
- return min(.47,ao*.125);
-}
+${horizonAO}
 void main(){
- vec2 d=.52*invScene;
- vec3 a=textureLod(scene,uv+d,0.).rgb;
- vec3 b=textureLod(scene,uv-d,0.).rgb;
- vec3 c=textureLod(scene,uv+vec2(d.x,-d.y),0.).rgb;
- vec3 e=textureLod(scene,uv+vec2(-d.x,d.y),0.).rgb;
- vec3 bright=max(a-.55,0.)+max(b-.55,0.)+max(c-.55,0.)+max(e-.55,0.);
- frag=vec4(bright*.51,obscurance());
+ // Half-resolution Kawase down filter. Threshold before averaging so
+ // small bright elements survive, but the result stays in [0,1].
+ vec2 a=.82*invScene,b=vec2(-a.x,a.y);
+ vec3 core=4.*max(textureLod(scene,uv,0.).rgb-.55,0.);
+ core+=max(textureLod(scene,uv+a,0.).rgb-.55,0.)+max(textureLod(scene,uv-a,0.).rgb-.55,0.);
+ core+=max(textureLod(scene,uv+b,0.).rgb-.55,0.)+max(textureLod(scene,uv-b,0.).rgb-.55,0.);
+ frag=vec4(core*.25,obscurance());
 }`;
 export const bloomCombine = `#version 300 es
 precision highp float;
 in vec2 uv;
 uniform sampler2D glow;
 uniform vec2 size;
-uniform float encodeScale;
 out vec4 frag;
+// Four diagonal bilinear taps integrate the tent on each source mip.
+// The distant lobe interpolates between the wide pyramid levels.
+vec3 lift(float level,vec2 a){
+ vec2 b=vec2(-a.x,a.y);
+ return .25*(textureLod(glow,uv+a,level).rgb+textureLod(glow,uv-a,level).rgb+
+             textureLod(glow,uv+b,level).rgb+textureLod(glow,uv-b,level).rgb);
+}
 void main(){
- vec3 halo=.34*textureLod(glow,uv,1.42).rgb+.41*textureLod(glow,uv,3.).rgb+
-   .61*textureLod(glow,uv,4.8).rgb+.68*textureLod(glow,uv,6.48).rgb;
- vec2 pitch=vec2(1./size.x,0.)*clamp(size.y/900.,.62,2.);
- vec3 glint=(textureLod(glow,uv-12.*pitch,2.3).rgb+textureLod(glow,uv+12.*pitch,2.3).rgb)*.14;
- glint+=(textureLod(glow,uv-38.*pitch,3.8).rgb+textureLod(glow,uv+38.*pitch,3.8).rgb)*.072;
- halo+=glint*vec3(.89,.97,1.16);
- frag=vec4(halo*encodeScale,1.);
+ vec2 pixel=1./size;
+ vec3 near=textureLod(glow,uv,1.).rgb;
+ vec3 middle=lift(1.85,3.16*pixel);
+ vec3 far=lift(4.85,15.2*pixel);
+ vec3 halo=.34*near+.37*middle+.29*far;
+ // Backscatter from the red-sensitive emulsion sits just beyond the
+ // bright edge. Keep it separate from broadband diffusion in RGB.
+ float red=dot(max(middle+.11*far-1.11*near,0.),vec3(.52,.39,.09));
+ red*=smoothstep(.004,.052,red);
+ frag=vec4(halo,red);
 }`;
 export const post = `#version 300 es
 precision highp float;
 in vec2 uv;
 uniform sampler2D scene,hud,glow,bloom,shafts,workspace;
 uniform highp sampler2D depth,halfDepth;
+uniform highp sampler3D grade;
 uniform bool depthIsInvZ;
-uniform float bloomDecode;
 uniform float diopters;
 uniform bool shaftsOn;
 uniform int aaLevel;
@@ -1026,7 +1143,11 @@ vec2 edgeOffset(vec2 st,vec3 color){
  float hi=max(c,max(max(n,s),max(e,w)));
  float lo=min(c,min(min(n,s),min(e,w)));
  float span=hi-lo;
- if(span<max(.037,hi*.119))return vec2(0.);
+ if(span<max(.040,hi*.125))return vec2(0.);
+ // A locally linear ramp has no sub-pixel curvature, even if its
+ // contrast is large. Avoid the four diagonals and both span searches.
+ vec2 curvature=vec2(n+s,e+w)-2.*c;
+ if(max(abs(curvature.x),abs(curvature.y))<.055*span)return vec2(0.);
  float ne=luma(textureLodOffset(scene,st,0.,ivec2(1,1)).rgb);
  float nw=luma(textureLodOffset(scene,st,0.,ivec2(-1,1)).rgb);
  float se=luma(textureLodOffset(scene,st,0.,ivec2(1,-1)).rgb);
@@ -1045,11 +1166,14 @@ vec2 edgeOffset(vec2 st,vec3 color){
  vec2 endDelta=vec2(0.),dist=vec2(1.);
  // Spend extra taps on long contours in High even when the canvas is
  // too large to supersample. Flat pixels bypass both searches.
- int limit=aaLevel>1?6:4;
+ // FXAA 3.11 quality search. Dense taps next to the centre, then
+ // accelerate out along the span. The last step bounds an open end.
+ const float spanSteps[8]=float[8](1.,2.5,4.5,6.5,8.5,10.5,14.5,22.5);
+ int limit=aaLevel>1?8:6;
  for(int i=0;i<limit;i++){
    bool left=abs(endDelta.x)<threshold, right=abs(endDelta.y)<threshold;
    if(!left && !right)break;
-   float stepSize=1.+float(i*(i+1))*.5;
+   float stepSize=spanSteps[i];
    if(left){
      endDelta.x=luminanceAt(mid-stepSize*tangent)-target;
      dist.x=stepSize;
@@ -1063,16 +1187,15 @@ vec2 edgeOffset(vec2 st,vec3 color){
  float cover=nearest*jump>0.?.5-min(dist.x,dist.y)/(dist.x+dist.y):0.;
  // Unresolved one-pixel slats and wires can have no clear endpoint.
  float avg=(2.*(w+e+n+s)+nw+ne+sw+se)/12.;
- float subpixel=smoothstep(.04,1.,abs(avg-c)/span);
- float offset=max(cover,.58*subpixel*subpixel);
+ float subpixel=smoothstep(.0,1.,abs(avg-c)/span);
+ float offset=max(cover,(aaLevel>1?.75:.62)*subpixel*subpixel);
  return normal*offset;
 }
 // Bilinear filtering normally blends the glow behind a chair onto its
 // front edge. Use a second level only when the coarse depth agrees.
-vec3 airlight(vec2 st){
- float raw=textureLod(halfDepth,st,0.).x;
- float z=depthIsInvZ?min(1.,.125/max(.0001,raw)):min(1.,.0043125/max(.0001,1.000175-raw));
- vec4 wide=textureLod(shafts,st,1.13);
+vec3 airlight(vec2 st,float invZ){
+ float z=min(1.,.125/max(.0001,invZ));
+ vec4 wide=textureLod(shafts,st,1.48);
  float distance=abs(z-wide.a);
  if(distance<.024)return wide.rgb;
  vec4 near=textureLod(shafts,st,0.);
@@ -1082,9 +1205,10 @@ vec3 airlight(vec2 st){
 // A small aperture rack only while inspecting a close prop. Defocus
 // grows in reciprocal distance and only behind the subject. Reject taps
 // from nearer geometry to preserve the outline of the hand and CRT.
-vec3 lensBlur(vec3 centre){
+${crossBilateral}
+${indirectVisibility}
+vec3 lensBlur(vec3 centre,float inverseZ){
  if(diopters<.05)return centre;
- float inverseZ=(1.000175-textureLod(depth,uv,0.).x)/.0345;
  float circle=smoothstep(.11,1.58,diopters-inverseZ);
  if(circle<.015)return centre;
  vec2 radius=min(7.,size.y*.0043)*circle/size;
@@ -1129,33 +1253,53 @@ void main(){
  vec4 sampleColor=textureLod(scene,uv,0.);
  vec3 raw=sampleColor.rgb;
  vec2 offset=(aaLevel==0||focus>=1.||sampleColor.a<.5)?vec2(0.):edgeOffset(uv,raw);
- vec3 c=lensBlur(offset==vec2(0.)?raw:textureLod(scene,uv+offset,0.).rgb);
- c*=1.-textureLod(glow,uv,0.).a;
- vec3 halo=textureLod(bloom,uv,0.).rgb*bloomDecode;
- // Colour density in the midtones, cooler toe and soft highlight rolloff.
- float brightness=luma(c);
- c=mix(vec3(brightness),c,1.062-.16*smoothstep(.57,.98,brightness));
- // Gentle density in the toe keeps detail in dark stained wood. The
- // shadows pick up cool skylight, but the lamp pool stays neutral.
- c=(c-.24)*1.099+.231;
- c+=vec3(.007,.021,.029)*(1.-smoothstep(.09,.38,brightness));
- c=max(vec3(.013,.019,.025),c);
- // Dense whites bleed in the direction of their dominant channel. Keep
- // weak midtones out of the bloom chain so lettering stays crisp.
- c+=halo*vec3(1.26,1.18,1.09)*(1.-c*.89);
- // Broadband optical scatter from hot light sources. Preserve local
- // contrast in the saturated signs and the monitor type.
- float flare=luma(halo);
- c+=vec3(1.,.94,.83)*flare*(.19+.44*smoothstep(.18,.67,flare))*(1.-c);
+ // One exact receiver depth serves AO, focus and the shaft test. Take
+ // derivatives before diverging on the phosphor mask or contact strength.
+ float invZ=(1.000175-textureLod(depth,uv,0.).x)/.0345;
+ float slope=fwidth(invZ);
+ vec3 clean=offset==vec2(0.)?raw:textureLod(scene,uv+offset,0.).rgb;
+ vec3 c=lensBlur(clean,invZ);
+ float v=dot(uv-.5,uv-.5);
+ if(sampleColor.a>=.5){
+   // The two outer wavelengths separate by at most 1.08 display pixels.
+   if(v>.265 && focus==0.){
+     vec2 fringe=normalize((uv-.5)*size)*(.54*smoothstep(.265,.5,v))/size;
+     c.rb+=vec2(textureLod(scene,uv+offset+fringe,0.).r,
+                textureLod(scene,uv+offset-fringe,0.).b)-clean.rb;
+   }
+   float visibility=1.-contactAt(uv,invZ,slope);
+   c*=multiBounce(visibility,c*c);
+ }
+ vec4 diffusion=textureLod(bloom,uv,0.);
+ vec3 halo=diffusion.rgb;
+ vec4 stock=textureLod(grade,(c*${gradeSize - 1}.+.5)/${gradeSize}.,0.);
+ // Transfer part of the local hot core to its surroundings. Preserve
+ // text contrast and keep the stock's highlight roll-off intact.
+ vec3 source=2.*max(c-.55,0.);
+ // The phosphor raster is already display-referred. Its saturated
+ // syntax colours should survive the move into the terminal.
+ c=sampleColor.a<.5?mix(c,stock.rgb,.12):stock.rgb;
+ float brightness=stock.a;
+ // Diffuse in approximately linear light. At a constant signal the
+ // down/up pair returns the energy it removed from the core.
+ c=sqrt(max(vec3(0.),c*c+.185*(halo-source)));
+ // Lens scatter adds back the off-axis portion of unresolved lights.
+ c+=(1.-c)*halo*vec3(.94,.79,.69);
+ c+=(1.-c)*vec3(.48,.108,.022)*diffusion.a;
  if(shaftsOn){
-   vec3 light=airlight(uv);
+   vec3 light=airlight(uv,invZ);
    c+=(1.-c)*light;
  }
  vec3 seed=fract(gl_FragCoord.xyx*vec3(.1031,.103,.0973));
  seed+=dot(seed,seed.yzx+33.33);
  float n=fract((seed.x+seed.y)*seed.z)-.5;
- float v=dot(uv-.5,uv-.5);
- c=c*(1.-v*(.22+.61*v))+grain*n*(.72+.65*brightness);
+ // TPDF at one code value. Keep the two high-frequency sequences
+ // independent of the film grain and stable during a stationary shot.
+ vec2 q=gl_FragCoord.xy;
+ float a=fract(52.982*fract(dot(q,vec2(.06711056,.00583715))));
+ float b=fract(52.982*fract(dot(q,vec2(.00583715,-.06711056))));
+ float stockGrain=(.54+.4*smoothstep(.01,.26,brightness))*(1.-smoothstep(.41,.89,brightness));
+ c=c*(1.-v*(.069+.248*v))+grain*n*stockGrain+(a-b)/255.;
  if(pullIn>0.){
    vec2 ray=uv-.5;
    vec2 d=ray*pullIn*(.015+.172*dot(ray,ray));

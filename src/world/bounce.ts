@@ -1,15 +1,15 @@
 import { voxels, probes, probeSpacing as spacing } from './mesh';
-import { lamp, lantern } from './space';
+import { lamp, lantern, shade, filament } from './space';
 
 const { x: w, y: h, z: d, density } = voxels;
 const slice = w * h;
 export const probeBytes = probes.x * probes.y * probes.z * 4;
 
-// Estimate the first diffuse bounce in the worker. Use the same occupancy
+// Estimate the first diffuse bounce at build time or locally. Use the same occupancy
 // as the sky sweeps. The high bit denotes a surface even if its paint is
 // black. RGB stores the light from the fixed fittings. The reading light
 // gets a separate channel so the player can switch it on and off.
-export function bounceLight(solid: Uint32Array, out: Uint8Array) {
+export function bounceLight(solid: Uint32Array, out: Uint8Array, rays = 36, globe = false, string = false) {
   const grid = new Uint32Array(solid.length);
   const encode = (v: number) => {
     const n = Math.round(255 * Math.sqrt(v));
@@ -49,21 +49,30 @@ export function bounceLight(solid: Uint32Array, out: Uint8Array) {
     const k =
       Y < 1.72 && X < -1.3 ? incident(x, y, z, -3.71 - X, 1.716 - Y, (Z < 0.2 ? -0.365 : 0.785) - Z, 2) : 0;
     const desk = Y < lampY ? incident(x, y, z, lampX - X, lampY - Y, lampZ - Z, 2) : 0;
+    // The sill globe and nearest bulb are on the ambient room circuit.
+    let warm = 0;
+    if (Z < -1.65) {
+      if (globe && Y < 1.65 && Math.abs(X - shade[0]) < 0.96)
+        warm = 0.38 * incident(x, y, z, shade[0] - X, shade[1] - Y, shade[2] - Z, 2.8);
+      if (string && Y > 1.55) {
+        const j = Math.min(9, Math.max(0, Math.round((X - filament.first) / filament.step)));
+        warm = 0.16 * incident(x, y, z, filament.first + filament.step * j - X, filament.height - Y, filament.z - Z, 1);
+      }
+    }
     const paint = solid[i]!;
     const r0 = (paint & 255) * inv255;
     const g0 = ((paint >> 8) & 255) * inv255;
     const a0 = ((paint >> 16) & 255) * inv255;
     const r = r0 * r0, g = g0 * g0, a = a0 * a0;
-    const red = encode(r * (0.84 * b + 0.82 * k)),
-      green = encode(g * (0.34 * b + 0.49 * k)),
-      blue = encode(a * (0.091 * b + 0.26 * k));
+    const red = encode(r * (0.84 * b + 0.82 * k + warm)),
+      green = encode(g * (0.34 * b + 0.49 * k + 0.41 * warm)),
+      blue = encode(a * (0.091 * b + 0.26 * k + 0.108 * warm));
     const amber = encode(desk * (r * 0.49 + g * 0.39 + a * 0.12));
     return (grid[i] = (red | (green << 8) | (blue << 16) | (amber << 24)) >>> 0);
   }
 
   // Evenly distributed directions, with a different antipodal orientation
   // at neighbouring probes. Walk in voxel space with a 2.4 m cutoff.
-  const rays = 36;
   const dirX = new Float64Array(rays);
   const dirY = new Float64Array(rays);
   const dirZ = new Float64Array(rays);
@@ -135,7 +144,8 @@ export function bounceLight(solid: Uint32Array, out: Uint8Array) {
         field[index++] = b;
         field[index++] = a;
       }
-  // Suppress sampling variance before the GPU's trilinear interpolation.
+  // A tighter filter on the denser production bake preserves local colour.
+  const centreWeight = rays > 100 ? 14 : 5;
   index = 0;
   const rowStride = nx * 4, sliceStride = nx * ny * 4;
   for (let z = 0; z < nz; z++) {
@@ -147,14 +157,14 @@ export function bounceLight(solid: Uint32Array, out: Uint8Array) {
         for (let c = 0; c < 4; c++) {
           const i = index++;
           const sum =
-            field[i]! * 5 +
+            field[i]! * centreWeight +
             field[i + xPrev]! +
             field[i + xNext]! +
             field[i + yPrev]! +
             field[i + yNext]! +
             field[i + zPrev]! +
             field[i + zNext]!;
-          out[i] = encode(sum / 11);
+          out[i] = encode(sum / (centreWeight + 6));
         }
       }
     }

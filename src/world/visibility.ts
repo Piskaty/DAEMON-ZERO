@@ -46,6 +46,26 @@ export class WindowProjection {
   top: Rect | null = null;
 }
 
+// Two disjoint work areas bookend each room batch. Dynamic props and
+// anything crossing a boundary are always submitted in the middle.
+export const galleyBox = [-4.25, -0.25, -3.25, -1.6, 3.25, 3.25] as const;
+export const studioBox = [0.61, -0.25, -3.25, 4.25, 3.25, 3.25] as const;
+export type Sector = typeof galleyBox | typeof studioBox;
+
+// Test the support vertex of the box against the near and side planes. A guard
+// band accommodates jitter, the near plane and roundoff in the shader.
+export function seesSector(box: Sector, p: WindowProjection, eye: Vec, focal: number, aspect: number) {
+  for (let i = 0; i < 5; i++) {
+    const axis = i < 2 ? p.right : p.up;
+    const k = i === 4 ? 0 : (i % 2 ? 1 : -1) * focal / (i < 2 ? aspect : 1);
+    const x = p.look[0] + k * axis[0], y = p.look[1] + k * axis[1], z = p.look[2] + k * axis[2];
+    const d = x * (box[x > 0 ? 3 : 0] - eye[0]) + y * (box[y > 0 ? 4 : 1] - eye[1]) +
+      z * (box[z > 0 ? 5 : 2] - eye[2]);
+    if (d < -0.06) return false;
+  }
+  return true;
+}
+
 function include(r: Rect, x: number, y: number, d: number) {
   const u = 0.5 + (0.5 * x) / d, v = 0.5 + (0.5 * y) / d;
   r[0] = Math.min(r[0], u);

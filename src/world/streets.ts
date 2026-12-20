@@ -1,20 +1,9 @@
+import { Tile } from './mesh';
 import { vents } from './district';
 import { trackHeight } from './space';
 // A room behind each lit bay. Use a short ray into the facade instead of a
 // painted rectangle. The silhouettes shift against the frames on a walk past.
 export const streets = `
-vec3 skyline(vec3 ray,float yard){
- vec2 p=ray.xz/max(.125,ray.y+.09)+time*vec2(.004,.001);
- float cloud=noise(p*1.23)*.53+noise(p*2.7)*.29+noise(p*6.6)*.14+noise(p*13.4)*.04;
- float low=exp(-max(0.,ray.y)*3.3);
- vec3 night=mix(vec3(.001,.006,.02),vec3(.045,.148,.253),low);
- night*=.14+1.5*cloud;
- night+=vec3(.012,.036,.091)*low*power.x*(.46+smoothstep(.26,.65,cloud));
- // Reflected glow on the bottom of the low cloud deck.
- night+=vec3(.058,.024,.009)*low*power.z*smoothstep(.35,.8,cloud)*exp(-abs(ray.x+.12)*3.6);
- vec3 sunrise=mix(vec3(.099,.205,.28),vec3(1.,.612,.331),low)*(.55+.97*cloud);
- return mix(night*(.21+yard),sunrise,dawn);
-}
 vec3 windows(vec3 n,float lit,vec3 v){
  bool frontFace=abs(n.z)>.5;
  vec2 a=vec2(frontFace?P.x:P.z,P.y);
@@ -74,15 +63,17 @@ vec3 windows(vec3 n,float lit,vec3 v){
  float curtain=step(.55,seed)*smoothstep(.16,.29,abs(inner.x+.12*h));
  float blinds=mix(1.,.18+.59*step(.18,fract(inner.y*21.+h)),louvre);
  float ceiling=smoothstep(.22,.38,back.y);
- float panel=abs(fract(back.x*1.915)-.5);
- float lamp=(1.-smoothstep(.011,.043,abs(back.y-.232)))*(1.-smoothstep(.17,.357,abs(back.x+.146)));
- float tube=step(.411,back.y)*step(panel,.346)*(1.-smoothstep(.06,.172,abs(hit-end*.62)));
+ // Inset the atlas by a texel at each edge. Explicit LOD keeps adjacent
+ // apartments separate even for fragments at a window boundary.
+ float idRoom=floor(seed*16.);
+ vec2 tile=vec2(mod(idRoom,4.),floor(idRoom*.25))*.25;
  vec2 desk=q-ray*min(hit,.35+.19*seed);
- float shelf=step(desk.y,-.097+.1*hash(floor(desk*vec2(9.,0.))+room));
- float screen=step(.66,seed)*step(abs(desk.x+.16),.183)*step(abs(desk.y+.037),.067);
- float shade=(.21+.53*ceiling+lamp*3.1+tube*3.8+.41*noise(back*vec2(4.,1.)+room))*
-   (1.-.88*shelf)*(1.-curtain*(.61+.23*cos(84.*inner.x)))*blinds;
- shade*=mix(.67,1.,step(end,hit))*(.21+.79*reveal)*(1.-screen*.94);
+ vec2 furniture=textureLod(materials,vec3(tile+.125+clamp(desk,vec2(-.49),vec2(.49))*.238,${Tile.Rooms}.),0.).ba;
+ vec2 wallLamp=textureLod(materials,vec3(tile+.125+clamp(back*vec2(.5,1.14),vec2(-.49),vec2(.49))*.238,${Tile.Rooms}.),0.).rg;
+ float screen=furniture.y;
+ float shade=(.09+.42*ceiling+.81*wallLamp.r+wallLamp.g*3.23)*(1.-furniture.x)*
+   (1.-curtain*(.61+.23*cos(84.*inner.x)))*blinds;
+ shade*=mix(.67,1.,step(end,hit))*(.21+.79*reveal);
  // Occasionally somebody passes between the curtains and the lamp.
  if(seed>.72&&fx==21){
    vec2 person=inner-vec2(sin(time*.28+h*271.)*.67,-.056);
@@ -205,18 +196,19 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  vec3 medium=eye-v*min(26.,dist*.64);
  vec2 q=vec2(medium.x+medium.z*.64,medium.y)*vec2(.079,.207);
  q+=vec2(.029,-.011)*time;
- float drift=.57*noise(q)+.29*noise(q*2.28)+.14*noise(q*5.2);
+ float drift=.67*noise(q)+.33*noise(q*2.28);
  float belt=exp(-abs(medium.y+1.5)*.136);
  float bank=smoothstep(.28,.92,weather.y)*smoothstep(12.,61.,dist)*belt;
  // Cold, dark air in the gap between the glass and station. Most of the
  // light carried by suspended water comes from the river behind the line.
- float density=.0038+weather.y*.013;
+ float density=.0046+weather.y*.018;
  float depthToBank=max(.0,dist-9.);
- float haze=1.-exp(-density*(.24*dist+depthToBank*(.37+low*(.42+.84*drift)+bank*(.43+drift*1.71))));
+ float haze=1.-exp(-density*(.17*dist+depthToBank*(.51+low*(.44+1.08*drift)+bank*(.49+drift*1.85))));
  float deep=smoothstep(22.,67.,dist);
- vec3 fog=mix(vec3(.002,.012,.038),vec3(.027,.121,.214),sat(drift*1.41+.22*belt-.29));
+ vec3 fog=mix(vec3(.011,.026,.036),vec3(.057,.118,.165),sat(drift*1.41+.22*belt-.29));
  fog+=vec3(.006,.061,.084)*deep*(.45+drift)*smoothstep(.0,.23,-v.y);
  fog*=.093+.94*yard;
+ fog+=vec3(.69,.814,1.)*(storm.x+storm.y)*(.086+.167*drift);
  float glow=exp(-.073*length(P.xy-vec2(-6.,21.)));
  fog+=vec3(.042,.012,.006)*power.z*glow;
  // The red crown backlights the mist in front of the tower. Intersect
@@ -224,8 +216,8 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  vec2 crown=eye.xy-v.xy*(eye.z+63.32)/max(.18,v.z)-vec2(-5.,18.3);
  vec2 corona=max(abs(crown)-vec2(5.3,.86),vec2(0.));
  float scatterAtSign=exp(-length(corona*vec2(.19,.28)))*smoothstep(41.,64.,dist);
- fog+=vec3(.179,.023,.009)*power.z*scatterAtSign*(.41+drift)*(.41+.59*weather.x);
- fog+=vec3(.013,.054,.14)*yard*deep*(.41+drift);
+ fog+=vec3(.163,.029,.017)*power.z*scatterAtSign*(.41+drift)*(.41+.59*weather.x);
+ fog+=vec3(.018,.049,.083)*yard*deep*(.41+drift);
  // Two layers of backlit haze give the cooler high-rises their own
  // depth behind the warm masonry and steel immediately across the line.
  float dusk=1.-dawn;
@@ -233,7 +225,7 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  float ridge=exp(-abs(skylineAt.y-10.)*.158);
  float clouds=noise(skylineAt*vec2(.13,.35)+time*.008*(1.-calm));
  float underglow=smoothstep(23.,58.,dist)*ridge*(.28+clouds*.82)*dusk;
- fog+=vec3(.046,.093,.203)*power.z*underglow;
+ fog+=vec3(.039,.086,.163)*power.z*underglow;
  vec2 east=skylineAt-vec2(23.,8.);
  fog+=vec3(.26,.043,.018)*exp(-length(east)*.19)*power.y*underglow;
  vec2 facade=eye.xy-v.xy*(eye.z+23.5)/max(.18,v.z);
@@ -243,7 +235,7 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  if(detail>=.72 && v.z>.12 && dist>18.){
  ${vents.map((v) => 'scatter+=exhaust(vec3(' + v.map((x) => x.toFixed(3)).join(',') + '),v,dist);').join('\n')}
  }
- vec3 exhaustTint=vec3(.043,.164,.239)*(.19+.76*yard)+vec3(.154,.041,.013)*power.z;
+ vec3 exhaustTint=vec3(.059,.174,.216)*(.19+.76*yard)+vec3(.154,.041,.013)*power.z;
  fog=mix(fog,exhaustTint,sat(scatter));
  haze=mix(haze,.89,sat(scatter*.82));
  // Searchlight cutting through the clouds above the viaduct. Occlude it

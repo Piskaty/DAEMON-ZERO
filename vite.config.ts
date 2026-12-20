@@ -1,12 +1,30 @@
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { tsImport } from 'tsx/esm/api';
+import { defineConfig, type UserConfig } from 'vite';
 
 // Only the asynchronously imported TypeScript distribution exceeds Vite's normal 500 kB limit.
 const compilerWarningKB = 3600;
 
-export default defineConfig(() => {
+async function lighting() {
+  const builder: typeof import('./src/world/build') = await tsImport('./src/world/build.ts', import.meta.url);
+  return gzipSync(builder.bakeApartment());
+}
+
+export default defineConfig(async ({ command }): Promise<UserConfig> => {
+  const bake = command === 'build' ? await lighting() : undefined;
+  const fileName = bake ? `assets/apartment-light-${createHash('sha256').update(bake).digest('hex').slice(0, 12)}.bin` : '';
   return {
+    define: { __APARTMENT_BAKE__: JSON.stringify(fileName) },
     plugins: [
+      {
+        name: 'apartment-lighting',
+        apply: 'build',
+        buildStart() {
+          if (bake) this.emitFile({ type: 'asset', fileName, source: bake });
+        },
+      },
       {
         name: 'check-client-chunk-sizes',
         apply: 'build',
@@ -39,7 +57,7 @@ export default defineConfig(() => {
               // The browser only needs the second copy of the builder if workers fail.
               {
                 name: 'scene-fallback',
-                test: /src\/world\/(?:bounce|build|chair|city|desk|details|district|galley|hangingPlant|interior|irradiance|keepsakes|materials|practicals|room|transit|windowSeat)\.ts$/,
+                test: /src\/world\/(?:bounce|build|cat|contacts|detailMaps|chair|city|desk|details|district|galley|hangingPlant|interior|irradiance|keepsakes|materials|practicals|room|transit|windowSeat)\.ts$/,
                 priority: 1,
               },
               { name: 'render', test: /src\/render\// },
