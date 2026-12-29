@@ -151,7 +151,6 @@ export class Walk {
   private moved = 0;
   private held = false;
   private paneHeld = false;
-  private dragAt = 0;
   private ignored = new Set<string>();
   private roomSound = new Soundscape();
   private drawerOpen = false;
@@ -407,6 +406,7 @@ export class Walk {
     this.setStick(0, 0);
     this.dragging = this.held = this.paneHeld = false;
     this.f.pane.cancel();
+    this.roomSound.stroke();
     this.tapped.clear();
     this.ignored.clear();
     this.motion.reset();
@@ -865,8 +865,11 @@ export class Walk {
           this.roomSound.play('pot', [-3.55, 1.03, 0.77], coffeeTiming.seat - 0.009);
         }
         if (s.cup !== cup) {
-          if (cup === 'hand') this.roomSound.play('cup', locations[at], instant ? 0 : 0.44, s.sips ? 0.91 : 1);
-          else this.roomSound.play('lift', locations[at], instant ? 0 : 0.20);
+          const delay = instant ? 0 : cup === 'hand' ? .44 : .20;
+          if (cup === 'hand') this.roomSound.play('cup', locations[at], delay, s.sips ? .91 : 1);
+          else this.roomSound.play('lift', locations[at], delay);
+          if (at === 'sill' && !instant)
+            this.gpu?.catAttention.sound.hear(s.time + delay, locations.sill, cup === 'hand' ? .93 : .49);
         }
         this.notice(picked);
         break;
@@ -879,6 +882,7 @@ export class Walk {
         this.notice('Window blinds   ' + adjustBlinds(s), 1.65);
         this.delay = s.time + 0.87;
         this.roomSound.play('blinds', [0.9, 1.5, -2.7]);
+        this.gpu?.catAttention.sound.hear(s.time, [.9, 1.5, -2.7], .86);
         break;
       case 'window': {
         const patch = throughGlass(this.pose, this.f.slats);
@@ -1424,13 +1428,10 @@ export class Walk {
       s.phase === 'idle' && !this.epilogue, this.presence.exhale);
     if (pane.contactSound) {
       this.roomSound.play('pane', pane.pad, 0, .67, .67);
+      this.gpu?.catAttention.sound.hear(s.time, pane.pad, .88);
       if (!pane.drawing) this.roomSound.play('swipe', pane.pad, .015, 1.04, .81);
-      this.dragAt = s.time;
     }
-    if (pane.rubbing > .01 && s.time >= this.dragAt) {
-      this.roomSound.play('swipe', [...pane.pad], 0, 1.26 + .59 * pane.rubbing, .14 + .26 * pane.rubbing);
-      this.dragAt = s.time + .244;
-    }
+    this.roomSound.stroke(pane);
     if (pane.answerSound) {
       this.roomSound.play('relay', desk(.77, .98, -.13), 0, .9, .92);
       this.roomSound.play('warning', bearings[1]!.point, .114, .77, 1.6);
@@ -1748,6 +1749,7 @@ export class Walk {
       if (print && camera.subject === 'reply')
         pin(n, 'Return signal', 'I drew on my window. The departure board drew it back, stroke for stroke. Who can see into 4B?');
       this.roomSound.play('shutter', this.pose.eye);
+      this.gpu!.catAttention.sound.hear(this.s.time, this.pose.eye, 1);
       this.roomSound.play('eject', this.pose.eye, .29);
       this.persist();
     }

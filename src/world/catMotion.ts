@@ -20,9 +20,70 @@ const x = catBed[0] + catHead[0] + replyHeight * headTravel[0];
 const y = catBed[1] + catHead[1] + replyHeight * headTravel[1];
 const z = catBed[2] + catHead[2] + replyHeight * headTravel[2];
 
+// A close mechanical sound reaches the nearer pinna first, then attracts
+// a glance. Release the head more slowly than the ears. Repeated clicks
+// retain the first, short-latency reflex but lose some of their novelty.
+class SoundReflex {
+  private at = -Infinity;
+  private weight = 0;
+  private novelty = 0;
+  private side = 0;
+  private yaw = 0;
+  private pitch = 0;
+  left = 0;
+  right = 0;
+  eyes = 0;
+  head = 0;
+  turn = 0;
+  tilt = 0;
+
+  reset() {
+    this.at = -Infinity;
+    this.left = this.right = this.eyes = this.head = 0;
+  }
+
+  hear(time: number, source: Vec, pressure: number) {
+    const dx = source[0] - x, dy = source[1] - y, dz = source[2] - z;
+    const horizontal = Math.hypot(dx, dz);
+    const distance = Math.hypot(horizontal, dy);
+    const weight = pressure * (1 - range(distance, .6, 2.45));
+    if (weight < .045 || time - this.at < .22) return;
+    this.novelty = .32 + .68 * range(time - this.at, .35, 3.8);
+    this.at = time + distance / 343;
+    this.weight = weight;
+    this.side = dx / Math.max(horizontal, .17);
+    // At the glass, a click behind the head and above the shoulders
+    // elicits a glance up and back. Keep the neck within its travel.
+    this.yaw = clamp(Math.atan2(-dx, Math.max(.095, dz)), -1.08, 1.08);
+    this.pitch = clamp(-.76 * Math.atan2(dy, horizontal), -.449, .209);
+  }
+
+  advance(time: number, dt: number) {
+    const t = time - this.at;
+    if (t > 2.2 && !this.head) return;
+    const short = (range(t, .025, .107) - range(t, .108, .274)) * this.weight;
+    const long = (range(t, .126, .298) - range(t, .317, .847)) * this.weight * this.novelty;
+    this.left = short * (.253 - .194 * this.side) + long * (.194 - .077 * this.side);
+    this.right = short * (.253 + .194 * this.side) + long * (.194 + .077 * this.side);
+    const glance = this.weight * this.novelty;
+    const open = range(t, .115, .162) - range(t, 1.14, 1.74);
+    const raise = range(t, .157, .51) - range(t, .985, 1.94);
+    // Blend an interrupted response into its new target with no snap.
+    const follow = this.eyes || this.head ? 1 - Math.exp(-dt * 13) : 1;
+    this.eyes += (glance * open - this.eyes) * follow;
+    this.head += (glance * raise - this.head) * follow;
+    if (t > .115) {
+      this.turn += (this.yaw - this.turn) * follow;
+      this.tilt += (this.pitch - this.tilt) * follow;
+    }
+    if (t > 2.2) this.eyes = this.head = 0;
+  }
+}
+
 // Only this short exchange with the visitor needs memory. Use the same
 // clock as the apartment so a pause never skips the responding blink.
 export class CatAttention {
+  readonly sound = new SoundReflex();
   private last = -Infinity;
   private seen = Infinity;
   private lost = -Infinity;
@@ -64,9 +125,11 @@ export class CatAttention {
       this.lost = this.step = -Infinity;
       this.seen = Infinity;
       this.adapted = light;
+      this.sound.reset();
     }
     this.last = time;
     if (calm) return;
+    this.sound.advance(time, dt);
 
     const dx = pose.eye[0] - x, dy = pose.eye[1] - y, dz = pose.eye[2] - z;
     const r2 = dx * dx + dy * dy + dz * dz;
@@ -127,8 +190,8 @@ export class CatAttention {
     this.eyelids = (1 - blink * this.meeting) * (1 - clamp(.81 * flare + .54 * dazzle));
     const step = time - this.step;
     const twitch = (range(step, .045, .137) - range(step, .14, .53)) * this.weight;
-    this.left = twitch * (.19 - .14 * this.side) + .36 * thunder + ear * (.18 + .18 * this.turn);
-    this.right = twitch * (.19 + .14 * this.side) + .21 * thunder + ear * (.18 - .18 * this.turn);
+    this.left = this.sound.left + twitch * (.19 - .14 * this.side) + .36 * thunder + ear * (.18 + .18 * this.turn);
+    this.right = this.sound.right + twitch * (.19 + .14 * this.side) + .21 * thunder + ear * (.18 - .18 * this.turn);
     this.swish = .21 * twitch + .54 * thunder + (range(age, .82, 1.36) - range(age, 1.36, 2.2)) * hold * .37;
     return this;
   }
@@ -158,9 +221,14 @@ export function catPoseInto(
   const encounter = calm ? undefined : visitor;
   const pet = !calm && touch?.active ? touch : undefined;
   const respond = pet?.attention ?? 0, press = pet?.pressure ?? 0;
-  const meeting = Math.max(encounter?.meeting ?? 0, respond);
+  const sound = encounter?.sound;
+  const head = (sound?.head ?? 0) * (1 - respond);
+  const eyes = (sound?.eyes ?? 0) * (1 - respond);
+  const meeting = Math.max(encounter?.meeting ?? 0, respond, head);
   const nod = (encounter?.nod ?? 0) * (1 - respond);
-  const gaze = Math.max(encounter?.gaze ?? 0, respond);
+  const gaze = Math.max(encounter?.gaze ?? 0, respond, eyes);
+  const turn = mix(encounter?.turn ?? 0, sound?.turn ?? 0, head / Math.max(.001, meeting));
+  const tilt = mix(encounter?.tilt ?? 0, sound?.tilt ?? 0, head / Math.max(.001, meeting));
   const lift = mix(approach * 0.87 + departure, replyHeight - .07 * nod, meeting)
     + .048 * respond + .097 * press;
   const startle = range(rail, 14.01, 14.17) - range(rail, 14.17, 14.59);
@@ -168,9 +236,9 @@ export function catPoseInto(
   const glance = range(rail, 3.78, 4.18) - range(rail, 4.89, 5.41);
   const transitYaw = -0.16 + approach * (1.02 - 0.5 * range(train, -6.1, -0.4))
     - departure * (0.73 + 0.89 * range(train, 1, 15));
-  const yaw = mix(transitYaw, encounter?.turn ?? 0, meeting) + .133 * press;
+  const yaw = mix(transitYaw, turn, meeting) + .133 * press;
   const pitch = mix(0.174 - 0.254 * lift + 0.082 * approach * glance + 0.032 * departure,
-    (encounter?.tilt ?? 0) + .098 * nod, meeting) - .124 * press;
+    tilt + .098 * nod, meeting) - .124 * press;
   const knead = pet?.knead ?? 0;
   const left = mix(encounter?.pressLeft ?? 0, Math.max(knead, .55 * knead), respond);
   const right = mix(encounter?.pressRight ?? 0, Math.max(-knead, -.55 * knead), respond);
@@ -182,7 +250,7 @@ export function catPoseInto(
   const settleIn = range(train, -17.8, -8.45) * (1 - range(rail, 4.89, 6.98)) * attention;
   const settleOut = range(rail, 14.41, 15.76) * (1 - range(train, 16, 36)) * outbound;
   const shoulder = .15 * lift + .22 * mix(.87 * settleIn + settleOut,
-    replyHeight - .042 * nod, Math.max(encounter?.shoulders ?? 0, respond)) + .033 * press;
+    replyHeight - .042 * nod, Math.max(encounter?.shoulders ?? 0, respond, .78 * head)) + .033 * press;
   const i = offset.catPose, j = offset.catTurn, a = offset.catAim, r = offset.catRig;
   // Short inhalation, soft pause at the bottom of the longer exhalation.
   const wave = 0.5 + 0.5 * Math.sin(time * 1.71 + 0.158 * Math.sin(time * 0.77));
@@ -202,9 +270,9 @@ export function catPoseInto(
   data[a + 1] = Math.min(.61, .017 + (encounter?.right ?? 0) + (1 - meeting) *
     (.39 * cueOut - .1 * cueIn + .073 * listen * Math.sin(rail * 3.7)));
   data[a + 2] = mix(cueOut * (.11 + .08 * range(train, 1, 7)) - cueIn * (.14 - .31 * glance),
-    clamp(yaw - 1.12 * (encounter?.turn ?? 0) + (encounter?.fixation ?? 0) - .19 * respond, -.26, .26), gaze);
+    clamp(yaw - 1.12 * mix(turn, sound?.turn ?? 0, eyes) + (encounter?.fixation ?? 0) - .19 * respond, -.26, .26), gaze);
   data[a + 3] = mix(.07 * cueIn - .1 * glance * cueIn + .055 * cueOut,
-    clamp(pitch - 1.18 * (encounter?.tilt ?? 0), -.16, .19), gaze);
+    clamp(pitch - 1.18 * mix(tilt, sound?.tilt ?? 0, eyes), -.16, .19), gaze);
   data[r] = Math.cos(roll);
   data[r + 1] = Math.sin(roll);
   data[r + 2] = Math.cos(shoulder);

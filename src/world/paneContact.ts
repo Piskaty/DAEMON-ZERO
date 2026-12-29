@@ -46,6 +46,7 @@ export class PaneContact {
   contactSound = false;
   answerSound = false;
   rubbing = 0;
+  dryness = 0;
 
   get active() { return this.began >= 0; }
   get drawing() { return this.traced && this.active && this.lift === Infinity; }
@@ -64,7 +65,7 @@ export class PaneContact {
   cancel() {
     this.began = -1;
     this.choose = this.traced = this.touching = this.contactSound = false;
-    this.rubbing = this.travel = 0;
+    this.rubbing = this.dryness = this.travel = 0;
     this.hand.fill(0);
     this.path.length = 0;
   }
@@ -175,6 +176,10 @@ export class PaneContact {
     if (initial) this.wetAt = now;
     if (this.traced) {
       if (initial || dist > .0001) {
+        // Sample just ahead of the contact patch. The point underneath
+        // the pad is already dry even when moving onto untouched glass.
+        const lead = .012 / Math.max(.0001, dist);
+        this.dryness = this.field.exposed(x + (x - ax) * lead, this.pad[1] + (this.pad[1] - ay) * lead);
         this.field.drag(ax, ay, x, this.pad[1], .00965 * this.hand[3]);
         this.travel += dist;
         const last = this.path.at(-1);

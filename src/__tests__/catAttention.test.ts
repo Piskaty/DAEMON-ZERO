@@ -97,6 +97,48 @@ describe('the cat at the window', () => {
     expect(track[20]!.lids).toBe(track[9]!.lids);
   });
 
+  it.each([-1, 1])('locates a close click on side %i by ear, then eye, then head', side => {
+    const { frame, attention } = fixture();
+    const room = start();
+    const rest = frame(0, room);
+    attention.sound.hear(0, [side * .42, .94, -2.37], 1);
+    expect(frame(.02, room)).toEqual(rest);
+    const ear = frame(.1, room);
+    expect(side * ((ear.right - rest.right) - (ear.left - rest.left))).toBeGreaterThan(.15);
+    expect(ear.lids).toBe(0);
+    expect(ear.lift).toBe(0);
+    const glance = frame(.16, room);
+    expect(glance.lids).toBeGreaterThan(.65);
+    expect(glance.lift).toBeLessThan(.01);
+    for (let i = 11; i < 40; i++) frame(i / 60, room);
+    const head = frame(.68, room);
+    expect(head.lift).toBeGreaterThan(.55);
+    expect(head.pitch).toBeLessThan(0);
+    expect(Math.sign(head.yaw)).toBe(-side);
+    expect(head.purr).toBe(false);
+    expect(frame(.68, room)).toEqual(head);
+    for (let i = 7; i < 23; i++) frame(i / 10, room);
+    expect(frame(2.3, room)).toEqual(rest);
+    attention.sound.hear(2.3, [0, 1.2, 1.3], 1);
+    expect(frame(2.47, room)).toEqual(rest);
+  });
+
+  it('lets a nearby sound interrupt a glance, but never startle on a cut or with reduced motion', () => {
+    const { frame, attention } = fixture();
+    const room = start(), rest = frame(0, room);
+    attention.sound.hear(.41, [-.66, .584, -2.807], .93);
+    expect(frame(.24, room)).toEqual(rest);
+    expect(frame(.43, room)).toEqual(rest);
+    const turned = Array.from({ length: 10 }, (_, n) => frame(.47 + n * .07, room));
+    const yaw = turned.at(-1)!.yaw;
+    attention.sound.hear(1.11, [.9, 1.5, -2.7], .86);
+    expect(Math.abs(frame(1.12, room).yaw - yaw)).toBeLessThan(.2);
+    expect(frame(1.25, room, 1, true)).toEqual(rest);
+    expect(frame(1.37, room)).toEqual(rest);
+    attention.sound.hear(1.37, [0, .87, -2.23], 1);
+    expect(frame(4.44, room)).toEqual(rest);
+  });
+
   it('adapts to a sudden lamp change, resets on cuts, and suppresses gestures with reduced motion', () => {
     const { frame, attention } = fixture();
     const room = start();

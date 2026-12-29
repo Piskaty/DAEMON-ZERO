@@ -115,4 +115,22 @@ describe('the offered hand', () => {
     pet.advance(4.02, true, true);
     expect(pet.remember).toBe(false);
   });
+
+  it('extends the exchange without restarting, alternating a long pass with shorter rubs', () => {
+    const pet = new CatTouch(), brushes: number[] = [];
+    let memories = 0;
+    pet.begin(0, 0, false);
+    for (let i = 1; i < 540; i++) {
+      if (i % 7 === 0 && i < 160) expect(pet.begin(i / 60, 0, false)).toBe(false);
+      pet.advance(i / 60, true, false);
+      if (pet.brush) brushes.push(i / 60);
+      if (pet.remember) memories++;
+      expect(pet.curl).toBeGreaterThanOrEqual(0);
+      expect(pet.curl).toBeLessThan(1);
+    }
+    expect(brushes).toHaveLength(5);
+    expect(brushes[2]! - brushes[1]!).toBeGreaterThan(brushes[3]! - brushes[2]! + .18);
+    expect(memories).toBe(1);
+    expect(pet.active).toBe(false);
+  });
 });

@@ -2,6 +2,10 @@ import { catCentre } from './catMotion';
 import { Fx } from './mesh';
 import { clamp, range } from './space';
 
+// Dwell on the second stroke. Shorten the next pass when the player
+// keeps offering the hand. Both the Foley and the pose follow these beats.
+const beats = [0, 1, 2.139, 3.043, 4.017, 5.24];
+
 // An offer, then two passes from the temple towards the brow. The animal
 // closes the last few millimetres. Further presses during contact extend
 // the exchange without jumping either the hand or the animal back to start.
@@ -26,10 +30,12 @@ export class CatTouch {
   knead = 0;
   flick = 0;
 
+  private get duration() { return this.period * beats[this.strokes]!; }
+
   begin(now: number, trust: number, reduced: boolean) {
-    if (this.active && now - this.start < this.delay + this.period * this.strokes + .5) {
-      if (!reduced && this.leave === Infinity && this.strokes < 5 &&
-          now - this.start < this.delay + this.period * this.strokes - .28) this.strokes++;
+    if (this.active && now - this.start < this.delay + this.duration + .5) {
+      if (!reduced && this.leave === Infinity && this.strokes < beats.length - 1 &&
+          now - this.start < this.delay + this.duration - .28) this.strokes++;
       return false;
     }
     this.familiar = clamp(trust / 3);
@@ -59,20 +65,23 @@ export class CatTouch {
     if (!looking) this.release(now);
     const age = now - this.start;
     const after = age - this.delay;
-    const end = after - this.strokes * this.period;
+    const end = after - this.duration;
     const depart = now - this.leave;
     if (age < 0 || reduced !== this.reduced || depart >= .34 || end > 1.04 + .62 * this.familiar) {
       this.cancel();
       return;
     }
-    const contact = Math.floor(after / this.period);
+    const beat = after / this.period;
+    let contact = -1;
+    while (contact < this.strokes && beat >= beats[contact + 1]!) contact++;
     if (this.leave === Infinity && contact >= 0 && contact < this.strokes && contact > this.lastStroke) {
       this.lastStroke = contact;
       this.brush = !reduced || contact === 0;
       this.remember = contact === 0;
     }
     if (reduced) return;
-    const t = after < 0 ? 0 : after / this.period - contact;
+    const t = contact < 0 || contact === this.strokes ? 0
+      : (beat - beats[contact]!) / (beats[contact + 1]! - beats[contact]!);
     const withdraw = 1 - range(depart, 0, .34);
     const first = range(after, -.077, .154);
     this.extend = range(age, 0, this.delay * .83) * (1 - range(end, -.115, .495)) * withdraw;
@@ -81,10 +90,10 @@ export class CatTouch {
     this.stroke = end > 0 ? 0 : range(t, .02, .651) - range(t, .693, 1);
     this.pressure = first * (1 - range(end, -.278, -.026)) *
       (.68 + .32 * this.stroke) * withdraw;
-    this.curl = .19 + .47 * (1 - this.extend) + .21 * this.pressure + .12 * this.stroke;
     this.close = (range(after, -.061, .197) - range(end, -.071, .584)) * withdraw;
     this.knead = first * Math.sin(after * 5.85 + .21 * Math.sin(3.2 * after)) *
       (1 - range(end, -.197, .488)) * withdraw;
+    this.curl = .19 + .47 * (1 - this.extend) + .21 * this.pressure + .12 * this.stroke + .056 * this.knead;
     this.flick = .38 * (range(after, .06, .48) - range(after, .48, 1.1)) * withdraw;
   }
 }
@@ -106,7 +115,7 @@ export const petVertex = `
    float reachHand=catTouch.w;
    vec3 pad=mix(start,touch,reachHand);
    pad.y+=.241*reachHand*(1.-reachHand);
-   vec3 along=normalize(petForward*(.736-.096*catTouch.x)+side*.692+vec3(0.,.215+.039*catTouch.y,0.));
+   vec3 along=normalize(petForward*(.764-.117*catTouch.x)+side*.692+vec3(0.,.265+.101*catTouch.y,0.));
    vec3 widthDir=normalize(cross(along,vec3(0.,1.,0.)));
    mat3 palm=mat3(widthDir,along,cross(widthDir,along));
    float curl=catTouch.z;
@@ -123,10 +132,11 @@ export const petVertex = `
        curlJoint(P,N,vec2(root+.479*span,.011),.647*bend*smoothstep(.34,.614,at));
        curlJoint(P,N,vec2(root,.0167),.364*bend*smoothstep(-.072,.144,at));
      }else if(uv.x>4.5){
-       float opposition=(.33+.36*curl)*smoothstep(.028,.062,P.y);
+       float opposition=(.227+.43*curl+.073*catTouch.x)*smoothstep(.037,.069,P.y);
        mat2 oppose=fingerBend(opposition);
        P.xz=vec2(.031,.029)+oppose*(P.xz-vec2(.031,.029));
        N.xz=oppose*N.xz;
+       curlJoint(P,N,vec2(.071,.011),(.098+.42*curl)*smoothstep(.064,.079,P.y));
      }
      P=pad+palm*(P-index);
      N=palm*N;

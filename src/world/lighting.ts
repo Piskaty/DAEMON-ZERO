@@ -9,6 +9,7 @@ import { areaLighting } from './brdf';
 import { indirectVisibility } from './occlusion';
 import { reflectedLights, paneProjection } from './windowLight';
 import { finishes } from './finishes';
+import { skinFinish } from './skinFinish';
 import { linenFinish } from './linenShader';
 import { chairAngle, deskAngle, lantern, pilot, speakerJack, speakerTravel } from './space';
 import { surfaceKinds } from './surfaces';
@@ -321,24 +322,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
      slope*=.23+.14*border;
    }
  }else if(IS_SKIN){
-   // The nail has a smoother, less saturated lobe than the knuckles.
-   bool holding=fx==${Fx.PrintGrip}||fx==${Fx.CameraGrip};
-   float nail=holding?smoothstep(.43,.5,C.b):smoothstep(.61,.67,C.g);
-   slope*=mix(.48,.16,nail);
-   rough=mix(.49,.263,nail)+.093*rough;
-   albedo*=vec3(.85,.91,.94)+.16*(noise(tex*16.)-.53);
-   if(holding && uv.x>.5){
-     // Creases follow the digit, including through the shutter press.
-     float joint=uv.x<1.5?abs(uv.y-.636):min(abs(uv.y-.337),abs(uv.y-.698));
-     float fold=1.-smoothstep(.003,.018,joint);
-     float tip=smoothstep(.68,.938,uv.y);
-     albedo*=1.-(1.-nail)*(vec3(.14,.226,.261)*fold+vec3(.013,.079,.084)*tip);
-     rough+=.079*fold;
-   }else if(uv.x>=2.){
-     float joint=min(abs(uv.y-3.),abs(uv.y-6.));
-     albedo*=1.-.19*(1.-smoothstep(.04,.31,joint));
-   }
-   albedo*=.86+.14*smoothstep(.0,.09,p.y);
+   ${kind === undefined || kind === M.Skin ? skinFinish : ''}
  }else if(IS_WATER){
    rough=.14;slope*=.07;
    if(fx==4){
@@ -399,7 +383,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  float coatWidth=sqrt(.0009+variance*.42);
 
  float metal=IS_STEEL?.81:0.;
- vec3 f0=mix(vec3(plaster||cloth?.017:.042),albedo,metal);
+ vec3 f0=mix(vec3(plaster||cloth?.017:IS_SKIN?.027:.042),albedo,metal);
  vec3 diffuse=albedo*(1.-metal*.65);
  vec3 r=reflect(-v,n);
  float nv=sat(dot(v,n));
@@ -800,7 +784,8 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  // primarily affects the indirect component. Emission bypasses it.
  receiverWeight=.23+.77*dot(indirect,vec3(1.))/max(.0001,dot(result,vec3(1.)));
 
- fresnel*=specAO;
+ // Broad skin lobes gather a softer highlight than the lacquered sill.
+ fresnel*=specAO*(IS_SKIN?.69:1.);
  if(roomLight>.001 && P.z<-.24)result+=bayFixtures(n,v,r,diffuse,fresnel,rough,ao);
  // The long cold source over the platform traces the edges of curved
  // metal and leather. Use a segment reflection instead of a point.
@@ -933,9 +918,18 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
 
  if(IS_SKIN){
    float back=sat(.56-dot(n,vec3(.3025,.5775,-.7609)));
-   float wrap=.35+.55*back+.6*square(1.-nv);
+   float wrap=.27+.43*back+.54*square(1.-nv);
    // Warm light leaking through the thin edges of the fingers.
    result+=diffuse*vec3(.30,.135,.091)*wrap*(.29+sky*yard+.44*energy)*ao;
+   if(fx==${Fx.WindowHand}){
+     // The hand shields the palm from the street side. Cap the cold
+     // through-light on the thicker wrist, retain the warm thin rim.
+     float edge=square(1.-nv);
+     float pulse=smoothstep(.004,.034,P.z+3.012);
+     float flesh=mix(.47,1.,smoothstep(.041,.125,p.y));
+     result*=mix(vec3(.693,.617,.587),vec3(.85,.82,.79),edge);
+     result+=diffuse*vec3(.27,.094,.049)*edge*flesh*(1.-.24*pulse)*sky*power.x;
+   }
    if(fx==16)result*=.68+.32*smoothstep(.041,.094,length(p.xz));
  }
  if(paneLight>.001 && (IS_WOOD||IS_STEEL||IS_ENAMEL||IS_FLOOR)){

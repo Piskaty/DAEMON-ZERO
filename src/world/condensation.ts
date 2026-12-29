@@ -26,6 +26,15 @@ export class Condensation {
   get active() { return this.updated.size > 0; }
   get dirty() { return this.maxX > this.minX || this.symbolChanged; }
 
+  // Sample before depositing the new wake. A second pass over a clean
+  // track has less liquid between the finger and the glass.
+  exposed(x: number, y: number) {
+    if (!this.data) return 0;
+    const u = Math.floor(across(x)), v = Math.floor(high(y));
+    if (u < 0 || u >= paneWidth || v < 0 || v >= paneHeight) return 0;
+    return this.data[index(u, v)]! / 255;
+  }
+
   reset() {
     this.since = -1;
     this.updated.clear();

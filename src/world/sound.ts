@@ -9,6 +9,8 @@ import { coffeeTiming } from './carry';
 import { railCrossings, railSpeed } from './railSound';
 import { SinkSound } from './sinkSound';
 import { beds, BuildingSound, washerRunning } from './buildingSound';
+import { GlassFriction } from './glassFriction';
+import type { PaneContact } from './paneContact';
 import type { Sink } from './sink';
 import { type Flat, lightsInto, trains } from './state';
 
@@ -50,6 +52,7 @@ export class Soundscape {
   private tail?: ConvolverNode;
   private water?: SinkSound;
   private building?: BuildingSound;
+  private friction?: GlassFriction;
   private buffers = new Map<string, AudioBuffer>();
   private sources = new Set<SoundSource | PersonalSound>();
   private slats = 0;
@@ -76,6 +79,7 @@ export class Soundscape {
     this.tail.connect(bus);
     this.water = new SinkSound(ctx, (input, at) => this.connect(input, at));
     this.building = new BuildingSound(ctx, this.bus, this.tail);
+    this.friction = new GlassFriction(ctx, (input, at) => this.connect(input, at));
     terminalSounds.roomKnock = this.knock;
     terminalSounds.dialogue.route = this.dialogue;
     // Load a small bank of mono contact sounds in parallel. Every event has
@@ -163,6 +167,10 @@ export class Soundscape {
   breathe(effort: number, cycle: number) {
     if (terminalSounds.dialogue.speaking) return;
     this.play('breath', this.pose.eye, 0, 3.63 / cycle, .167 + .54 * effort);
+  }
+
+  stroke(contact?: PaneContact) {
+    this.friction?.update(this.disposed || this.muted || terminalSounds.isMuted() ? undefined : contact);
   }
 
   play(name: Foley, at: Vec = name === 'buzz' ? phone : tv, delay = 0, pitch = 1, level = 1) {
@@ -379,6 +387,7 @@ export class Soundscape {
     if (terminalSounds.dialogue.route === this.dialogue) terminalSounds.dialogue.route = undefined;
     this.water?.dispose();
     this.building?.dispose();
+    this.friction?.update();
     for (const source of this.sources) source.dispose();
     this.sources.clear();
     this.buffers.clear();
