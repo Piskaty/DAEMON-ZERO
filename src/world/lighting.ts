@@ -211,8 +211,9 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    tangent=vec3(cos(swivelAngle),0.,sin(swivelAngle));
    bitangent=back?vec3(0,1,0):vec3(-tangent.z,0,tangent.x);
  }
- float layer=IS_LEATHER?4.:cloth?3.:timber?1.:plaster?0.:2.;
- vec2 repeat=timber?vec2(.67,1.73):vec2(cloth?5.3:plaster?.63:IS_LEATHER?4.:2.);
+ bool fine=IS_ENAMEL||IS_SKIN||IS_KEYS||IS_PRINT||IS_BOARD;
+ float layer=IS_LEATHER?4.:cloth?3.:timber?1.:plaster?0.:fine?${Tile.Mould}.:2.;
+ vec2 repeat=timber?vec2(.67,1.73):vec2(cloth?5.3:plaster?.63:IS_LEATHER?4.:fine?3.7:2.);
  bool boot=IS_LEATHER&&p.z>2.26&&p.x<.94&&p.x>.23&&p.y<.31;
  bool upholstery=IS_LEATHER&&(fx==${Fx.Chair}||fx==${Fx.Headphones}||boot);
  bool mouseMat=IS_LEATHER && abs(p.y-.806)<.0041 && abs(deskPos.x-.433)<.132 && abs(deskPos.y-.295)<.149;
@@ -249,7 +250,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  }
 
  if(timber)grain(albedo,rough,slope,a,deskPos,sampleMap);
- else if(IS_STEEL||IS_ENAMEL)kilnfired(albedo,rough,slope,a,sampleMap,v);
+ else if(IS_STEEL||IS_ENAMEL)kilnfired(albedo,rough,slope,a,sampleMap,v,deskPos,N0);
  else if(IS_WALL)limewash(albedo,rough,slope,a,sampleMap);
  else if(cloth){
    woven(albedo,rough,slope,fx==11?uv*(uv.x>1.5?vec2(.96,.5):vec2(1.72)):a,deskPos);
@@ -299,14 +300,24 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    slope*=.68;
    rough=.268+.219*sampleMap.a+.18*spent;
  }else if(IS_PRINT||IS_KEYS||IS_BOARD){
-   slope*=.13;rough=.68;
+   slope*=.32;
+   rough=IS_KEYS?.442+.22*rough:.637+.16*rough;
  }else if(IS_SKIN){
    // The nail has a smoother, less saturated lobe than the knuckles.
-   float nail=smoothstep(.61,.67,C.g);
-   slope*=.24;
-   rough=mix(.56,.34,nail);
-   albedo*=vec3(.83,.9,.95)+.24*(noise(tex*16.)-.53);
-   if(uv.x>=2.){
+   bool holding=fx==${Fx.PrintGrip}||fx==${Fx.CameraGrip};
+   float nail=holding?smoothstep(.43,.5,C.b):smoothstep(.61,.67,C.g);
+   slope*=mix(.48,.16,nail);
+   rough=mix(.49,.263,nail)+.093*rough;
+   albedo*=vec3(.85,.91,.94)+.16*(noise(tex*16.)-.53);
+   if(holding && uv.x>.5){
+     // Creases follow the digit, including through the shutter press.
+     float joint=uv.x<1.5?.636:min(abs(uv.y-.337),abs(uv.y-.698));
+     if(uv.x<1.5)joint=abs(uv.y-joint);
+     float fold=1.-smoothstep(.003,.018,joint);
+     float tip=smoothstep(.68,.938,uv.y);
+     albedo*=1.-(1.-nail)*(vec3(.14,.226,.261)*fold+vec3(.013,.079,.084)*tip);
+     rough+=.079*fold;
+   }else if(uv.x>=2.){
      float joint=min(abs(uv.y-3.),abs(uv.y-6.));
      albedo*=1.-.19*(1.-smoothstep(.04,.31,joint));
    }

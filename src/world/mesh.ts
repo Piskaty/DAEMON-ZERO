@@ -151,7 +151,7 @@ export const receivers = [
 ] as const;
 
 export const tileSize = 256;
-export const enum Tile { Contact = 5, Glass, Leaf, Rooms, Beads, Weather }
+export const enum Tile { Contact = 5, Glass, Leaf, Rooms, Beads, Mould, Weather }
 export const layers = Tile.Weather + 1;
 const tau = Math.PI * 2;
 export class Mesh {

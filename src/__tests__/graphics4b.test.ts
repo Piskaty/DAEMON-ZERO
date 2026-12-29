@@ -517,4 +517,39 @@ describe('4B rendering budget', () => {
     run(3000, 16.67);
     expect(pace.scale).toBe(1);
   });
+  it('counts frame times over 250 ms and escapes sustained overload within six frames', () => {
+    const pace = new FramePacing();
+    for (let i = 0; i < 5; i++) pace.observe(320);
+    expect(pace.scale).toBe(1);
+    pace.observe(320);
+    expect(pace.scale).toBe(0.56);
+    for (let i = 0; i < 53; i++) pace.observe(320);
+    expect(pace.observe(495)).toContain('p95 320.0  max 495');
+    for (let i = 0; i < 360; i++) pace.observe(16.67);
+    expect(pace.scale).toBeCloseTo(0.615);
+  });
+  it('separates compiler stalls, camera transitions and resizes from a sustained slowdown', () => {
+    const pace = new FramePacing();
+    const slow = () => {
+      for (let i = 0; i < 5; i++) pace.observe(75);
+    };
+    slow();
+    pace.observe(16.7);
+    slow();
+    for (let i = 0; i < 6; i++) pace.observe(380, true);
+    slow();
+    pace.resize(1, 2);
+    slow();
+    expect(pace.scale).toBe(1);
+    pace.observe(1900);
+    expect(pace.scale).toBe(0.7);
+    slow();
+    pace.observe(75);
+    expect(pace.scale).toBe(0.56);
+    for (const mode of ['eco', 'high'] as const) {
+      pace.setMode(mode);
+      for (let i = 0; i < 60; i++) pace.observe(370);
+      expect(pace.scale).toBe(mode === 'eco' ? 0.7 : 1);
+    }
+  });
 });

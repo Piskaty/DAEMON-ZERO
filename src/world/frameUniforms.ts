@@ -6,7 +6,7 @@ import { blinds, nextRandomSeed, range, type Vec4 } from './space';
 const vectors = ['cameraEye', 'cameraLook', 'cameraRight', 'cameraUp', 'lamp', 'tube', 'mug', 'clearSpot', 'ringPos', 'otherRing', 'elbow', 'lag'] as const;
 const quads = [
   'mechanism', 'power', 'weather', 'displayTime', 'headsetPose', 'tubeInk',
-  'catPose', 'catTurn', 'catAim', 'catRig', 'catMuscle', 'storm', 'blindPose',
+  'catPose', 'catTurn', 'catAim', 'catRig', 'catMuscle', 'catTouch', 'storm', 'blindPose',
   'windowTint', 'taskLight', 'paneSource', 'coffee', 'plumbing', 'finder', 'rollers',
 ] as const;
 const pairs = ['lens', 'view', 'tubeRect', 'tubeRaster'] as const;

@@ -33,7 +33,7 @@ export function makeMaterials(contacts?: Uint8Array) {
     );
   }
   const invN = 1 / n;
-  for (let layer = 0; layer < Tile.Contact; layer++) {
+  for (const layer of [0, 1, 2, 3, 4, Tile.Mould]) {
     const offset = area * 4 * layer;
     for (let iy = 0; iy < n; iy++) {
       const y = iy * invN;
@@ -72,7 +72,7 @@ export function makeMaterials(contacts?: Uint8Array) {
           h = tone * 0.27 + pits * 0.034;
           rough = 0.37 + 0.34 * noise(x, y, 8, 16) - tone * 0.48;
         } else if (layer === 2) {
-          // Brushed metal and enamel. Scuffs break up the reflection.
+          // Brushed metal. Scuffs break up the reflection.
           const scratch = clamp((-noise(x + y * 0.031, y, 4, 256) - 0.295) * 7);
           h = grain * 0.037 + scratch * 0.07 + pits * 0.02;
           tone = grain * 0.065 + scratch * 0.14 + broad * 0.083;
@@ -84,6 +84,14 @@ export function makeMaterials(contacts?: Uint8Array) {
           h = 0.066 * (warp + weft + (warp - weft) * twill) + grain * 0.19 + pits * 0.041;
           tone = h * 0.85 + noise(x, y, 32) * 0.22 + broad * 0.17;
           rough = 0.84 + grain * 0.155;
+        } else if (layer === Tile.Mould) {
+          // Moulded plastic and glaze have no brushing direction. Fine
+          // orange peel softens reflections without striping the colour.
+          const cloud = noise(x + .018 * pits, y, 16);
+          const pit = clamp((-grain - .47 - .17 * cloud - .08 * broad) * 23);
+          h = .036 * grain + .043 * pits + .049 * cloud - .085 * pit;
+          tone = .084 * broad + .051 * cloud + .028 * grain - .238 * pit;
+          rough = .393 + .137 * broad + .122 * pits + .06 * grain + .24 * pit - .103 * cloud;
         } else {
           const crease = Math.abs(noise(x + 0.01 * pits, y, 32) + 0.28 * pits);
           h = Math.min(0.158, crease * 1.52) + grain * 0.03 + broad * 0.11;

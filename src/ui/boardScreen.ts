@@ -2,6 +2,7 @@ import { CodeBuffer } from '../editor/codeBuffer';
 import { terminalSounds } from '../audio/terminalSounds';
 import { cases } from '../game/investigation';
 import type { Pin } from '../game/journal';
+import { contactWidth, contactHeight, readContact } from '../game/contactPrint';
 import { wrapText } from '../tui/grid';
 import { BG, FG } from '../tui/palette';
 import { evidencePhoto } from './sceneArt';
@@ -15,6 +16,32 @@ export class BoardScreen {
   private popup: '' | 'message' | 'inspect' | 'links' | 'tasks' = '';
   private index = 0;
   private enlarged?: Pin;
+  private print?: { pin: Pin; image: HTMLCanvasElement };
+  private photograph(u: SceneUI, p: Pin, x: number, y: number, w: number, h: number) {
+    if (!p.contact) return evidencePhoto(u, x, y, w, h, p.id === 'still');
+    u.paint(x, y, w, h, (ctx, width, height) => {
+      if (this.print?.pin !== p) {
+        const image = document.createElement('canvas');
+        image.width = contactWidth;
+        image.height = contactHeight;
+        const c = image.getContext('2d')!;
+        const pixels = c.createImageData(image.width, image.height);
+        if (!readContact(p.contact!, pixels.data)) return;
+        c.putImageData(pixels, 0, 0);
+        this.print = { pin: p, image };
+      }
+      const { image } = this.print;
+      ctx.fillStyle = u.g.activeTheme.bg[BG.VOID];
+      ctx.fillRect(0, 0, width, height);
+      const scale = Math.min((width - 4) / image.width, (height - 4) / image.height);
+      const pw = Math.round(image.width * scale), ph = Math.round(image.height * scale);
+      const dx = Math.floor((width - pw) * .5), dy = Math.floor((height - ph) * .5);
+      ctx.imageSmoothingEnabled = true;
+      ctx.fillStyle = '#e9e2ce';
+      ctx.fillRect(dx - 1, dy - 1, pw + 2, ph + 2);
+      ctx.drawImage(image, dx, dy, pw, ph);
+    });
+  }
   dismiss() {
     this.popup = '';
   }
@@ -143,7 +170,7 @@ export class BoardScreen {
       );
       u.text(x + 1, y, '●', chosen ? FG.ACCENT : FG.YELLOW);
       u.text(x + 2, y + 2, pin.label, FG.BRIGHT, cw - 6, undefined, true);
-      if (pin.photo) evidencePhoto(u, x + 2, y + 3, cw - 6, ch - 5, pin.id === 'still');
+      if (pin.photo || pin.contact) this.photograph(u, pin, x + 2, y + 3, cw - 6, ch - 5);
       else u.para(x + 2, y + 3, cw - 6, ch - 5, pin.body, chosen ? FG.BRIGHT : FG.BODY);
       u.control(id, x, y, cw - 2, ch, () => this.pick(u, pin.id));
       u.button(
@@ -300,13 +327,14 @@ export class BoardScreen {
     if (this.popup === 'inspect' && this.enlarged) {
       const p = this.enlarged;
       u.text(x, y, p.label, FG.CYAN, w);
-      if (p.photo) evidencePhoto(u, x, y + 2, 58, 12, p.id === 'still');
-      const rows = p.photo ? 7 : h - 5;
+      const hasPhoto = p.photo || p.contact;
+      if (hasPhoto) this.photograph(u, p, x, y + 2, 58, 12);
+      const rows = hasPhoto ? 7 : h - 5;
       const lines = wrapText(p.body, w);
       page(Math.ceil(lines.length / rows));
       lines
         .slice(this.index * rows, (this.index + 1) * rows)
-        .forEach((l, i) => u.text(x, y + (p.photo ? 15 : 2) + i, l));
+        .forEach((l, i) => u.text(x, y + (hasPhoto ? 15 : 2) + i, l));
       u.button(
         'select',
         x,

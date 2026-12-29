@@ -44,6 +44,7 @@ export function apartment() {
     blinds: 0,
     radio: 0,
     phones: false,
+    catTrust: 0,
     cup: 'counter' as Place,
     ring: 'counter' as Place,
     ringAt: -200,
@@ -111,6 +112,7 @@ export function normalizeFlat(raw: unknown) {
   s.blinds = num('blinds', 0, 1);
   s.radio = Math.floor(num('radio', 0, 3));
   s.sips = Math.floor(num('sips', 0, 4));
+  s.catTrust = Math.floor(num('catTrust', 0, 3));
   s.elapsed = num('elapsed', 0, 90);
   s.pending = Math.floor(num('pending', 0, 18));
   s.fov = num('fov', 44, 82);

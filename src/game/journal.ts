@@ -1,3 +1,5 @@
+import { stationPrint, validContact } from './contactPrint';
+
 export type Pathway = 'direct' | 'relay' | 'witness';
 export type Disposition = 'listening' | 'pursuit' | 'decoy' | 'predict' | 'inside';
 export interface Program {
@@ -11,6 +13,7 @@ export interface Pin {
   body: string;
   op: number;
   photo?: boolean;
+  contact?: string;
 }
 export interface Run {
   op: number;
@@ -86,6 +89,7 @@ export function normalizeJournal(raw: unknown): Journal {
         body: p.body.slice(0, 1200),
         op: integer(p.op, 999),
         photo: p.photo === true,
+        ...(p.id === stationPrint && validContact(p.contact) && { contact: p.contact }),
       });
     if (out.pins.length >= 180) break;
   }

@@ -1,4 +1,5 @@
 import { home, missing, pin } from '../world/story';
+import { stationPrint, validContact } from './contactPrint';
 import type { GameEngine } from './store';
 import {
   blankJournal,
@@ -234,6 +235,19 @@ export class NightShift {
     });
     this.notice = 'Pinned to the case board.';
     this.save();
+  }
+  fileStationPrint(contact: string, serial: number, stamp: string) {
+    const flat = home(this);
+    if (this.op !== 1 || flat.platform || !validContact(contact)) return false;
+    if (!this.addPin({
+      id: stationPrint, op: this.op, contact,
+      label: stamp + '   /   Metro East',
+      body: 'Frame ' + String(serial).padStart(3, '0') +
+        '   /   Through the window of 4B. The board says SERVICE SUSPENDED. There’s a train at the platform.',
+    })) return false;
+    if (!flat.clues.includes('Metro East')) flat.clues = [...flat.clues, 'Metro East'].slice(-90);
+    this.save();
+    return true;
   }
   private save() {
     this.game.persistSave();

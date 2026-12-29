@@ -1,4 +1,5 @@
 import type { Flat } from './state';
+import { contactWidth, contactHeight, packContact } from '../game/contactPrint';
 
 // The masked area, the saved frame and the physical emulsion have the
 // same aspect ratio, even on a portrait screen or a HiDPI canvas.
@@ -15,6 +16,20 @@ export function tile(i: number) {
 
 interface Negative { serial: number; label: string; jpeg: Blob }
 interface Print { serial: number; label: string; image: HTMLCanvasElement | HTMLImageElement; jpeg: Promise<Blob> }
+
+// Copy the actual exposed area, leaving the serial and time in the file
+// caption. A missing readback must never discard the original print.
+export function contactPrint(image: Print['image']) {
+  try {
+    const stock = document.createElement('canvas');
+    stock.width = contactWidth;
+    stock.height = contactHeight;
+    const c = stock.getContext('2d', { alpha: false, willReadFrequently: true })!;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(image, 60, 60, 880, 704, 0, 0, contactWidth, contactHeight);
+    return packContact(c.getImageData(0, 0, contactWidth, contactHeight).data);
+  } catch { return ''; }
+}
 
 function develop(source: HTMLCanvasElement, stamp: string, label: string, serial: number) {
   const { x, y, width, height } = frameGate(source.width, source.height);

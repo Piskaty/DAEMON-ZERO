@@ -292,6 +292,7 @@ export interface Frame {
   cord: number;
   since: number;
   pose: Pose;
+  steadyPose?: Pose;
   focus: number;
   slide: number;
   swivel: number;
@@ -340,6 +341,7 @@ export class Renderer4B {
   private previous = new Target(this.g);
   private resolved = new Target(this.g);
   private retention = this.g.getUniformLocation(this.programs.resolve, 'retention');
+  private reprojection = this.g.getUniformLocation(this.programs.resolve, 'reprojection');
   private hasHalfFloat = !!(this.g.getExtension('EXT_color_buffer_float') || this.g.getExtension('EXT_color_buffer_half_float'));
   private halfDepth = new Target(this.g, false, false, false, -1, 'r16f');
   private lensDepth = new Target(this.g, false, false, false, -1, 'rgba16f');
@@ -400,8 +402,6 @@ export class Renderer4B {
   private scopeGlyphs = texture(this.g, true);
   private signal = new ScopeSignal();
   private scopeLoc = locationsFor(this.g, this.programs.scope, 'labels', 'widths', 'history', 'levels', 'signalData');
-  private roomSplit: number;
-  private sectors: SceneData['sectors'];
   private galley = true;
   private studio = true;
   private catVisible = true;
@@ -467,7 +467,7 @@ export class Renderer4B {
     samplers(g, programs.sink, { roomImage: 5, backdrop: 10 });
     samplers(g, programs.downDepth, { depth: 0, scene: 1 });
     samplers(g, programs.scatter, { depth: 0, depthMap: 2, sunMap: 7, materials: 9 });
-    samplers(g, programs.resolve, { currentImage: 0, previousImage: 1 });
+    samplers(g, programs.resolve, { currentImage: 0, previousImage: 1, depth: 2 });
     samplers(g, this.extract, { scene: 0, depth: 3 });
     samplers(g, programs.bloom, { glow: 0 });
     samplers(g, this.finish, { scene: 0, hud: 1, glow: 2, depth: 3, shafts: 4, workspace: 5, bloom: 6, halfDepth: 7, grade: 10 });
@@ -483,8 +483,6 @@ export class Renderer4B {
     const { ranges, output } = surfaceBatches(mesh);
     const casters = sillCasters(mesh);
     this.ranges = ranges;
-    this.sectors = mesh.sectors;
-    this.roomSplit = mesh.roomSplit;
     this.skyStart = mesh.sky + reverse.length;
     this.railSplit = mesh.railSplit;
     this.interior = mesh.interior;
@@ -648,27 +646,19 @@ export class Renderer4B {
     this.state.disable(this.g.CULL_FACE);
     this.state.frontFace(this.g.CCW);
   }
-  private drawRoom() {
-    const { leftSolid, rightSolid, leftSheet, rightSheet } = this.sectors;
+  private drawDepthOpaque(rect: Rect | null) {
+    // EQUAL needs identical triangle order after clipping. Reversing a
+    // two-sided sheet in just one pass can change depth rounding by one
+    // unit, leaving holes along sleeves, fixtures and the station canopy.
     this.state.enable(this.g.CULL_FACE);
-    this.drawRange(this.galley ? 0 : leftSolid, this.studio ? this.roomSplit : rightSolid);
+    this.drawRange(this.mirrorEnd, this.sillStart);
     this.state.disable(this.g.CULL_FACE);
-    this.drawRange(this.galley ? this.roomSplit : leftSheet, this.studio ? this.interior : rightSheet);
-  }
-  private drawDepthOpaque(rect: Rect | null, singleRange: boolean) {
-    if (singleRange) {
-      // The material index buffer already has both windings for sheets.
-      // Use it as one depth draw when a two-draw probe face needs a slot.
-      this.state.enable(this.g.CULL_FACE);
-      this.drawRange(this.mirrorEnd, this.mirrorEnd + this.ranges[this.ranges.length - 1]!.end);
-      this.state.disable(this.g.CULL_FACE);
-    } else this.drawRoom();
     if (!rect) return;
     this.state.enable(this.g.SCISSOR_TEST);
     this.state.scissor(...rect);
-    // Exterior depth includes the sky. The extra opposite windings
-    // of the mirrored station sheets cover the same samples here.
-    this.drawRange(this.interior, this.exterior);
+    // Exclude the mirrored station windings between these ranges.
+    this.drawRange(this.interior, this.sky);
+    this.drawRange(this.skyStart, this.exterior);
     this.state.disable(this.g.SCISSOR_TEST);
   }
   private drawShadedOpaque(eye: Vec, rect: Rect | null, full: boolean, fixtures: boolean,
@@ -918,7 +908,7 @@ export class Renderer4B {
     data[u.tubeRaster + 1] = crt.enabled ? crt.scanlines / 100 : 0;
     const settle = (!f.camera.active || f.camera.aiming) && storm.flash + storm.glow < .02 && !hall && !f.focus && !f.peek && !f.pullIn && !f.grip && !data[u.carafe] &&
       !crt.reducedMotion && f.scale >= 0.88 && W * H <= 3_810_000 && s.antialias !== 'off';
-    this.still.advance(settle, f.pose, W, H, tan, time);
+    this.still.advance(settle, f.pose, W, H, tan, time, f.steadyPose);
     data[jitter] = this.still.dx;
     data[jitter + 1] = this.still.dy;
     const tier = f.scale < 0.8 ? 512 : 1024;
@@ -1165,7 +1155,6 @@ export class Renderer4B {
     }
     this.planes.filter(drawFloor, drawTable);
     const prepass = W * H >= 1280 * 720 && tier > 512 && !f.focus;
-    let singleDepthRange = false;
     if (!hall) {
       const circuits = Number(f.off) | Number(power[0] > .5) << 1 |
         Number(power[1] > .5) << 2 | Number(power[2] > .5) << 3;
@@ -1174,14 +1163,10 @@ export class Renderer4B {
       if (!this.probe.schedule.complete) {
         // All terminal draws precede the scene. Reserve only the remaining
         // opaque, translucent and post passes. A face must fit in full.
-        const depthDraws = prepass ? (rect ? 3 : 2) : 0;
+        const depthDraws = prepass ? (rect ? 3 : 1) : 0;
         const sceneDraws = depthDraws + this.batches.length + (rect ? (tier > 512 ? 2 : 3) : 0) + 1 + Number(water);
         const postDraws = 3 + Number(this.still.count > 0) + Number(tier > 512) * (1 + Number(this.hasHalfFloat));
-        let remaining = 28 - sceneDraws - postDraws - (state.drawCount - drawStart);
-        if (prepass && remaining === 1 && this.probe.schedule.nextDraws === 2) {
-          singleDepthRange = true;
-          remaining++;
-        }
+        const remaining = 28 - sceneDraws - postDraws - (state.drawCount - drawStart);
         if (remaining > 0) {
           state.useProgram(this.reflProg);
           g.uniform1i(this.reflLoc.practicalsOn, Number(fixtures));
@@ -1210,7 +1195,7 @@ export class Renderer4B {
         state.useProgram(this.shade);
         this.camera(0, f.pose.eye, this.depthLoc);
         g.colorMask(false, false, false, false);
-        this.drawDepthOpaque(rect, singleDepthRange);
+        this.drawDepthOpaque(rect);
         g.colorMask(true, true, true, true);
         state.depthFunc(g.EQUAL);
         state.depthMask(false);
@@ -1268,6 +1253,8 @@ export class Renderer4B {
       state.useProgram(this.programs.resolve);
       state.sample(0, color);
       state.sample(1, this.still.count > 1 ? this.previous.tex : color);
+      state.sample(2, this.scene.depth!);
+      g.uniformMatrix4fv(this.reprojection, false, this.still.reprojection);
       g.uniform1f(this.retention, 1 - 1 / this.still.count);
       state.drawArrays(g.TRIANGLES, 0, 3);
       color = this.resolved.tex;

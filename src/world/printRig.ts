@@ -57,7 +57,15 @@ export function cameraVertex(depthOnly: boolean) {
           vec3 endPoint=cameraEye-cameraRight*.235-cameraUp*.373+cameraLook*.035;
           dressArm(origin+paperBasis*vec3(-.112,-.113,.047),endPoint,P${color(',N')});
         }else{
-          if(fx==${Fx.PrintGrip}){${collectPrint}}
+          if(fx==${Fx.PrintGrip}){${collectPrint}}else{
+            // The pinch fixes the lower margin. The free edge lags as
+            // the sheet accelerates, then bows back on deceleration.
+            float lever=max(0.,P.y+.036);
+            float bend=4.*amplitude*take*(1.-take)*(1.-2.*take)*lever;
+            P.z+=bend*lever;
+            P.y-=.66667*bend*bend*lever;
+            ${color('N.yz+=vec2(-N.z,N.y)*(2.*bend);')}
+          }
           P=origin+paperBasis*P;
           ${color('N=paperBasis*N;')}
         }
