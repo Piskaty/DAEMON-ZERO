@@ -35,7 +35,7 @@ float brushLength(float t2,float n2){
 Finish prepareFinish(vec3 n,vec3 v,vec3 tangent,float nv,float rough,float coat,float width){
  float a=rough*rough;
  Finish m=Finish(max(.025,nv),a,a*a,coat,width,vec3(0.),0.);
- if(mat==2){
+ if(IS_STEEL){
    vec3 axis=cross(n,tangent);
    if(dot(axis,axis)<1.e-6)axis=cross(n,vec3(0.,1.,0.));
    m.t=cross(normalize(axis),n);
@@ -78,10 +78,10 @@ vec3 areaBRDF(Finish m,vec3 center,vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0
  float f=fifth(1.-.5*sqrt(h2));
  float cone=.5*radius*invLen;
  float norm=square(m.a/(m.a+cone));
- float lobe=mat==2?brushed(m,(v+l)*inversesqrt(h2),l,nh2,nl):ggx(nh2,nl,m.nv,m.a,m.a2);
+ float lobe=IS_STEEL?brushed(m,(v+l)*inversesqrt(h2),l,nh2,nl):ggx(nh2,nl,m.nv,m.a,m.a2);
  vec3 colour=base+mix(f0,vec3(1.),f)*min(15.,nl*lobe*norm);
  if(m.coat>0.)return coating(m,colour,cone,f,nh2,nl);
- if(mat==3)return colour+velvet(m,diffuse,nh2,nl);
+ if(IS_CLOTH)return colour+velvet(m,diffuse,nh2,nl);
  return colour;
 }
 `;

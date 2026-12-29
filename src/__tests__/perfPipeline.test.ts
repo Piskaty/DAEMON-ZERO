@@ -73,7 +73,9 @@ describe('F9 timing', () => {
   it('makes no queries when disabled and still reports CPU work without the extension', () => {
     const { gl, mock, state } = context();
     const p = new GpuProfiler(gl);
+    state.drawArrays(4, 0, 3);
     p.beginFrame(false);
+    expect(state.drawCount).toBe(0);
     p.phase('tui');
     p.endFrame();
     expect(mock.getExtension).not.toHaveBeenCalled();
@@ -146,7 +148,7 @@ describe('frame data layout and reuse', () => {
       }
     }
     expect(seen).toEqual(Object.keys(offsets));
-    expect(bytes).toBe(624);
+    expect(bytes).toBe(752);
     expect(frameFloats * Float32Array.BYTES_PER_ELEMENT).toBe(bytes);
   });
 

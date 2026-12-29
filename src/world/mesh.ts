@@ -115,6 +115,26 @@ export const enum Fx {
   Link,
   Braid,
   Grate,
+  Platform = 90,
+  Collector = 91,
+  MetalSpark = 92,
+  Courier = 93,
+  Traveller = 94,
+  Headlamp = 95,
+  Exchange = 96,
+  InstantCamera = 105,
+  CameraStrap = 106,
+  TapHot = 107,
+  TapCold = 108,
+  Basin = 109,
+  InstantPrint = 110,
+  WindowHand = 111,
+  WindowCuff = 112,
+  PhotoWall = 113,
+  CameraGrip = 114,
+  PrintGrip = 115,
+  CameraCuff = 116,
+  PrintCuff = 117,
 }
 export const stride = 13;
 // CPU and GPU agree on these dimensions for every quality tier.
@@ -137,7 +157,13 @@ const tau = Math.PI * 2;
 export class Mesh {
   private storage: Float64Array;
   private used = 0;
+  // Rigid attachments use the first UV channel as their joint index.
+  joint?: number;
+  get length() {
+    return this.closed.length * 4 * stride;
+  }
   get data() {
+    if (this.stream) throw Error('Streamed mesh has no contiguous vertex data');
     return this.storage.subarray(0, this.used);
   }
   // One flag per quad during build only. Open profiles, fabric, decals,
@@ -155,8 +181,15 @@ export class Mesh {
     this.sin = Math.sin(a);
   }
   fx = Fx.None;
-  constructor(readonly atlas: Atlas, quads = 256) {
+  constructor(readonly atlas: Atlas, quads = 256, private readonly stream?: (data: Float64Array) => void) {
     this.storage = new Float64Array(Math.max(1, quads) * 4 * stride);
+  }
+  // Deliver only complete quads. The callback consumes its view before
+  // returning, so the same storage can hold the next chunk.
+  flush(write = this.stream) {
+    if (!write || !this.used) return;
+    write(this.storage.subarray(0, this.used));
+    this.used = 0;
   }
   at(p: Vec, a = 0) {
     this.offset = p;
@@ -175,7 +208,7 @@ export class Mesh {
     d[j++] = nx * ca - nz * sa;
     d[j++] = ny;
     d[j++] = nx * sa + nz * ca;
-    d[j++] = u;
+    d[j++] = this.joint ?? u;
     d[j++] = v;
     d[j++] = (c >> 16) / 255;
     d[j++] = ((c >> 8) & 255) / 255;
@@ -194,11 +227,15 @@ export class Mesh {
     f = this.fx,
     uv = [0, 0, 1, 1],
     normals?: Vec[],
+    colors?: readonly [number, number, number, number],
   ) {
     if (this.used === this.storage.length) {
-      const larger = new Float64Array(this.used * 2);
-      larger.set(this.storage);
-      this.storage = larger;
+      if (this.stream) this.flush();
+      else {
+        const larger = new Float64Array(this.used * 2);
+        larger.set(this.storage);
+        this.storage = larger;
+      }
     }
     this.closed.push(this.solid && f !== Fx.Blind && f !== Fx.SideBlind && m !== M.Leaf && m !== M.Sky);
     let n0: Vec, n1: Vec, n2: Vec, n3: Vec;
@@ -213,19 +250,24 @@ export class Mesh {
       const l = Math.hypot(cx, cy, cz) || 1;
       n0 = n1 = n2 = n3 = [cx / l, cy / l, cz / l];
     }
+    // Let coatings fade across the surface without adding more geometry.
+    let c0 = color, c1 = color, c2 = color, c3 = color;
+    if (colors) {
+      c0 = colors[0]; c1 = colors[1]; c2 = colors[2]; c3 = colors[3];
+    }
     // Unwrapped surfaces can supply an independent UV per corner.
     if (uv.length === 8) {
-      this.vertex(a, n0, uv[0]!, uv[1]!, color, m, f);
-      this.vertex(b, n1, uv[2]!, uv[3]!, color, m, f);
-      this.vertex(c, n2, uv[4]!, uv[5]!, color, m, f);
-      this.vertex(d, n3, uv[6]!, uv[7]!, color, m, f);
+      this.vertex(a, n0, uv[0]!, uv[1]!, c0, m, f);
+      this.vertex(b, n1, uv[2]!, uv[3]!, c1, m, f);
+      this.vertex(c, n2, uv[4]!, uv[5]!, c2, m, f);
+      this.vertex(d, n3, uv[6]!, uv[7]!, c3, m, f);
       return;
     }
     const u0 = uv[0]!, v0 = uv[1]!, u1 = uv[2]!, v1 = uv[3]!;
-    this.vertex(a, n0, u0, v0, color, m, f);
-    this.vertex(b, n1, u1, v0, color, m, f);
-    this.vertex(c, n2, u1, v1, color, m, f);
-    this.vertex(d, n3, u0, v1, color, m, f);
+    this.vertex(a, n0, u0, v0, c0, m, f);
+    this.vertex(b, n1, u1, v0, c1, m, f);
+    this.vertex(c, n2, u1, v1, c2, m, f);
+    this.vertex(d, n3, u0, v1, c3, m, f);
   }
   // Each face starts in its lower left corner, as seen from outside.
   plate(

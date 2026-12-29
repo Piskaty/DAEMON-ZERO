@@ -355,6 +355,17 @@ describe('canvas menus', () => {
       expect(flat.antialias).toBe('off');
       key('ArrowLeft');
       expect(flat.antialias).toBe('high');
+      key('ArrowUp');
+      for (const mode of ['eco', 'high', 'auto']) {
+        key('ArrowRight');
+        expect(flat.graphics).toBe(mode);
+        expect(menuItems(g, display, false, false, true).find((b) => b.id === 'quality')?.value)
+          .toBe(mode.toUpperCase());
+      }
+      key('ArrowLeft');
+      expect(flat.graphics).toBe('high');
+      key('g');
+      expect(flat).toMatchObject({ graphics: 'auto', antialias: 'high' });
       const b = menuLayout(1280, 720, menuItems(g, display, false, false, false)).buttons.find(
         (b) => b.id === 'roomLight',
       )!;
@@ -387,10 +398,15 @@ describe('canvas menus', () => {
     }
   });
   it('preserves preferences and safely upgrades old saves', () => {
-    expect(normalizeFlat({ capture: false, economy: true })).toMatchObject({ capture: false, economy: true });
+    expect(normalizeFlat({ capture: false, economy: true })).toMatchObject({ capture: false, graphics: 'eco' });
+    expect(normalizeFlat({ economy: false }).graphics).toBe('auto');
+    expect(normalizeFlat({ graphics: 'invalid' }).graphics).toBe('auto');
+    for (const graphics of ['eco', 'high', 'auto']) {
+      expect(normalizeFlat({ graphics, economy: graphics !== 'eco' }).graphics).toBe(graphics);
+    }
     expect(normalizeFlat({ sensitivity: 1.75 })).toMatchObject({
       capture: true,
-      economy: false,
+      graphics: 'auto',
       sensitivity: 1.75,
     });
   });

@@ -40,6 +40,9 @@ Touch controls appear automatically on touchscreens. Add `?touch=1` to try them 
 | E or click on the chair | Sit and look around. Use the CRT or press F3 to lean in. Space stands up. |
 | Space on the way to the CRT | Stop in the chair. |
 | J, U | Pick up the phone, open the handset |
+| F | Raise or put away the camera. The camera also sits next to the valve radio. |
+| E, + or − | Release the shutter or change lenses while aiming. E frames the next shot once the rollers stop. |
+| T, ← or →, Y | Review the six latest photographs, browse, save the selected print as a JPEG. |
 | C | Sip coffee. E puts the mug back on the counter, sill or desk. |
 | Q, L, R, B | Adjust blinds, change the desk light, tune the radio, lie down |
 | Z / X | Dim or brighten the room in 10% steps |
@@ -47,13 +50,19 @@ Touch controls appear automatically on touchscreens. Add `?touch=1` to try them 
 | ?, F1, M | Room controls, settings, campaign |
 | H, period, V | Hide the HUD, toggle the centre dot, mute sound |
 | [ and ], − and + | Adjust look sensitivity and field of view |
-| I, G, F9 | Instant seating, switch between full and economy graphics, show frame times and scene preparation time |
+| I, G, F9 | Instant seating, cycle graphics through Eco → High → Auto, show frame times and scene preparation time |
 | F4, then W, then 1–5 | Locate a landmark without changing the network route. Follow the directions through the window. |
 | F6, F7, F8 | Review evidence, open programs, commit a prepared live operation |
 
 The terminal keeps its own key bindings. **F1** there reveals a hint. **:crt** includes Reduced Motion and backend selection. A live operation keeps running when you leave the keyboard. Opening settings pauses the operation and the apartment clock. Preparing, walking and making coffee before launch are safe. Sleep is blocked while a challenge is live.
 
 On **F7**, start a bounded rule such as `watch trace >= 30 every 2s`. Use **Route** to select lamp, pager or second screen. **Test** previews the output. The lamp falls back to the pager without power. Only the original monitor samples consume the rule budget. A preview neither adds a sample nor changes the case.
+
+## Life in 4B
+
+At the sink, aim at a tap handle and press **E** to adjust the hot and cold water separately. Aim at the spout or basin to start or stop the flow. Listen for water still in flight when you shut it off. At the machine, wait for the coffee to finish pouring before lifting the mug. Leave it on the counter, desk or sill to free your hands for the camera.
+
+The instant camera uses the actual view through its 5∶4 gate. The finder marks and game controls stay off the exposure. The rollers feed the sheet into your left hand and the image develops over several seconds. The wall holds six prints. The seventh replaces the oldest, so use **Y** to keep a favourite. On a touchscreen use **Menu → Camera** and **JPG**. The shots stay in this browser’s IndexedDB on this origin. The save carries only the album key. Exported campaign saves therefore omit the pictures. If browser storage is blocked, prints remain available during play.
 
 ## In-game gallery
 
@@ -131,13 +140,13 @@ The door viewer renders a separate 9,804-triangle landing only while the eye is 
 
 **Anti-aliasing** defaults to **FXAA**. **Off** skips the edge filter. **High** searches farther along edges and can render at up to 133% of the output width and height, within a 3.8 megapixel budget for supersampling. The extra samples taper off under load. In FXAA and High, a stationary camera can accumulate a cycle of eight subpixel samples. Movement, a lens change, resizing and long frame gaps clear the history. This pass skips Reduced Motion, lower render scales, the peephole and the terminal transition. The HUD is drawn after the filter.
 
-The room, glass, shadows and scattering share a 448-byte frame uniform block. A state cache covers all passes on the same WebGL2 context. The main view culls back faces on closed solids while the slats, foliage, thin surfaces and reflected cameras retain both sides. At 921,600 internal pixels and above, the full quality room uses a depth pre-pass before shading the opaque scene. The pass is disabled at the desk transition and in economy mode.
+The room, glass, shadows and scattering share a frame uniform block. A state cache covers all passes on the same WebGL2 context. The main view culls back faces on closed solids while the slats, foliage, thin surfaces and reflected cameras retain both sides. At 921,600 internal pixels and above, the full quality room uses a depth pre-pass before shading the opaque scene. The pass is disabled at the desk transition and in economy mode.
 
 **F9** in the room shows pacing over 60 animation frames and a second line with CPU time, the three GPU intervals and draw count. The GPU timer polls a four-slot ring and drops invalid samples after a disjoint event. A skipped pass reads zero. Without the extension, CPU time and draw count remain available. The measurements can also be inspected with `window.__DAEMON_ZERO__.getProfile()`. Browser and driver scheduling can affect the intervals, especially on tiled GPUs. Use the actual frame interval to judge smoothness.
 
-The renderer adjusts the scene scale after sustained slow frames and recovers more gradually. **G** sets a 70% economy cap or returns to full quality. The lower tier also simplifies the rain, reflections, shadows and skyline. The terminal stays at native resolution. Web Audio pans and filters room, street, appliance and train layers relative to the listener.
+Use **Settings → Graphics** or press **G** to cycle through **Eco**, **High** and **Auto**. Eco fixes the room at 70% render scale and simplifies rain, reflections, shadows and the skyline. High keeps full detail at 100% base scale. Auto, the default, starts at 100%, scales down after sustained slow frames and recovers gradually. Anti-aliasing is independent and can supersample the room. The terminal stays at native resolution. Web Audio pans and filters room, street, appliance and train layers relative to the listener.
 
-No new packages or downloaded assets were used. The existing font is `@fontsource/jetbrains-mono`. The existing compiler is `typescript`, loaded on demand. Existing tooling includes `vite`, `vitest`, `esbuild`, `tsx` and `@types/node`. The world imports project modules only. All fictional actions and anomalies stay local.
+The game bundles its room sounds, print artwork and surface textures locally. The existing font is `@fontsource/jetbrains-mono`. The existing compiler is `typescript`, loaded on demand. Existing tooling includes `vite`, `vitest`, `esbuild`, `tsx` and `@types/node`. The world imports project modules only. All fictional actions and anomalies stay local.
 
 ## Verification
 

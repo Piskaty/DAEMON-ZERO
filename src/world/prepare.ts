@@ -1,4 +1,5 @@
 import type { SceneData } from './build';
+import { expandScene, type ScenePacket } from './sceneTransfer';
 
 // Start during boot. Only the GPU upload, fonts and live game state need
 // the window. Release the worker's temporary geometry as soon as it posts.
@@ -18,12 +19,12 @@ export class Preparation {
       this.watchdog = window.setTimeout(() => {
         if (this.worker === worker) void this.fallback();
       }, 8000);
-      worker.onmessage = (event: MessageEvent<SceneData>) => {
+      worker.onmessage = (event: MessageEvent<ScenePacket>) => {
         if (this.worker !== worker) return;
         window.clearTimeout(this.watchdog);
         worker.terminate();
         this.worker = undefined;
-        this.finish(event.data, 'worker');
+        this.finish(expandScene(event.data), 'worker');
       };
       worker.onerror = worker.onmessageerror = (e: Event) => {
         e.preventDefault();

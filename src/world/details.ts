@@ -91,14 +91,16 @@ function tickets(b: Mesh) {
   );
   b.rod([-0.207, 0.805, 0.134], [-0.128, 0.805, 0.154], 0.0048, 0x245349, M.Enamel, 9);
   b.rod([-0.224, 0.81, 0.13], [-0.19, 0.811, 0.139], 0.0012, bronze, M.Steel, 6);
-  // Dirt and thread along the hem of the mouse mat.
+  // Abraded binding, a loose end and a pulled stitch on the mouse mat.
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 33; i++)
-      b.box(0.467 + s * 0.123, 0.8097, 0.142 + 0.0092 * i, 0.0014, 0.0005, 0.0058, 0x927c54, M.Cloth);
-    for (let i = 0; i < 27; i++)
-      b.box(0.347 + 0.0092 * i, 0.8097, 0.29 + s * 0.154, 0.006, 0.0005, 0.0013, 0x927c54, M.Cloth);
+    for (let i = 0; i < 32; i++) {
+      if (s < 0 && (i === 17 || i === 18)) continue;
+      b.box(.433 + s * .126, .80815, .1565 + .00892 * i, .00115, .0003, .0052, 0x826946, M.Cloth);
+    }
+    for (let i = 0; i < 29; i++)
+      b.box(.309 + .00885 * i, .80815, .295 + s * .142, .0053, .0003, .0012, 0x826946, M.Cloth);
   }
-  b.box(0.441, 0.852, 0.265, 0.0016, 0.006, 0.023, rubber);
+  b.curve([.307,.8083,.307], [.303,.814,.307], [.297,.8004,.314], .00043, 0xbca16e, M.Cloth, 8);
 }
 
 function alcove(b: Mesh) {
@@ -163,24 +165,6 @@ function alcove(b: Mesh) {
   }
   b.label([0.012, 0.055, -0.03], 0.112, 0.012, 'SIDE  B    /    MAYA', paper, M.Print, Fx.None, right, flat);
   b.at([0, 0, 0]);
-  // Raised seams and piping catch the light on the pillow and bed base.
-  b.wire(
-    [
-      [-3.72, 0.704, 1.765],
-      [-3.683, 0.704, 1.746],
-      [-3.36, 0.704, 1.746],
-      [-3.303, 0.704, 1.774],
-      [-3.277, 0.704, 1.82],
-      [-3.277, 0.704, 2.62],
-      [-3.311, 0.704, 2.681],
-      [-3.36, 0.704, 2.706],
-      [-3.64, 0.704, 2.706],
-    ],
-    0.005,
-    0xb8a782,
-    M.Cloth,
-    6,
-  );
   for (const x of [-3.685, -2.62, -1.603]) {
     b.rod([x, 0.303, 1.526], [x, 0.303, 1.51], 0.017, bronze, M.Steel, 10);
     b.box(x, 0.303, 1.509, 0.02, 0.003, 0.003, 0x382216, M.Steel);

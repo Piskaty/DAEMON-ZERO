@@ -124,6 +124,22 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
     else bottom(actions);
     return deck;
   }
+  if (state.camera !== 'away') {
+    const aim = state.camera === 'aim', reviewing = state.camera === 'album';
+    const actions: Action[] = [['Put away', 'f']];
+    deck.look = true;
+    if (aim) {
+      actions.push(['Lens', '+']);
+      if (state.prints) actions.push(['Prints', 't']);
+      actions.push(['Shutter', 'e', true]);
+    } else if (!state.winding) {
+      if (reviewing && state.prints > 1) actions.push(['←', 'ArrowLeft'], ['→', 'ArrowRight']);
+      actions.push(['JPG', 'y'], [reviewing ? 'Back' : 'Next shot', 'e', true]);
+    }
+    bottom(actions);
+    deck.messageBottom = h - pad - 62;
+    return deck;
+  }
   if (state.loopback) {
     if (state.pulling) return deck;
     const actions: Action[] = [['Room', 'Escape']];
@@ -183,6 +199,8 @@ export function menuDeck(w: number, h: number, game: GameEngine, walking: boolea
         ['Lamp', 'l'],
         ['Blinds', 'q'],
         ['Radio', 'r'],
+        ['Camera', 'f'],
+        ['Prints', 't'],
         map,
         cases,
         kit,
@@ -227,7 +245,7 @@ export function menuDeck(w: number, h: number, game: GameEngine, walking: boolea
       );
   }
   actions.push(['Close', '@menu', true]);
-  const cols = w >= 640 ? 6 : w >= 480 ? 4 : 3;
+  const cols = w >= 640 ? 6 : w >= 540 ? 5 : w >= 480 ? 4 : 3;
   const rows = Math.ceil(actions.length / cols);
   const width = Math.min(w - 24, cols * 130);
   const height = Math.min(55, (h - 68) / rows);

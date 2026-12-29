@@ -133,20 +133,10 @@ export function tween(a: Pose, b: Pose, t: number): Pose {
     pitch: mix(a.pitch, b.pitch, t),
   };
 }
-export function approach(from: Pose, t: number) {
-  // Stay on the near side of the glass when approaching from the window,
-  // and travel around the chair back from the right instead of through it.
-  const local = rotate(sub(from.eye, origin), -deskAngle);
-  const right = local[0] > 0.25;
-  const path = tween(from, chair(), range(t, 0, 0.48));
-  const lift = Math.sin(Math.PI * range(t, 0, 0.48));
-  const last = {
-    ...path,
-    eye: add(
-      path.eye,
-      rotate([0, 0.034 * lift, lift * (right ? 0.52 : local[2] < 0.6 ? 0.19 : 0)], deskAngle),
-    ),
-  };
+export function approach(from: Pose, t: number, route?: import('./route').WalkRoute) {
+  const progress = range(t, 0, 0.48);
+  const last = tween(from, chair(), progress);
+  route?.place(last, progress);
   // Shift weight to the left armrest, compress the cushion and let the
   // gaze catch up. The last part of the track pulls along the tube normal.
   if (t === 0) return from;

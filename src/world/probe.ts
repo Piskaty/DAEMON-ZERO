@@ -26,6 +26,7 @@ export class ProbeSchedule {
   private next = 0;
   private active = false;
   get complete() { return this.next === order.length; }
+  get nextDraws() { return this.active && !this.complete ? faceDraws(order[this.next]!) : 0; }
 
   update(room: number, task: number, blinds: number, power: number, dawn: number, flash: number) {
     // Smooth switches produce intermediate levels. Coalesce them, prioritizing

@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { watchCat, catFocus } from '../world/sillCamera';
+import { catBed } from '../world/catMotion';
+import { lampOptics } from '../world/softShadows';
+import { sillCasters, sillTile } from '../world/surfaces';
+import { catBox, seesSector, WindowProjection, windowRectsInto } from '../world/visibility';
+import { Fx } from '../world/mesh';
+import { quadrantX, quadrantY, patchArea } from '../world/panelLight';
+import { pick, sub, tubeSize, type Vec } from '../world/space';
+import { targets } from '../world/walk';
+import { locations } from '../world/state';
+
+describe('the sill camera', () => {
+  const aim = (eye: Vec, point: Vec) => {
+    const [x, y, z] = sub(point, eye);
+    return pick({ eye, yaw: Math.atan2(x, -z), pitch: Math.atan2(y, Math.hypot(x, z)) }, targets);
+  };
+  it('lets the player watch from either side without stealing the mug or window hit', () => {
+    for (const x of [-.61, -.24, .24]) {
+      const eye: Vec = [x, 1.53, -1.88];
+      expect(aim(eye, [-.19, .681, -2.694])).toBe('cat');
+      expect(aim(eye, [-.075, .819, -2.694])).toBe('cat');
+      expect(aim(eye, [x, 1.54, -3])).toBe('window');
+      const pose = watchCat(eye);
+      expect(Math.sign(pose.yaw)).toBe(Math.sign(catBed[0] + .04 - x));
+      expect(pose.eye[2]).toBeGreaterThan(-2.39);
+      expect(pick(pose, targets)).toBe('cat');
+      const p = new WindowProjection();
+      windowRectsInto(p, pose, 1.72, 1.54);
+      expect(seesSector(catBox, p, pose.eye, 1.72, 1.54)).toBe(true);
+      for (const lift of [0, .45, 1]) expect(catFocus(pose.eye, p.look, lift)).toBeGreaterThan(1.45);
+      expect(catFocus(pose.eye, [0, 0, 1], 0)).toBe(0);
+    }
+    expect(aim([-.66, 1.56, -1.91], locations.sill)).toBe('sill');
+    expect(catFocus([0, 1.5, 0], [0, 0, -1], 0)).toBe(0);
+  });
+
+  it('retains the entire silhouette in the updated portion of the shadow map', () => {
+    const [u, v, w, h] = sillTile;
+    for (const a of [0, 3]) for (const b of [1, 4]) for (const c of [2, 5]) {
+      const travel = catBox[c]! + 3.012;
+      const x = .5 + (catBox[a]! + .425 * travel) * .1125;
+      const y = .5 + (catBox[b]! + .514 * travel - 1.68) * .284;
+      expect(x).toBeGreaterThan(u);
+      expect(y).toBeGreaterThan(v);
+      expect(x).toBeLessThan(u + w);
+      expect(y).toBeLessThan(v + h);
+    }
+    const vertices = new ArrayBuffer(16 * 28);
+    const floats = new Float32Array(vertices);
+    const bytes = new Uint8Array(vertices);
+    const indices = new Uint32Array(24);
+    for (let i = 0; i < 16; i++) {
+      const vertex = i * 7;
+      floats[vertex] = i < 4 ? -.173 : 3.9;
+      floats[vertex + 1] = .57;
+      floats[vertex + 2] = -2.706;
+      bytes[i * 28 + 27] = i < 8 ? Fx.None : i < 12 ? Fx.Blind : Fx.CatEar;
+      if (i % 4 === 0) indices.set([i, i + 1, i + 2, i, i + 2, i + 3], i * 1.5);
+    }
+    const casters = sillCasters({ indices, vertices, interior: indices.length, roomSplit: indices.length,
+      sectors: { leftSolid: 0, rightSolid: 24, leftSheet: 24, rightSheet: 24 } });
+    expect([...casters]).toEqual([...indices.slice(0, 6), ...indices.slice(12)]);
+  });
+});
+
+describe('emitting surfaces', () => {
+  it('projects physical penumbra width in the non-linear depth map', () => {
+    const { nearTerm, offset, radius, scale } = lampOptics;
+    const store = (distance: number) => offset - nearTerm / distance;
+    for (const receiver of [.23, .576, 1.376]) for (const fraction of [.94, .72, .49]) {
+      const blocker = receiver * fraction;
+      const penumbra = scale * radius / nearTerm * (store(receiver) - store(blocker));
+      const physical = radius * (receiver - blocker) / blocker;
+      expect(penumbra * receiver / scale).toBeCloseTo(physical, 8);
+    }
+  });
+
+  it('covers the active CRT exactly and favours the nearer phosphor patch', () => {
+    expect(quadrantX * 4).toBe(tubeSize.width);
+    expect(quadrantY * 4).toBe(tubeSize.height);
+    expect(4 * patchArea).toBeCloseTo(tubeSize.width * tubeSize.height);
+    const patch = (x: number, z: number) =>
+      z * z * patchArea / (x * x + z * z + patchArea / Math.PI) ** 2;
+    expect(patch(0, .18)).toBeGreaterThan(4 * patch(2 * quadrantX, .18));
+    expect(patch(0, 3)).toBeLessThan(.01);
+  });
+});

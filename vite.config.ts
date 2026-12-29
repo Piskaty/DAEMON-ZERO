@@ -9,7 +9,7 @@ const compilerWarningKB = 3600;
 
 async function lighting() {
   const builder: typeof import('./src/world/build') = await tsImport('./src/world/build.ts', import.meta.url);
-  return gzipSync(builder.bakeApartment());
+  return gzipSync(builder.bakeApartment(), { level: 9 });
 }
 
 export default defineConfig(async ({ command }): Promise<UserConfig> => {
@@ -57,7 +57,7 @@ export default defineConfig(async ({ command }): Promise<UserConfig> => {
               // The browser only needs the second copy of the builder if workers fail.
               {
                 name: 'scene-fallback',
-                test: /src\/world\/(?:bounce|build|cat|contacts|detailMaps|chair|city|desk|details|district|galley|hangingPlant|interior|irradiance|keepsakes|materials|practicals|room|transit|windowSeat)\.ts$/,
+                test: /src\/world\/(?:bedding|bounce|build|cameraHands|cat|catFace|catSculpt|chair|city|contacts|desk|detailMaps|details|district|galley|hands|keyboard|hangingPlant|instantCamera|interior|irradiance|keepsakes|landing|materials|mudroom|photoWall|practicals|room|transit|windowHand|windowSeat)\.ts$/,
                 priority: 1,
               },
               { name: 'render', test: /src\/render\// },

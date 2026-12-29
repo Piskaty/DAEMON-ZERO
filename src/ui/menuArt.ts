@@ -216,7 +216,7 @@ export function drawMenu(
       c.textAlign = 'left';
     }
   } else {
-    const preview = ['roomLight', 'blinds', 'antialias'].includes(buttons[selected]?.id ?? '');
+    const preview = ['quality', 'roomLight', 'blinds', 'antialias'].includes(buttons[selected]?.id ?? '');
     c.fillStyle = ink + (preview ? '26' : 'a0');
     c.fillRect(0, 0, w, h);
     const pad = compact ? 8 : 14;

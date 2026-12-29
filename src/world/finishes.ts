@@ -1,4 +1,4 @@
-import { Fx } from './mesh';
+import { Fx, Tile } from './mesh';
 
 // Detail is measured in metres. Keep the low frequency normal map visible
 // from across the room, then resolve fibres and scuffs as the player leans in.
@@ -6,80 +6,79 @@ export const finishes = `
 float lineCover(float d,float halfWidth,float aa){
  return 1.-smoothstep(max(.0,halfWidth-aa),halfWidth+aa,abs(d));
 }
+uniform sampler2D walnut;
+// Saw cuts and end joints have to line up in the colour, normal and
+// roughness layers. Stagger the joints by a different amount per row.
+vec2 plankCoord(vec2 a){
+ vec2 p=(a+vec2(0.,.088))*vec2(.68,1./.163);
+ p.x+=hash(vec2(floor(p.y),4.61));
+ return p;
+}
 void grain(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPos,vec4 grainMap){
- bool top=abs(P.y-.8)<.004 && abs(deskPos.y)<.51 && abs(deskPos.x-.12)<1.29;
+ bool top=!IS_FLOOR&&abs(P.y-.8)<.004 && abs(deskPos.y)<.51 && abs(deskPos.x-.12)<1.29;
  if(top)a=deskPos;
- float seamWidth=mat==13?.163:top?.187:.328;
- float plank=floor((a.y+.088)/seamWidth);
- float id=hash(vec2(plank,mat));
+ // A flitch is cut along its length, then assembled as staggered
+ // planks. Select a different portion for each plank, taking gradients
+ // before the discontinuity so neighbouring boards stay crisp.
+ float width=IS_FLOOR?.163:top?.187:.442;
+ float band=(a.y+.088)/width;
+ float plank=floor(band);
+ vec2 joint=IS_FLOOR?floor(plankCoord(a)):vec2(plank,mat);
+ float id=hash(joint+19.57);
+ float slice=hash(joint.yx-2.37);
+ // Long floor boards come from different slices of the log. Flip a
+ // few end to end to break up distinctive knots under grazing light.
+ vec2 scale=IS_FLOOR?vec2((.36+.24*slice)*sign(id-.41),1.32):top?vec2(1.13,1.91):vec2(.458,1.2);
+ vec2 gradX=dFdx(a)*scale, gradY=dFdy(a)*scale;
+ vec2 wood=a*scale+vec2(id*3.1,slice);
+ vec3 cut=textureGrad(walnut,wood,gradX,gradY).rgb;
+ // Work around the neutral colour of the unfinished wood. The base
+ // tint belongs to the individual object and its stain, applied in the
+ // mesh. The fine, darker pores also interrupt the clear-coat lobe.
+ float fibre=dot(cut,vec3(.385,.55,.065))-.295;
  float ripple=grainMap.a-.37;
- float wave=(grainMap.b-.5)*1.44+.51*ripple;
- vec2 wood=vec2(a.x*.81+id*3.1,a.y+wave*.009+ripple*.017);
- // Annual lines flare out in a cathedral cut. Fine open grain, scratches
- // and cloudy patches of varnish all have different orientations.
- float heart=fract((a.y+.088)/seamWidth)-.5;
- float cut=sqrt(square(heart*.208)+square((fract(wood.x*.28+.1)-.5)*.11)+.0001);
- wood.y+=cut*.36;
- vec4 pores=texture(materials,vec3(wood*vec2(1.09,4.52),1.));
- vec4 dust=texture(materials,vec3(wood*vec2(3.43,10.8),1.));
- vec4 scuff=texture(materials,vec3(mat2(1.79,-.79,.79,1.79)*a,2.));
- float line=wood.y*482.+14.*pores.b+3.*ripple;
- float ringCos=.5+.5*cos(line);
- float ringCos2=ringCos*ringCos;
- float ring=ringCos2*ringCos2*ringCos2*(1.-smoothstep(1.1,3.8,fwidth(line)));
- float edge=(.5-abs(heart))*seamWidth;
+ float heart=fract(band)-.5;
  float aa=clamp(fwidth(a.y),.0002,.006);
- float split=lineCover(edge,.00064,aa);
- float scratch=smoothstep(.61,.71,scuff.b)*smoothstep(.42,.63,grainMap.a);
- if(mat!=13 && !top)split=0.;
- base*=mix(vec3(.78,.74,.72),vec3(1.19,1.20,1.17),id)*
-   max(.19,1.+1.79*(pores.b-.49)+1.77*(dust.b-.49)-.30*ring-.67*split);
- base*=vec3(1.01,1.,.98);
- base+=vec3(.11,.061,.024)*scratch;
- slope+=(pores.rg-.5)*.39+(dust.rg-.5)*.13;
+ float split=IS_FLOOR||top?lineCover((.5-abs(heart))*width,.00074,aa):0.;
+ vec4 scuff=texture(materials,vec3(mat2(1.79,-.79,.79,1.79)*a,2.));
+ float bare=smoothstep(.555,.671,scuff.b+.14*fibre);
+ float dry=smoothstep(.42,.59,.5+ripple+.38*fibre);
+ float variation=max(.24,1.+3.19*fibre+.56*(grainMap.b-.5));
+ base*=mix(1.,variation,IS_FLOOR||top?1.:.77)*(1.-.72*split)*mix(.858,1.127,id);
+ base*=vec3(1.+.45*fibre,1.,1.-.38*fibre);
+ base+=vec3(.087,.049,.026)*bare;
+ slope+=vec2(.024,.121)*fibre+vec2(.081,.158)*ripple;
  slope.y+=sign(heart)*split*.106*(1.-smoothstep(.001,.005,aa));
- rough+=.19*(dust.b-.51)+.22*(scuff.a-.32)+.28*scratch+.17*split;
+ rough+=.24*(scuff.a-.32)-.38*fibre+.24*bare+.16*split;
  if(top){
    // Wrists polish a shallow arc at the front of the desk. A missing
    // strip of finish near the mouse exposes paler, less reflective wood.
-   float rubbed=smoothstep(.276,.495,a.y+.081*wave)*(1.-smoothstep(.59,.87,abs(a.x)));
-   float wear=(1.-smoothstep(.003,.023,.497-a.y+.012*wave))*smoothstep(.34,.62,scuff.a+pores.b*.43);
-   base*=vec3(.91,.934,.95);
+   float rubbed=smoothstep(.276,.495,a.y+.081*fibre)*(1.-smoothstep(.59,.87,abs(a.x)));
+   float wear=(1.-smoothstep(.003,.023,.497-a.y+.012*fibre))*smoothstep(.34,.62,scuff.a+cut.r*.43);
+   base*=vec3(.864,.918,.927);
    base+=vec3(.096,.056,.021)*wear;
-   rough=mix(rough,.167+.24*scuff.a+.101*wave,.45+.44*rubbed)+.31*wear;
+   rough=mix(rough,.18+.21*scuff.a+.074*fibre,.45+.44*rubbed)+.19*wear;
  }
- // Clouding in the shellac, dry fibres and scratches cut across lamellae
- // at three scales. Break the specular lobe up with the grain, not the
- // pixel grid. Keep the worktop slightly more polished than the sill.
- if(mat==13||top||P.z< -2.59){
-   // Reuse the anisotropic pore map. Its former sample funds mirror range.
-   vec4 fibres=mix(pores,dust,.36);
-   float patchy=ripple+.5;
-   float wear=smoothstep(.55,.661,scuff.b+.27*(fibres.b-.5));
-   float dry=smoothstep(.412,.588,patchy+.32*(grainMap.b-.5));
-   float pores=smoothstep(.48,.65,fibres.b);
-    // Tool marks on old boards are broader than the grain, with short
-    // torn sections and abrupt changes of depth where the lacquer wore off.
-    float coverage=1.-smoothstep(.007,.023,fwidth(a.y));
-    float microTone=0.;
-    if(coverage>.001){
-      float relief=(dust.a-.37)*3.;
-      float chip=(fibres.b-.5)*2.8;
-      rough+=.21*chip*coverage;
-      slope+=vec2(.073*chip,.152*relief)*coverage;
-      microTone=(.39*relief+.4*chip)*coverage;
-    }
-    float dark=mat==13?.63:.89;
-    base*=dark*(.69+.38*dry+.42*pores+microTone);
-   base+=vec3(.104,.063,.027)*wear;
-   // Long grooves survive even where individual pores disappear.
-   slope+=vec2(.31,.71)*(fibres.rg-.5)+vec2(.031,.122)*wave;
-   rough=mix(rough,.16+.18*dry+.14*pores+.16*wear,.64);
+ if(IS_FLOOR||top||P.z< -2.59){
+   float pore=1.-smoothstep(-.123,.013,fibre);
+   float dark=IS_FLOOR?.716:top?.89:.82;
+   base*=dark*(.91+.18*dry-.08*pore);
+   slope+=vec2(.11,.38)*(grainMap.rg-.5);
+   rough=mix(rough,(IS_FLOOR?.239:.224)+.14*dry+.102*pore+.118*bare,.64);
+   // Worn clear coat in the route from the door to the desk. A gouge
+   // interrupts the reflection and exposes lighter, dry fibres beneath.
+   vec2 drag=mat2(.77,-.64,.64,.77)*a;
+   vec4 abrasion=texture(materials,vec3(drag*(IS_FLOOR?.738:1.425),${Tile.Glass}.));
+   float traffic=IS_FLOOR?1.-smoothstep(.19,.85,abs(P.x-P.z*.74-.368+scuff.b*.16)):1.;
+   float wear=abrasion.b*(.35+.65*traffic);
+   rough+=.41*wear+.09*abrasion.r+.07*traffic*(scuff.b-.69);
+   base+=vec3(.135,.076,.044)*wear;
+   slope+=vec2(.21,-.076)*wear;
  }else if(abs(P.y-.76)<.04 && abs(deskPos.y-.5)<.016){
    float edge=abs(P.y-.76);
-   float wear=smoothstep(.02,.038,edge+.016*(dust.b-.51))*smoothstep(.44,.67,scuff.b);
-   float dent=smoothstep(.668,.741,noise(a*vec2(74.,114.)))*smoothstep(.5,.71,scuff.a+pores.b*.21);
-   base=mix(base,vec3(.68,.35,.148),max(wear,.68*dent));
+   float wear=smoothstep(.024,.04,edge+.011*fibre)*smoothstep(.42,.67,scuff.b);
+   float dent=smoothstep(.672,.747,noise(a*vec2(74.,114.)))*smoothstep(.5,.71,scuff.a+.1);
+   base=mix(base,vec3(.58,.30,.148),.53*max(wear,.68*dent));
    rough+=.18*wear;
  }
 }
@@ -96,7 +95,7 @@ void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 pa
  base+=chips*vec3(.132,.073,.021);
  rough+=.33*(grease-.41)+.27*(sand.b-.44)+chips*.19;
  slope+=(sand.rg-.5)*.148;
- if(mat==2){
+ if(IS_STEEL){
    // Fine parallel abrasion on satin metal. Oxidation breaks up the sheen.
    vec4 brush=texture(materials,vec3(a*vec2(.55,8.52),2.));
    slope.y+=.36*(brush.g-.5);
@@ -259,7 +258,17 @@ void woven(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPo
    base+=vec3(.21,.164,.1)*seam;
    rough*=1.-seam*.15;
  }
- if(P.y<.022){
+ if(P.y<.022 && P.z>1.88 && P.x>1.899){
+   vec2 local=P.xz-vec2(2.675,2.269);
+   vec2 rim=vec2(.75,.3565)-abs(local);
+   float edge=min(rim.x,rim.y);
+   float groove=cos(local.y*338.)*(1.-smoothstep(.0012,.012,fwidth(local.y)));
+   float damp=(1.-smoothstep(.16,.55,length(local*vec2(.76,1.24))))*smoothstep(.28,.65,nap);
+   base*=.75+.27*groove+.17*nap-.43*damp;
+   base*=.58+.42*smoothstep(.011,.013,edge);
+   slope.y+=.21*groove;
+   rough=.81-.42*damp;
+ }else if(P.y<.022 && abs(deskPos.x+.022)<1.026 && abs(deskPos.y-.978)<.927){
    vec2 rug=abs(deskPos-vec2(-.022,.978));
    vec2 p=rug+vec2(fibre.b-.5,nap-.5)*.008;
    vec2 coord=min(p/vec2(1.02,.92),1.)*vec2(496.,240.)+vec2(1032.,1800.);

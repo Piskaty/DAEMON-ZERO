@@ -20,6 +20,9 @@ const play = (startMissionId = 'm01-shift-zero') =>
   new GameEngine({ persist: false, skipBoot: true, startMissionId });
 const free: Walk['touchState'] = {
   hit: 'Brew coffee',
+  camera: 'away',
+  winding: false,
+  prints: 0,
   header: '',
   title: '',
   paused: false,

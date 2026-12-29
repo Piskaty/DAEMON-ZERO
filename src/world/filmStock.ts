@@ -39,23 +39,27 @@ export function filmStock() {
         const d = -0.052897 * x + 1.151904 * y - 0.098961 * z;
         const e = -0.052972 * x - 0.098043 * y + 1.151074 * z;
         const grey = 0.27 * a + 0.58 * d + 0.15 * e;
-        const toe = 1 - range(grey, 0.06, 0.31);
-        const high = range(grey, 0.626, 0.984);
-        const mid = grey + (grey - 0.31) * 0.149 * (1 - high);
-        // Keep the hue of neon, compress chroma as any channel runs out
-        // of headroom and hold a small blue bias in the darkest stops.
+        // A steeper print curve separates the lit objects from the
+        // room. Let the black floor and white shoulder approach flat
+        // slopes instead of clipping the blue channel in dark wood.
+        const toe = 1 - range(grey, 0.047, 0.29);
+        const high = range(grey, 0.61, 0.974);
+        const lowMid = range(grey, 0, .185) * (1 - range(grey, .185, .54));
+        const mid = grey + (grey - 0.4) * .277 * (1 - high);
         // Compress all three channels along the same hue vector. A smooth
         // knee keeps a cold flash blue and preserves amber in the lantern
         // even as the leading channel runs out of display headroom.
-        const base = Math.min(.991, mid + .028 * toe);
+        const base = Math.min(.991, mid + .104 * toe);
         const headroom = Math.max(.001, .995 - base);
         const chroma = Math.max(.0001, Math.max(a, d, e) - grey);
-        const target = 1.21 - .104 * high;
+        const target = 1.19 - .164 * high - .128 * toe;
         const excess = Math.max(0, target * chroma / headroom - .74);
         const saturation = target - headroom * excess * excess / ((.26 + excess) * chroma);
-        bytes[i++] = 255 * Math.max(0.015, base + saturation * (a - grey) + 0.004 * high);
-        bytes[i++] = 255 * Math.max(0.022, base + saturation * (d - grey) + 0.01 * toe);
-        bytes[i++] = 255 * Math.max(0.028, base + saturation * (e - grey) + 0.018 * toe - 0.007 * high);
+        // Cross the shadow dye towards cyan. Fade the split before
+        // skin and the tabby's ginger coat enter the midtones.
+        bytes[i++] = 255 * Math.max(.011, base + saturation * (a - grey) - .009 * lowMid + .006 * high);
+        bytes[i++] = 255 * Math.max(.019, base + saturation * (d - grey) + .008 * toe + .008 * lowMid);
+        bytes[i++] = 255 * Math.max(.028, base + saturation * (e - grey) + .015 * toe + .015 * lowMid - .008 * high);
         bytes[i++] = light * 255;
       }
   return new Uint8Array(bytes.buffer);

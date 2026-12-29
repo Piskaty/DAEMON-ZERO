@@ -1,19 +1,29 @@
+import type { Photography } from './photography';
+import { reversedTriangles, sillCasters, sillTile, surfaceBatches, surfaceKinds } from './surfaces';
+import { bounceSlices } from './indirect';
 import { RoomProbe, faceDraws } from './probe';
 import { MirrorMotion, ReflectionPyramid, reflectionFilter, mirrorExtent, mirrorScale, mirrorScissor } from './reflections';
 import { filmStock, gradeSize } from './filmStock';
-import { catPoseInto } from './catMotion';
+import { blockerSampler } from './softShadows';
+import { CatAttention, catPoseInto } from './catMotion';
+import { catFocus } from './sillCamera';
+import { carafePose, coffeeTiming, potInto, sipAngle } from './carry';
 import { printShop } from './printShop';
+import { cameraDecals } from './cameraArt';
 import { resolve, StillSamples } from './temporal';
 import { scopeFont, scopeFragment, ScopeSignal } from './scope';
 import { glState } from '../render/glState';
 import type { GpuProfiler } from '../render/gpuProfiler';
 import { frameFloats, jitter, offset as u, type Storm } from './frameUniforms';
+import type { Sink } from './sink';
+import { sinkVertex, sinkFragment, sinkBox, sinkRect, sinkVertices } from './sinkShader';
 import { sceneScale } from './pacing';
 import { housewares } from './housewares';
 import { RainQueue } from './rainQueue';
 import { runoffVertex, runoffFragment, floatsPerDrop } from './runoff';
 import { behindLens } from './peephole';
-import { type Rect, pixelsInto, WindowProjection, windowRectsInto, seesSector, galleyBox, studioBox } from './visibility';
+import { focalLength } from './sight';
+import { type Rect, pixelsInto, WindowProjection, windowRectsInto, seesSector, galleyBox, studioBox, catBox } from './visibility';
 import { Pinboard } from './pinboard';
 import {
   vertex,
@@ -31,7 +41,7 @@ import {
   bloomCombine,
   post,
 } from './shaders';
-import { Atlas, voxels, probes, tileSize, layers } from './mesh';
+import { Atlas, M, voxels, probes, tileSize, layers } from './mesh';
 import type { SceneData } from './build';
 import {
   type Pose,
@@ -45,7 +55,9 @@ import {
   tubeSize,
 } from './space';
 import { clock } from './story';
-import { antialiasModes, lightsInto, locations, trains, type Flat } from './state';
+import { busPosition, railArc } from './railEvents';
+import { remoteStroke } from './keyLayout';
+import { previewRail, antialiasModes, lightsInto, locations, trains, type Flat } from './state';
 import { HudTexture } from '../render/hudTexture';
 import { crtInk } from '../render/crt';
 import type { HudFrame } from '../render/types';
@@ -73,12 +85,15 @@ function link(g: GL, vertex: WebGLShader, source: string) {
 // parallel linking, querying LINK_STATUS early would stall the UI thread.
 export class ScenePrograms {
   readonly coat = new Image();
+  readonly groom = new Image();
+  readonly walnut = new Image();
   private extension = this.g.getExtension('KHR_parallel_shader_compile');
   // Share the actual compiled projection, including the EQUAL depth pass.
   private world = compile(this.g, this.g.VERTEX_SHADER, vertex);
   private screen = compile(this.g, this.g.VERTEX_SHADER, fullscreen);
   private drops = compile(this.g, this.g.VERTEX_SHADER, runoffVertex);
-  readonly room = link(this.g, this.world, roomFragment);
+  private water = compile(this.g, this.g.VERTEX_SHADER, sinkVertex);
+  readonly room = surfaceKinds.map(kind => link(this.g, this.world, roomFragment(kind)));
   readonly convolve = link(this.g, this.screen, reflectionFilter);
   readonly reflection = link(this.g, this.world, reflectionFragment);
   readonly exterior = link(this.g, this.world, exteriorFragment);
@@ -93,9 +108,10 @@ export class ScenePrograms {
   readonly extract = link(this.g, this.screen, highlights);
   readonly bloom = link(this.g, this.screen, bloomCombine);
   readonly runoff = link(this.g, this.drops, runoffFragment);
+  readonly sink = link(this.g, this.water, sinkFragment);
   readonly finish = link(this.g, this.screen, post);
   private programs = [
-    this.room,
+    ...this.room,
     this.reflection,
     this.convolve,
     this.exterior,
@@ -107,6 +123,7 @@ export class ScenePrograms {
     this.bloom,
     this.finish,
     this.runoff,
+    this.sink,
     this.scatter,
     this.scope,
     this.resolve,
@@ -117,8 +134,11 @@ export class ScenePrograms {
     g.deleteShader(this.world);
     g.deleteShader(this.screen);
     g.deleteShader(this.drops);
+    g.deleteShader(this.water);
     // Decode alongside the worker and the shader compiler.
     this.coat.src = new URL('./tabby.jpg', import.meta.url).href;
+    this.groom.src = new URL('./groom.jpg', import.meta.url).href;
+    this.walnut.src = new URL('./walnut.jpg', import.meta.url).href;
   }
   ready() {
     const { g, extension } = this;
@@ -134,7 +154,7 @@ export class ScenePrograms {
     return true;
   }
   dispose() {
-    this.coat.onload = null;
+    this.coat.onload = this.groom.onload = this.walnut.onload = null;
     for (const p of this.programs) this.g.deleteProgram(p);
   }
 }
@@ -200,7 +220,7 @@ class Target {
     private mip = false,
     private shadow = false,
     private maxLevel = -1,
-    private format: 'rgba8' | 'r16f' = 'rgba8',
+    private format: 'rgba8' | 'r16f' | 'rgba16f' = 'rgba8',
   ) {}
   bind(w: number, h: number) {
     const g = this.g;
@@ -223,6 +243,9 @@ class Target {
       g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST);
       g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
       g.texImage2D(g.TEXTURE_2D, 0, g.R16F, w, h, 0, g.RED, g.HALF_FLOAT, null);
+      g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, this.tex, 0);
+    } else if (this.format === 'rgba16f') {
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA16F, w, h, 0, g.RGBA, g.HALF_FLOAT, null);
       g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, this.tex, 0);
     } else {
       g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, w, h, 0, g.RGBA, g.UNSIGNED_BYTE, null);
@@ -252,7 +275,9 @@ class Target {
   }
 }
 export interface Frame {
+  camera: Photography;
   storm: Storm;
+  sink: Sink;
   mug: Vec;
   grip: number;
   lag: Vec;
@@ -263,6 +288,7 @@ export interface Frame {
   visitor: 0 | 1 | 2;
   pullIn: number;
   tip: number;
+  drink?: number;
   cord: number;
   since: number;
   pose: Pose;
@@ -287,30 +313,37 @@ export interface Frame {
 }
 export class Renderer4B {
   private state = glState(this.g);
-  private roomProg = this.programs.room;
   private reflProg = this.programs.reflection;
   private extProg = this.programs.exterior;
   private skyProg = this.programs.sky;
   private hallProg = this.programs.hall;
-  private roomLoc = locationsFor(this.g, this.roomProg, 'secondaryCamera', 'pass',
-    'practicalsOn', 'floorReflection', 'deskReflection', 'priorCamera', 'heldPlane');
+  private batches = this.programs.room.map(program => ({
+    program,
+    loc: locationsFor(this.g, program, 'practicalsOn', 'floorReflection', 'deskReflection', 'priorCamera', 'heldPlane'),
+    fixtures: -1,
+  }));
+  private ranges: ReturnType<typeof surfaceBatches>['ranges'];
   private reflLoc = locationsFor(this.g, this.reflProg, 'secondaryCamera', 'pass', 'practicalsOn');
   private extLoc = locationsFor(this.g, this.extProg, 'secondaryCamera', 'pass');
   private skyLoc = locationsFor(this.g, this.skyProg, 'secondaryCamera', 'pass');
   private hallLoc = locationsFor(this.g, this.hallProg, 'secondaryCamera', 'pass');
   private filmLoc = locationsFor(this.g, this.programs.film, 'secondaryCamera', 'pass', 'refractGlass');
+  private sinkLoc = locationsFor(this.g, this.programs.sink, 'volume', 'transmit', 'runoffState');
+  private waterRect: Rect = [0, 0, 0, 0];
   private depthLoc = locationsFor(this.g, this.programs.shade, 'secondaryCamera', 'pass');
   private fogLoc = locationsFor(this.g, this.programs.scatter, 'depthIsInvZ');
   private extractLoc = locationsFor(this.g, this.programs.extract, 'lensHeight', 'depthIsInvZ', 'invScene', 'skyAxis');
   private bloomLoc = locationsFor(this.g, this.programs.bloom, 'size');
   private postLoc = locationsFor(this.g, this.programs.finish, 'diopters', 'aaLevel', 'shaftsOn',
-    'handoff', 'focus', 'peek', 'pullIn', 'size', 'invScene', 'depthIsInvZ', 'grain');
+    'handoff', 'focus', 'peek', 'exposing', 'pullIn', 'size', 'invScene', 'depthIsInvZ', 'grain');
   private still = new StillSamples();
   private previous = new Target(this.g);
   private resolved = new Target(this.g);
   private retention = this.g.getUniformLocation(this.programs.resolve, 'retention');
   private hasHalfFloat = !!(this.g.getExtension('EXT_color_buffer_float') || this.g.getExtension('EXT_color_buffer_half_float'));
   private halfDepth = new Target(this.g, false, false, false, -1, 'r16f');
+  private lensDepth = new Target(this.g, false, false, false, -1, 'rgba16f');
+  private gatherColor = this.g.getUniformLocation(this.programs.downDepth, 'gatherColor');
   private bloomTarget = new Target(this.g);
   private ubo = this.g.createBuffer()!;
   private data = new Float32Array(frameFloats);
@@ -320,12 +353,12 @@ export class Renderer4B {
   private projection = new WindowProjection();
   private glassRect: Rect = [0, 0, 0, 0];
   private scissorRect: Rect = [0, 0, 0, 0];
-  private reflectionKey = new RenderKey(20);
+  private reflectionKey = new RenderKey(24);
   private revision = 0;
   private shade = this.programs.shade;
   private extract = this.programs.extract;
-  private shafts = new Target(this.g, false, true, false, 2);
-  private glow = new Target(this.g, false, true, false, 6);
+  private shafts = new Target(this.g, false, true, false, 1);
+  private glow = new Target(this.g, false, true, false, 5);
   private finish = this.programs.finish;
   private vao = this.g.createVertexArray()!;
   private buffer = this.g.createBuffer()!;
@@ -339,9 +372,6 @@ export class Renderer4B {
   private rainVAO = this.g.createVertexArray()!;
   private drops = this.g.createBuffer()!;
   private backdrop = new Target(this.g);
-  private averageFB = this.g.createFramebuffer()!;
-  private spill = this.g.createBuffer()!;
-  private lastTerminalWidth = 0;
   private motion = new MirrorMotion();
   private optics = new RenderKey(8);
   private skylight = new Target(this.g, false, false, true);
@@ -355,10 +385,16 @@ export class Renderer4B {
   private floorKey = -1;
   private floorUpdate = -1;
   private shadow = new Target(this.g, false, false, true);
+  private blockers = blockerSampler(this.g);
   private paper = texture(this.g, true);
   private fur = texture(this.g, true);
+  private undercoat = texture(this.g, true);
+  private veneer = texture(this.g, true);
   private hud = new HudTexture(this.g);
   private files = new Pinboard();
+  private printRevision = -1;
+  private loadedImage?: HTMLCanvasElement | HTMLImageElement;
+  private filmTexture?: WebGLTexture;
   private cards = texture(this.g, true);
   private scope = new Target(this.g, false, true);
   private scopeGlyphs = texture(this.g, true);
@@ -368,9 +404,15 @@ export class Renderer4B {
   private sectors: SceneData['sectors'];
   private galley = true;
   private studio = true;
+  private catVisible = true;
+  private sillStart: number;
+  private sillEnd: number;
+  readonly catAttention = new CatAttention();
+  private sillKey = new RenderKey(8);
+  private sillDirty = false;
   private skyStart: number;
   private railSplit: number;
-  private coarseSplit: number;
+  private mirrorEnd: number;
   private horizon = 0;
   private hall = 0;
   private sky = 0;
@@ -379,12 +421,12 @@ export class Renderer4B {
   private end = 0;
   private reflectedEnd = 0;
   private practicalAtlas = new Target(this.g, false, false, true);
-  private fixturesKey = new RenderKey(9);
+  private fixturesKey = new RenderKey(10);
   private lastBed = -1;
   private tableKey = -1;
   private tableUpdate = -1;
   private shadowDirty = true;
-  private shadowKey = new RenderKey(16);
+  private shadowKey = new RenderKey(20);
   private lastScope = -5;
   readonly maxSceneSize = Math.min(
     this.g.getParameter(this.g.MAX_TEXTURE_SIZE),
@@ -399,24 +441,19 @@ export class Renderer4B {
     readonly prepared: string,
   ) {
     const state = this.state;
-    state.bindBuffer(g.UNIFORM_BUFFER, this.spill);
-    g.bufferData(g.UNIFORM_BUFFER, 16, g.DYNAMIC_COPY);
-    g.bindBufferBase(g.UNIFORM_BUFFER, 1, this.spill);
-    for (const program of [this.roomProg, this.reflProg])
-      g.uniformBlockBinding(program, g.getUniformBlockIndex(program, 'Phosphor'), 1);
     state.bindBuffer(g.UNIFORM_BUFFER, this.ubo);
     g.bufferData(g.UNIFORM_BUFFER, this.data.byteLength, g.DYNAMIC_DRAW);
     g.bindBufferBase(g.UNIFORM_BUFFER, 0, this.ubo);
-    for (const p of [this.roomProg, this.reflProg, this.extProg, this.skyProg, this.hallProg, this.shade, programs.scatter, programs.film, this.extract]) {
+    for (const p of [...programs.room, this.reflProg, this.extProg, this.skyProg, this.hallProg, this.shade, programs.scatter, programs.film, programs.sink, this.extract]) {
       const block = g.getUniformBlockIndex(p, 'FrameUniforms');
       const bytes = g.getActiveUniformBlockParameter(p, block, g.UNIFORM_BLOCK_DATA_SIZE);
       if (bytes !== this.data.byteLength) throw Error(`FrameUniforms requires ${bytes} bytes, expected ${this.data.byteLength}`);
       g.uniformBlockBinding(p, block, 0);
     }
-    samplers(g, this.roomProg, {
+    for (const p of programs.room) samplers(g, p, {
       paper: 0, screen: 1, depthMap: 2, scope: 3, tabby: 4, cards: 6, sunMap: 7,
       roomImage: 5, lightField: 8, materials: 9, varnish: 11, practicalDepth: 12,
-      lacquer: 13, bounceField: 14,
+      lacquer: 13, bounceField: 14, runoff: 15, groom: 3, lampDepth: 10, walnut: 4,
     });
     samplers(g, this.reflProg, {
       paper: 0, screen: 1, depthMap: 2, scope: 3, tabby: 4, cards: 6, sunMap: 7,
@@ -425,9 +462,11 @@ export class Renderer4B {
     samplers(g, programs.convolve, { floorImage: 11, deskImage: 13 });
     samplers(g, this.extProg, { paper: 0, materials: 9 });
     samplers(g, this.hallProg, { paper: 0, materials: 9 });
-    samplers(g, programs.film, { mirror: 4, roomImage: 5, backdrop: 10, runoff: 15, materials: 9 });
-    samplers(g, programs.downDepth, { depth: 0 });
-    samplers(g, programs.scatter, { depth: 0, depthMap: 2, sunMap: 7 });
+    samplers(g, programs.film, { depthMap: 2, sunMap: 7, mirror: 4, roomImage: 5, backdrop: 10, runoff: 15, materials: 9 });
+    g.uniform3f(g.getUniformLocation(programs.film, 'rainLayers'), 1, 2, 3);
+    samplers(g, programs.sink, { roomImage: 5, backdrop: 10 });
+    samplers(g, programs.downDepth, { depth: 0, scene: 1 });
+    samplers(g, programs.scatter, { depth: 0, depthMap: 2, sunMap: 7, materials: 9 });
     samplers(g, programs.resolve, { currentImage: 0, previousImage: 1 });
     samplers(g, this.extract, { scene: 0, depth: 3 });
     samplers(g, programs.bloom, { glow: 0 });
@@ -437,20 +476,17 @@ export class Renderer4B {
     this.data.set(oldRing, u.otherRing);
     const atlas = new Atlas();
     for (const id of mesh.labels) atlas.tile(id);
-    // Give the thin sheets in the station a reversed winding as well.
-    // The two mirror cameras can now draw the whole station once each,
-    // with CW backface rejection. The main colour range ends before them.
-    const reverse = mesh.indices.slice(mesh.railSplit, mesh.sky);
-    for (let i = 0; i < reverse.length; i += 3) {
-      const first = reverse[i]!;
-      reverse[i] = reverse[i + 2]!;
-      reverse[i + 2] = first;
-    }
+    // One clockwise draw per reflected range, including the thin sheets.
+    // Probe and shadow passes keep the original two-sided index ranges.
+    const reverse = reversedTriangles(mesh.indices, mesh.railSplit, mesh.sky);
+    const backs = reversedTriangles(mesh.indices, mesh.coarseSplit);
+    const { ranges, output } = surfaceBatches(mesh);
+    const casters = sillCasters(mesh);
+    this.ranges = ranges;
     this.sectors = mesh.sectors;
     this.roomSplit = mesh.roomSplit;
     this.skyStart = mesh.sky + reverse.length;
     this.railSplit = mesh.railSplit;
-    this.coarseSplit = mesh.coarseSplit + reverse.length;
     this.interior = mesh.interior;
     this.horizon = mesh.horizon;
     this.hall = mesh.hall + reverse.length;
@@ -458,24 +494,35 @@ export class Renderer4B {
     this.exterior = mesh.exterior + reverse.length;
     this.end = mesh.end + reverse.length;
     this.reflectedEnd = mesh.indices.length + reverse.length;
+    this.mirrorEnd = this.reflectedEnd + backs.length;
+    this.sillStart = this.mirrorEnd + output.length;
+    this.sillEnd = this.sillStart + casters.length;
     printShop(atlas.canvas.getContext('2d')!);
     housewares(atlas.canvas.getContext('2d')!);
+    cameraDecals(atlas.canvas.getContext('2d')!, atlas.ids);
     upload(g, this.paper, atlas.canvas, true);
     const filter = g.getExtension('EXT_texture_filter_anisotropic');
     const samples = filter ? Math.min(4, g.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
     if (filter) g.texParameterf(g.TEXTURE_2D, filter.TEXTURE_MAX_ANISOTROPY_EXT, samples);
-    const coat = programs.coat;
-    if (coat.complete && coat.naturalWidth) upload(g, this.fur, coat, true);
-    else {
-      state.bindTexture(g.TEXTURE_2D, this.fur);
-      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array([184, 133, 87, 255]));
-      coat.onload = () => {
-        state.activeTexture(g.TEXTURE0);
-        upload(g, this.fur, coat, true);
-        coat.onload = null;
-      };
+    for (const [image, tex] of [[programs.coat, this.fur], [programs.groom, this.undercoat], [programs.walnut, this.veneer]] as const) {
+      state.bindTexture(g.TEXTURE_2D, tex);
+      if (tex !== this.fur) {
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.REPEAT);
+        g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.REPEAT);
+      }
+      if (filter) g.texParameterf(g.TEXTURE_2D, filter.TEXTURE_MAX_ANISOTROPY_EXT,
+        tex === this.veneer ? Math.min(2, samples) : samples);
+      if (image.complete && image.naturalWidth) upload(g, tex, image, true);
+      else {
+        const average = tex === this.veneer ? [103, 60, 39, 255] : [184, 133, 87, 255];
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, 1, 1, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(average));
+        image.onload = () => {
+          state.activeTexture(g.TEXTURE0);
+          upload(g, tex, image, true);
+          image.onload = null;
+        };
+      }
     }
-    if (filter) g.texParameterf(g.TEXTURE_2D, filter.TEXTURE_MAX_ANISOTROPY_EXT, samples);
     upload(g, this.scopeGlyphs, scopeFont(), true);
     samplers(g, programs.scope, { glyphs: 0 });
     state.bindVertexArray(this.rainVAO);
@@ -490,10 +537,13 @@ export class Renderer4B {
     state.bindBuffer(g.ARRAY_BUFFER, this.buffer);
     g.bufferData(g.ARRAY_BUFFER, mesh.vertices, g.STATIC_DRAW);
     state.bindBuffer(g.ELEMENT_ARRAY_BUFFER, this.index);
-    g.bufferData(g.ELEMENT_ARRAY_BUFFER, this.reflectedEnd * 4, g.STATIC_DRAW);
+    g.bufferData(g.ELEMENT_ARRAY_BUFFER, this.sillEnd * 4, g.STATIC_DRAW);
     g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, 0, mesh.indices, 0, mesh.sky);
     if (reverse.length) g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, mesh.sky * 4, reverse);
     g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, this.skyStart * 4, mesh.indices, mesh.sky);
+    g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, this.reflectedEnd * 4, backs);
+    g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, this.mirrorEnd * 4, output);
+    g.bufferSubData(g.ELEMENT_ARRAY_BUFFER, this.sillStart * 4, casters);
     const attribute = (i: number, size: number, type: number, offset: number, normalized = false) => {
       g.enableVertexAttribArray(i);
       g.vertexAttribPointer(i, size, type, normalized, 28, offset);
@@ -520,7 +570,7 @@ export class Renderer4B {
       g.RGBA8,
       probes.x,
       probes.y,
-      probes.z,
+      probes.z * bounceSlices,
       0,
       g.RGBA,
       g.UNSIGNED_BYTE,
@@ -558,23 +608,6 @@ export class Renderer4B {
     state.sample(13, this.paper);
   }
 
-  // The final mip is the actual mean of the freshly redrawn screen.
-  // Transfer its four bytes directly into a std140 block on the GPU.
-  // There is no synchronous readback or per-fragment screen average.
-  terminalChanged() {
-    const { g, state, terminal } = this;
-    state.bindFramebuffer(g.READ_FRAMEBUFFER, this.averageFB);
-    if (this.lastTerminalWidth !== terminal.w) {
-      this.lastTerminalWidth = terminal.w;
-      const level = Math.floor(Math.log2(Math.max(terminal.w, terminal.h)));
-      g.framebufferTexture2D(g.READ_FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, terminal.tex, level);
-    }
-    state.bindBuffer(g.PIXEL_PACK_BUFFER, this.spill);
-    g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, 0);
-    state.bindBuffer(g.PIXEL_PACK_BUFFER, null);
-    state.bindFramebuffer(g.READ_FRAMEBUFFER, null);
-  }
-
   private drawRain() {
     const g = this.g, state = this.state;
     // Keep the entire height field on the card. Only the small array of
@@ -608,15 +641,12 @@ export class Renderer4B {
     }
     if (split < to) this.drawRange(split, to);
   }
-  private drawReflected(from: number, split: number, to: number) {
-    if (from < split) {
-      this.state.frontFace(this.g.CW);
-      this.state.enable(this.g.CULL_FACE);
-      this.drawRange(from, split);
-      this.state.disable(this.g.CULL_FACE);
-      this.state.frontFace(this.g.CCW);
-    }
-    if (split < to) this.drawRange(split, to);
+  private drawReflected(from: number, to: number) {
+    this.state.frontFace(this.g.CW);
+    this.state.enable(this.g.CULL_FACE);
+    this.drawRange(from, to);
+    this.state.disable(this.g.CULL_FACE);
+    this.state.frontFace(this.g.CCW);
   }
   private drawRoom() {
     const { leftSolid, rightSolid, leftSheet, rightSheet } = this.sectors;
@@ -625,8 +655,14 @@ export class Renderer4B {
     this.state.disable(this.g.CULL_FACE);
     this.drawRange(this.galley ? this.roomSplit : leftSheet, this.studio ? this.interior : rightSheet);
   }
-  private drawDepthOpaque(rect: Rect | null) {
-    this.drawRoom();
+  private drawDepthOpaque(rect: Rect | null, singleRange: boolean) {
+    if (singleRange) {
+      // The material index buffer already has both windings for sheets.
+      // Use it as one depth draw when a two-draw probe face needs a slot.
+      this.state.enable(this.g.CULL_FACE);
+      this.drawRange(this.mirrorEnd, this.mirrorEnd + this.ranges[this.ranges.length - 1]!.end);
+      this.state.disable(this.g.CULL_FACE);
+    } else this.drawRoom();
     if (!rect) return;
     this.state.enable(this.g.SCISSOR_TEST);
     this.state.scissor(...rect);
@@ -635,10 +671,39 @@ export class Renderer4B {
     this.drawRange(this.interior, this.exterior);
     this.state.disable(this.g.SCISSOR_TEST);
   }
-  private drawShadedOpaque(eye: Vec, rect: Rect | null, full: boolean) {
-    this.state.useProgram(this.roomProg);
-    this.camera(0, eye, this.roomLoc);
-    this.drawRoom();
+  private drawShadedOpaque(eye: Vec, rect: Rect | null, full: boolean, fixtures: boolean,
+    hold: number, floor: boolean, table: boolean) {
+    const { g, state } = this;
+    state.enable(g.CULL_FACE);
+    for (let i = 0; i < this.batches.length; i++) {
+      if (surfaceKinds[i] === M.Fur && !this.catVisible) continue;
+      const range = this.ranges[i]!;
+      const begin = this.galley ? range.first : range.left;
+      const end = this.studio ? range.end : range.right;
+      if (end === begin) continue;
+      const batch = this.batches[i]!;
+      // Only the fur program samples the second hair map. Share the scope
+      // unit with it to fit the 16 fragment samplers guaranteed by WebGL2.
+      state.sample(3, surfaceKinds[i] === M.Fur ? this.undercoat : this.scope.tex);
+      if (surfaceKinds[i] === M.Wood || surfaceKinds[i] === M.Floor) state.sample(4, this.veneer);
+      else if (surfaceKinds[i] === M.Fur) state.sample(4, this.fur);
+      else if (surfaceKinds[i] === undefined && this.filmTexture) state.sample(4, this.filmTexture);
+      const { program, loc } = batch;
+      // These programs only ever use the primary camera (pass defaults to 0).
+      state.useProgram(program);
+      if (batch.fixtures !== Number(fixtures)) {
+        batch.fixtures = Number(fixtures);
+        g.uniform1i(loc.practicalsOn, batch.fixtures);
+      }
+      if (loc.deskReflection || loc.floorReflection) {
+        g.uniform1i(loc.heldPlane, hold);
+        if (hold) g.uniformMatrix3fv(loc.priorCamera, false, this.motion.previousBasis);
+        if (loc.deskReflection) g.uniform1i(loc.deskReflection, Number(table));
+        if (loc.floorReflection) g.uniform1i(loc.floorReflection, Number(floor));
+      }
+      this.drawRange(this.mirrorEnd + begin, this.mirrorEnd + end);
+    }
+    state.disable(g.CULL_FACE);
     if (!rect) return;
     this.state.enable(this.g.SCISSOR_TEST);
     this.state.scissor(...rect);
@@ -653,9 +718,20 @@ export class Renderer4B {
   }
 
   private feed(n: NightShift, s: Flat, f: Frame, levels: Vec4, time: number, rail: number) {
-    if (Math.abs(time - this.lastScope) < 0.17) return;
+    const { image, album } = f.camera;
+    if (image && image !== this.loadedImage) {
+      this.filmTexture ??= texture(this.g, true);
+      upload(this.g, this.filmTexture, image, true);
+      this.loadedImage = image;
+    }
+    const remount = this.printRevision !== album.revision;
+    if (!remount && Math.abs(time - this.lastScope) < .17) return;
     this.lastScope = time;
-    if (this.files.update(n)) upload(this.g, this.cards, this.files.sheet, true);
+    if (remount) {
+      this.printRevision = album.revision;
+      this.files.invalidate();
+    }
+    if (this.files.update(n, album.thumbnails)) upload(this.g, this.cards, this.files.sheet, true);
     const { state, g, signal, scopeLoc: loc } = this;
     if (!signal.update(n, s, f.since, levels, time, rail)) return;
     this.scope.bind(480, 600);
@@ -687,7 +763,7 @@ export class Renderer4B {
     }
   };
 
-  private camera(mode: 0 | 1 | 4 | 5, eye: Vec, loc: typeof this.depthLoc = this.roomLoc) {
+  private camera(mode: 0 | 1 | 4 | 5, eye: Vec, loc: typeof this.depthLoc) {
     this.g.uniform1i(loc.pass, mode);
     if (!mode) return;
     const { look, right, up } = this.projection;
@@ -705,7 +781,9 @@ export class Renderer4B {
 
   draw(n: NightShift, s: Flat, f: Frame, hud: HudFrame, profiler?: GpuProfiler, preview = 0) {
     const state = this.state;
-    const drawStart = state.drawCount;
+    // The compositor starts the frame before any terminal draws. Direct
+    // callers without a profiler start here instead.
+    const drawStart = profiler ? 0 : state.drawCount;
     const g = this.g,
       w = g.drawingBufferWidth,
       h = g.drawingBufferHeight;
@@ -714,7 +792,7 @@ export class Renderer4B {
     // saved game still holds the train while the player is in the menu.
     const time = s.time + preview;
     const power = lightsInto(this.power, s);
-    const rail = preview && power[0] ? (s.rail + preview) % 63 : s.rail;
+    const rail = preview && power[0] ? previewRail(s, preview) : s.rail;
     const { storm } = f;
     const weather = storm.weather;
     if (n.op === 14 && s.pending === 14) power[2] = 1 - range(f.since, 0.6, 1.3) + range(f.since, 2.4, 3.8);
@@ -734,26 +812,39 @@ export class Renderer4B {
     const W = hall ? lensSize : Math.round(w * res),
       H = hall ? lensSize : Math.round(h * res);
     // In portrait, ease towards a horizontal field of view as the chair turns.
-    const framing = 1 - f.swivel * (1 - f.focus) * Math.max(0, 1 - w / h);
-    const tan = hall ? 0.52 : framing / Math.tan(((s.fov - 6 * f.focus - 5 * f.pullIn) * Math.PI) / 360);
+    const tan = hall ? .52 : f.camera.focalLength(focalLength(s.fov, w / h, f.focus, f.swivel, f.pullIn), w / h);
     const train = trains(rail);
-    catPoseInto(this.data, time, rail, train, power[0], n.game.crtSettings.reducedMotion);
-    const busTime = time % 49;
+    const calmCat = n.game.crtSettings.reducedMotion;
+    const visitor = this.catAttention.advance(time, f.pose, storm,
+      power[3]! * f.roomLight ** 2 + f.dawn * (1 - f.slats), calmCat);
+    catPoseInto(this.data, time, rail, train, power[0], calmCat, visitor);
     const pour = time - s.poured;
     const headphones = headsetPoseInto(this.headphones, f.pose, f.wear, f.swivel, f.slide);
     const data = this.data;
+    f.camera.write(data);
     data[u.time] = time;
     data[u.turn] = f.turn;
     data[u.reach] = f.reach;
     data[u.grip] = f.grip;
-    data[u.tip] = f.tip;
+    const servings = s.sips + (f.drink ?? 0);
+    data[u.tip] = sipAngle(f.tip, servings);
     data[u.cord] = f.cord;
-    data[u.fillCup] = s.sips * range(pour, 0.47, 1.17);
-    data[u.carafe] = s.cup === 'counter' ? range(pour, 0, 0.49) - range(pour, 1.19, 1.61) : 0;
+    data[u.fillCup] = servings * range(pour, coffeeTiming.first, coffeeTiming.last);
+    data[u.carafe] = s.cup === 'counter' ? carafePose(pour) : 0;
+    const brewing = s.brew > s.poured;
+    potInto(data, u.coffee, data[u.carafe]!, brewing ? -1 : pour,
+      s.brew < 0 ? 0 : brewing ? range(time - s.brew, 0.4, 6) : 1);
     data[u.detail] = f.scale;
-    data[u.stream] = Number(pour > 0.46 && pour < 1.17 && s.cup === 'counter');
+    data[u.stream] = pour > coffeeTiming.start && pour < coffeeTiming.last && s.cup === 'counter'
+      ? pour - coffeeTiming.start : 0;
     data[u.brewing] = s.brew >= 0 && time - s.brew < 6 ? 1 : 0;
     data[u.calm] = Number(n.game.crtSettings.reducedMotion);
+    const typing = n.op === 17 && !n.game.missionCompleted && n.seconds > 5 && !data[u.calm];
+    const stroke = typing ? remoteStroke(time) : undefined;
+    data[u.mechanism] = stroke?.key ?? 0;
+    data[u.mechanism + 1] = stroke?.travel ?? 0;
+    data[u.mechanism + 2] = data[u.calm] ? 0 : power[0]! * railArc(rail) * (1 - f.dawn);
+    data[u.mechanism + 3] = Number(n.knock || f.visitor > 0);
     data[u.wetRing] = 1 - range(time - s.ringAt, 20, 115);
     data[u.missingRing] = Number(n.op === 9 && s.gap.includes('damp ring'));
     data[u.doors] = power[0]! * (range(rail, 7.2, 8.2) - range(rail, 12.4, 13.3));
@@ -777,11 +868,16 @@ export class Renderer4B {
     data[u.switched] = f.lamp;
     // Perceptual control, applied only to the fixed apartment fixtures.
     data[u.roomLight] = power[3]! * f.roomLight ** 2;
+    const sink = f.sink;
+    data[u.plumbing] = sink.hot;
+    data[u.plumbing + 1] = sink.cold;
+    data[u.plumbing + 2] = sink.wet;
+    data[u.plumbing + 3] = sink.impact;
     data[u.alert] = s.output === 'lamp' && s.lamp ? f.alert * power[3]! : 0;
     data[u.off] = Number(f.off);
     data[u.train] = train;
     data[u.railTime] = rail;
-    data[u.bus] = Math.max(-45, Math.min(45, (busTime < 15 ? busTime - 15 : busTime < 23 ? 0 : busTime - 23) * 3.2));
+    data[u.bus] = busPosition(time);
     data[u.lease] = s.phase === 'retained' ? 1 : power[2]!;
     data[u.dawn] = f.dawn;
     data[u.office] = f.office;
@@ -792,7 +888,7 @@ export class Renderer4B {
     data[u.night] = s.phase === 'wave' ? 0 : s.phase === 'dark' ? range(s.elapsed, 1.5, 2.1) : 1;
     data[u.watch] = f.alert;
     data[u.bulletin] = Number(s.morning === 'glass-house' && f.dawn > 0.3);
-    data[u.heat] = s.sips && !s.cold ? 1 - range(time - s.poured, 14, 54) : 0;
+    data[u.heat] = !s.cold ? range(data[u.fillCup]!, 0, 0.92) * (1 - range(pour, 14, 54)) : 0;
     data.set(f.mug, u.mug);
     data.set(f.patch, u.clearSpot);
     data.set(f.elbow, u.elbow);
@@ -820,7 +916,7 @@ export class Renderer4B {
     const seatedHeight = 0.29 * Math.min(w, h, W, H) / Math.tan(s.fov * Math.PI / 360);
     data[u.tubeRaster] = Math.min(576, Math.round(seatedHeight / 1.2)) / crt.pitch;
     data[u.tubeRaster + 1] = crt.enabled ? crt.scanlines / 100 : 0;
-    const settle = storm.flash + storm.glow < .02 && !hall && !f.focus && !f.peek && !f.pullIn && !f.grip && !data[u.carafe] &&
+    const settle = (!f.camera.active || f.camera.aiming) && storm.flash + storm.glow < .02 && !hall && !f.focus && !f.peek && !f.pullIn && !f.grip && !data[u.carafe] &&
       !crt.reducedMotion && f.scale >= 0.88 && W * H <= 3_810_000 && s.antialias !== 'off';
     this.still.advance(settle, f.pose, W, H, tan, time);
     data[jitter] = this.still.dx;
@@ -834,13 +930,16 @@ export class Renderer4B {
     g.bufferSubData(g.UNIFORM_BUFFER, 0, data);
     this.galley = seesSector(galleyBox, this.projection, f.pose.eye, tan, W / H);
     this.studio = seesSector(studioBox, this.projection, f.pose.eye, tan, W / H);
+    this.catVisible = seesSector(catBox, this.projection, f.pose.eye, tan, W / H);
     const outside = !hall && either && f.focus <= 0.82;
     const rect = outside ? pixelsInto(this.glassRect, either, W, H) : null;
     // Retain the moving water and cached fixture shadows on the first
     // two adaptive steps. Drop the additional cameras before those cues.
     const retainDetail = f.scale >= 0.72;
     const wet = !!rect && retainDetail;
-    if (wet && this.runoff.update(s.seed, time, weather[0]!, weather[2]!)) this.drawRain();
+    const water = sink.visible && !hall && this.galley && seesSector(sinkBox, this.projection, f.pose.eye, tan, W / H);
+    const projectRain = retainDetail && !hall && f.focus <= .82 && f.pose.eye[2] < 1.5 && f.pose.pitch < -.1;
+    if ((wet || projectRain) && this.runoff.update(s.seed, time, weather[0]!, weather[2]!)) this.drawRain();
     state.enable(g.DEPTH_TEST);
     state.depthFunc(g.LEQUAL);
     state.depthMask(true);
@@ -850,6 +949,8 @@ export class Renderer4B {
 
     const key = this.shadowKey;
     key.add(tier);
+    key.add(Number(data[u.finder] !== 0));
+    key.add(data[u.rollers + 3]! * 8 + data[u.finder + 3]!);
     key.add(cupIndex[s.cup]);
     for (const v of f.mug) key.add(f.grip > 0 ? Math.round(v * 36) : 0);
     key.add(Math.round(f.grip * 22));
@@ -864,7 +965,20 @@ export class Renderer4B {
     key.add(Math.round(f.plug * 8));
     key.add(Math.round(f.tip * 6));
     if (key.changed()) this.shadowDirty = true;
+    // Quantise movement at approximately one texel of the window view.
+    // Cosine as well as sine distinguishes a full head turn at departure.
+    const pose = this.sillKey;
+    pose.add(Math.round(data[u.catPose]!));
+    pose.add(Math.round(data[u.catPose + 1]! * 30));
+    pose.add(Math.round(data[u.catPose + 3]! * 7));
+    pose.add(Math.round(data[u.catTurn]! * 19));
+    pose.add(Math.round(data[u.catTurn + 1]! * 19));
+    pose.add(Math.round(data[u.catTurn + 3]! * 19));
+    pose.add(Math.round(data[u.catMuscle]! * 3));
+    pose.add(Math.round(data[u.catMuscle + 1]! * 3));
+    if (pose.changed()) this.sillDirty = true;
     if (!hall && this.shadowDirty) {
+      this.sillDirty = false;
       this.shadowDirty = false;
       this.shadow.bind(tier, tier);
       state.useProgram(this.shade);
@@ -875,6 +989,17 @@ export class Renderer4B {
       g.uniform1i(this.depthLoc.pass, 3);
       g.clear(g.DEPTH_BUFFER_BIT);
       this.drawRange(0, this.interior);
+    } else if (!hall && this.sillDirty) {
+      this.sillDirty = false;
+      this.skylight.bind(tier * 2, tier);
+      state.useProgram(this.shade);
+      g.uniform1i(this.depthLoc.pass, 3);
+      state.enable(g.SCISSOR_TEST);
+      const [x, y, width, height] = sillTile;
+      state.scissor(x * tier * 2, y * tier, width * tier * 2, height * tier);
+      g.clear(g.DEPTH_BUFFER_BIT);
+      this.drawRange(this.sillStart, this.sillEnd);
+      state.disable(g.SCISSOR_TEST);
     }
     // The lantern is stationary and the movable bedding is in its reach.
     // The two kitchen tiles also follow the pot and wrist. Changes at the
@@ -884,6 +1009,7 @@ export class Renderer4B {
     const fixtureKey = this.fixturesKey;
     if (fixtures) {
       fixtureKey.add(bed);
+      fixtureKey.add(Math.round(5 * sink.hot) * 8 + Math.round(5 * sink.cold));
       fixtureKey.add(Math.round(data[u.carafe]! * 31));
       fixtureKey.add(cupIndex[s.cup]);
       const near = f.mug[0] < -2.42 && f.grip > 0;
@@ -911,7 +1037,7 @@ export class Renderer4B {
       state.disable(g.SCISSOR_TEST);
     }
     state.sample(12, fixtures ? this.practicalAtlas.tex : this.shadow.tex);
-    state.sample(15, wet ? this.rainSurface.tex : this.paper);
+    state.sample(15, (wet || projectRain) && this.rainSurface.w ? this.rainSurface.tex : this.paper);
     state.sample(0, this.paper);
     state.sample(1, this.terminal.tex);
     state.sample(2, this.shadow.tex);
@@ -926,6 +1052,8 @@ export class Renderer4B {
     for (const v of f.pose.eye) reflections.add(Math.round(v * 512));
     for (const v of look) reflections.add(Math.round(v * 1024));
     reflections.add(tan);
+    reflections.add(data[u.finder]!);
+    reflections.add(this.printRevision);
     reflections.add(Math.round(f.lamp * 50));
     reflections.add(Math.round(data[u.roomLight]! * 100));
     reflections.add(Math.round(f.slats * 60));
@@ -987,7 +1115,7 @@ export class Renderer4B {
       state.scissor(...pixelsInto(this.scissorRect, main, this.mirror.w, this.mirror.h));
       state.clearColor(0.014, 0.019, 0.02, 1);
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
-      this.drawReflected(this.end, this.coarseSplit, this.reflectedEnd);
+      this.drawReflected(this.end, this.mirrorEnd);
       state.disable(g.SCISSOR_TEST);
     }
     const planeW = Math.max(16, Math.ceil(W * .25 * mirrorExtent));
@@ -1008,11 +1136,11 @@ export class Renderer4B {
       state.enable(g.SCISSOR_TEST);
       const above = Math.tan(-f.pose.pitch - 0.123) * tan * mirrorScale;
       state.scissor(0, 0, planeW, Math.ceil(planeH * Math.min(1, Math.max(0, 0.51 + above * 0.5))));
-      this.drawReflected(this.end, this.coarseSplit, this.reflectedEnd);
+      this.drawReflected(this.end, this.mirrorEnd);
       if (outside) {
         state.useProgram(this.extProg);
         this.camera(4, f.pose.eye, this.extLoc);
-        this.drawReflected(this.horizon, this.skyStart, this.skyStart);
+        this.drawReflected(this.horizon, this.skyStart);
       }
       state.disable(g.SCISSOR_TEST);
     }
@@ -1027,24 +1155,33 @@ export class Renderer4B {
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
       state.enable(g.SCISSOR_TEST);
       state.scissor(...mirrorScissor(this.scissorRect, table, planeW, planeH));
-      this.drawReflected(this.end, this.coarseSplit, this.reflectedEnd);
+      this.drawReflected(this.end, this.mirrorEnd);
       if (outside) {
         state.useProgram(this.extProg);
         this.camera(5, f.pose.eye, this.extLoc);
-        this.drawReflected(this.horizon, this.skyStart, this.skyStart);
+        this.drawReflected(this.horizon, this.skyStart);
       }
       state.disable(g.SCISSOR_TEST);
     }
     this.planes.filter(drawFloor, drawTable);
+    const prepass = W * H >= 1280 * 720 && tier > 512 && !f.focus;
+    let singleDepthRange = false;
     if (!hall) {
       const circuits = Number(f.off) | Number(power[0] > .5) << 1 |
         Number(power[1] > .5) << 2 | Number(power[2] > .5) << 3;
       this.probe.schedule.update(data[u.roomLight]!, data[u.taskLight + 3]!,
         f.slats, circuits, f.dawn, storm.flash + storm.glow);
       if (!this.probe.schedule.complete) {
-        // Leave room for the eight scene draws, six post passes and
-        // live terminal. Defer faces when a practical atlas also changed.
-        const remaining = 28 - 17 - (state.drawCount - drawStart);
+        // All terminal draws precede the scene. Reserve only the remaining
+        // opaque, translucent and post passes. A face must fit in full.
+        const depthDraws = prepass ? (rect ? 3 : 2) : 0;
+        const sceneDraws = depthDraws + this.batches.length + (rect ? (tier > 512 ? 2 : 3) : 0) + 1 + Number(water);
+        const postDraws = 3 + Number(this.still.count > 0) + Number(tier > 512) * (1 + Number(this.hasHalfFloat));
+        let remaining = 28 - sceneDraws - postDraws - (state.drawCount - drawStart);
+        if (prepass && remaining === 1 && this.probe.schedule.nextDraws === 2) {
+          singleDepthRange = true;
+          remaining++;
+        }
         if (remaining > 0) {
           state.useProgram(this.reflProg);
           g.uniform1i(this.reflLoc.practicalsOn, Number(fixtures));
@@ -1053,14 +1190,8 @@ export class Renderer4B {
         }
       }
     }
-    state.useProgram(this.roomProg);
-    g.uniform1i(this.roomLoc.heldPlane, hold);
-    if (hold) g.uniformMatrix3fv(this.roomLoc.priorCamera, false, this.motion.previousBasis);
-    g.uniform1i(this.roomLoc.practicalsOn, Number(fixtures));
     state.sample(13, table ? this.planes.desk : this.paper);
-    g.uniform1i(this.roomLoc.deskReflection, Number(!!table));
     state.sample(11, floor ? this.planes.floor : this.paper);
-    g.uniform1i(this.roomLoc.floorReflection, Number(floor));
     this.scene.bind(W, H);
     state.clearColor(
       0.047 + yard * 0.087 + f.dawn * 0.48,
@@ -1073,46 +1204,59 @@ export class Renderer4B {
       state.useProgram(this.hallProg);
       this.camera(0, f.pose.eye, this.hallLoc);
       this.drawRange(this.hall, this.end);
-    } else if (W * H >= 1280 * 720 && tier > 512 && !f.focus) {
-      // Amortize a second vertex pass from 720p. Small targets and Eco skip it.
-      // Both programs share the invariant vertex projection and sample grid.
-      state.useProgram(this.shade);
-      this.camera(0, f.pose.eye, this.depthLoc);
-      g.colorMask(false, false, false, false);
-      this.drawDepthOpaque(rect);
-      g.colorMask(true, true, true, true);
-      state.depthFunc(g.EQUAL);
-      state.depthMask(false);
-      this.drawShadedOpaque(f.pose.eye, rect, true);
-      state.depthFunc(g.LEQUAL);
-    } else this.drawShadedOpaque(f.pose.eye, rect, tier > 512);
+    } else {
+      if (prepass) {
+        // Both programs share the invariant vertex projection and sample grid.
+        state.useProgram(this.shade);
+        this.camera(0, f.pose.eye, this.depthLoc);
+        g.colorMask(false, false, false, false);
+        this.drawDepthOpaque(rect, singleDepthRange);
+        g.colorMask(true, true, true, true);
+        state.depthFunc(g.EQUAL);
+        state.depthMask(false);
+      }
+      state.sample(10, this.shadow.tex);
+      g.bindSampler(10, this.blockers);
+      this.drawShadedOpaque(f.pose.eye, rect, tier > 512, fixtures, hold, floor, !!table);
+      g.bindSampler(10, null);
+      if (prepass) state.depthFunc(g.LEQUAL);
+    }
     // Keep the opaque scene entirely on the GPU. Sample it again through
     // individual droplets only while the glazing is in view.
     const refract = wet && f.focus === 0;
+    const transmit = water && retainDetail && f.focus === 0;
     state.useProgram(this.programs.film);
     this.camera(0, f.pose.eye, this.filmLoc);
     state.sample(4, this.mirror.w ? this.mirror.tex : this.paper);
     g.uniform1i(this.filmLoc.refractGlass, Number(refract));
-    if (refract) {
+    if (refract || transmit) {
       // Preserve the full-resolution destination under clear glass. Only
       // the optically blurred transmission needs the half-size backdrop.
       const bw = Math.max(1, W >> 1), bh = Math.max(1, H >> 1);
-      const x0 = Math.floor(rect[0] * bw / W), y0 = Math.floor(rect[1] * bh / H);
-      const x1 = Math.ceil((rect[0] + rect[2]) * bw / W);
-      const y1 = Math.ceil((rect[1] + rect[3]) * bh / H);
       if (bw !== this.backdrop.w || bh !== this.backdrop.h) {
         this.backdrop.bind(bw, bh);
         state.bindFramebuffer(g.READ_FRAMEBUFFER, this.scene.fb);
       } else state.bindFramebuffer(g.DRAW_FRAMEBUFFER, this.backdrop.fb);
-      g.blitFramebuffer(Math.round(x0 * W / bw), Math.round(y0 * H / bh),
-        Math.round(x1 * W / bw), Math.round(y1 * H / bh), x0, y0, x1, y1, g.COLOR_BUFFER_BIT, g.LINEAR);
+      if (refract) this.copyBackdrop(rect, W, H);
+      if (transmit) this.copyBackdrop(sinkRect(this.waterRect, this.projection, f.pose.eye, tan, W, H), W, H);
       this.scene.bind(W, H);
     }
-    state.sample(10, refract ? this.backdrop.tex : this.paper);
+    state.sample(10, refract || transmit ? this.backdrop.tex : this.paper);
     state.enable(g.BLEND);
     state.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
+    // Keep the receiver's indirect-light share and raster mask intact.
+    g.colorMask(true, true, true, false);
     state.depthMask(false);
     if (!hall) this.drawRange(this.exterior, this.hall);
+    if (water) {
+      state.bindVertexArray(null);
+      state.useProgram(this.programs.sink);
+      g.uniform1fv(this.sinkLoc.volume, sink.history);
+      g.uniform1i(this.sinkLoc.transmit, Number(transmit));
+      g.uniform4f(this.sinkLoc.runoffState, sink.dropAge, sink.ringAge, sink.warmth, sink.drain);
+      state.drawArrays(g.TRIANGLES, 0, sink.airborne ? sinkVertices : 6);
+    }
+    g.colorMask(true, true, true, true);
     state.disable(g.BLEND);
     state.disable(g.DEPTH_TEST);
     state.depthMask(true);
@@ -1135,15 +1279,30 @@ export class Renderer4B {
     const quarterW = Math.max(1, W >> 2), quarterH = Math.max(1, H >> 2);
     const shafts = !hall && tier > 512 && f.focus < 0.92;
     const lensHeight = tier > 512 ? 0.5 * tan * H : 0;
-    // Only light shafts and contact shadows sample the reduced depth buffer.
+    // Keep the skyline at infinity when looking outside. Rack towards
+    // the cat, tube, carafe or raised cup. The terminal and HUD stay native.
+    const x = tv[0] - f.pose.eye[0], y = tv[1] - f.pose.eye[1], z = tv[2] - f.pose.eye[2];
+    const distance = Math.hypot(x, y, z);
+    const facing = (x * look[0] + y * look[1] + z * look[2]) / Math.max(0.001, distance);
+    const tubeFocus = (1 - range(distance, 0.58, 1.56)) * range(facing, 0.84, 0.988);
+    const deskFocus = (1 - range(distance, .82, 1.21)) * range(facing, .79, .96);
+    const subject = this.catVisible ? catFocus(f.pose.eye, look, data[u.catPose + 1]!) : 0;
+    const closeUp = Math.max(tubeFocus * 1.08, deskFocus * 0.91, data[u.carafe]! * 1.32, f.grip * f.tip * 1.61, subject);
+    const aperture = tier > 512 && !hall && !data[u.calm]! && !f.camera.active ? closeUp * (1 - range(f.focus, 0.0, 0.38)) : 0;
+    // Outside the focal plane, prefilter depth and colour together. A
+    // bokeh tap can now test a foreground occluder with one coherent read.
     const useHalfDepth = this.hasHalfFloat && (shafts || lensHeight > 0);
+    const gather = aperture >= .05;
+    const reduced = gather ? this.lensDepth : this.halfDepth;
     if (useHalfDepth) {
-      this.halfDepth.bind(halfW, halfH);
+      reduced.bind(halfW, halfH);
       state.useProgram(this.programs.downDepth);
       state.sample(0, this.scene.depth!);
+      state.sample(1, color);
+      g.uniform1i(this.gatherColor, Number(gather));
       state.drawArrays(g.TRIANGLES, 0, 3);
     }
-    const postDepth = useHalfDepth ? this.halfDepth.tex : this.scene.depth!;
+    const postDepth = useHalfDepth ? reduced.tex : this.scene.depth!;
     if (shafts) {
       this.shafts.bind(quarterW, quarterH);
       const fog = this.programs.scatter;
@@ -1175,19 +1334,6 @@ export class Renderer4B {
     state.bindFramebuffer(g.FRAMEBUFFER, null);
     state.viewport(0, 0, w, h);
     state.useProgram(this.finish);
-    // Keep the skyline at infinity when looking outside. Rack towards
-    // the tube, carafe or raised cup. The terminal and HUD stay native.
-    const x = tv[0] - f.pose.eye[0], y = tv[1] - f.pose.eye[1], z = tv[2] - f.pose.eye[2];
-    const distance = Math.hypot(x, y, z);
-
-    // A natural focus pull from the skyline to the desk, only when the
-    // workstation is in front of the player. Keep the service board in
-    // focus when looking away, including from the seated position.
-    const facing = (x * look[0] + y * look[1] + z * look[2]) / Math.max(0.001, distance);
-    const tubeFocus = (1 - range(distance, 0.58, 1.56)) * range(facing, 0.84, 0.988);
-    const deskFocus = (1 - range(distance, .82, 1.21)) * range(facing, .79, .96);
-    const closeUp = Math.max(tubeFocus * 1.08, deskFocus * 0.91, data[u.carafe]! * 1.32, f.grip * f.tip * 1.61);
-    const aperture = tier > 512 && !hall && !data[u.calm]! ? closeUp * (1 - range(f.focus, 0.0, 0.38)) : 0;
     g.uniform1f(this.postLoc.diopters, aperture);
     g.uniform1i(this.postLoc.aaLevel, this.still.count >= 4 ? 0 : antialiasModes.indexOf(s.antialias));
     state.sample(3, this.scene.depth!);
@@ -1208,8 +1354,24 @@ export class Renderer4B {
     g.uniform1f(this.postLoc.pullIn, f.pullIn);
     g.uniform2f(this.postLoc.size, w, h);
     g.uniform1f(this.postLoc.grain, n.game.crtSettings.grain * 0.006);
+    // Resolve a single unobstructed frame when the shutter is pressed.
+    // Copy it before browser compositing, then redraw the viewfinder.
+    if (f.camera.shutter && !preview) {
+      g.uniform1i(this.postLoc.exposing, 1);
+      state.drawArrays(g.TRIANGLES, 0, 3);
+      f.camera.expose(g.canvas as HTMLCanvasElement, s, label, f.camera.subject);
+      g.uniform1i(this.postLoc.exposing, 0);
+    }
     state.drawArrays(g.TRIANGLES, 0, 3);
     state.activeTexture(g.TEXTURE0);
+  }
+  private copyBackdrop(rect: Rect, W: number, H: number) {
+    const g = this.g, { w: bw, h: bh } = this.backdrop;
+    const x0 = Math.floor(rect[0] * bw / W), y0 = Math.floor(rect[1] * bh / H);
+    const x1 = Math.ceil((rect[0] + rect[2]) * bw / W);
+    const y1 = Math.ceil((rect[1] + rect[3]) * bh / H);
+    g.blitFramebuffer(Math.round(x0 * W / bw), Math.round(y0 * H / bh),
+      Math.round(x1 * W / bw), Math.round(y1 * H / bh), x0, y0, x1, y1, g.COLOR_BUFFER_BIT, g.LINEAR);
   }
   dispose() {
     const g = this.g;
@@ -1221,6 +1383,7 @@ export class Renderer4B {
       this.scope,
       this.glow,
       this.halfDepth,
+      this.lensDepth,
       this.bloomTarget,
       this.shafts,
       this.backdrop,
@@ -1233,12 +1396,16 @@ export class Renderer4B {
     ])
       t.dispose();
     this.runoff.dispose();
+    g.deleteSampler(this.blockers);
+    if (this.filmTexture) g.deleteTexture(this.filmTexture);
     this.planes.dispose();
     this.probe.dispose();
     this.programs.dispose();
     for (const t of [
       this.paper,
       this.fur,
+      this.undercoat,
+      this.veneer,
       this.hud.texture,
       this.scopeGlyphs,
       this.cards,
@@ -1248,8 +1415,6 @@ export class Renderer4B {
       this.surfaces,
     ])
       g.deleteTexture(t);
-    g.deleteFramebuffer(this.averageFB);
-    g.deleteBuffer(this.spill);
     g.deleteBuffer(this.ubo);
     g.deleteBuffer(this.drops);
     g.deleteVertexArray(this.rainVAO);

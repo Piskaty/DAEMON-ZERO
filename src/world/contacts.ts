@@ -19,7 +19,7 @@ export function bakeContacts(data: ArrayLike<number>, end: number) {
     for (let q = 0; q < end; q += stride * 4) {
       const fx = data[q + 12]!,
         mat = data[q + 11]!;
-      if (fx !== Fx.None && fx !== Fx.CatBody && fx !== Fx.CatPaw && fx !== Fx.CatTail) continue;
+      if (fx !== Fx.None && fx !== Fx.Phone && fx !== Fx.CatBody && fx !== Fx.CatPaw && fx !== Fx.CatTail) continue;
       if (mat === M.Glass || mat === M.Shadow || mat === M.Halo || (floor && mat === M.Cloth)) continue;
       const a = data[q + 1]!,
         b = data[q + stride + 1]!,

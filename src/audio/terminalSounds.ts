@@ -13,6 +13,7 @@ export type TerminalSoundCue =
 
 class TerminalSoundEngine {
   readonly dialogue = new Dialogue(() => this.muted ? null : this.ensureContext());
+  roomKnock?: () => boolean;
   private ctx: AudioContext | null = null;
   private buffers = new Map<TerminalSoundCue, AudioBuffer>();
   private muted = false;
@@ -115,7 +116,7 @@ class TerminalSoundEngine {
     if (cue === 'knock') {
       const buf = ctx.createBuffer(1, sr * 2, sr);
       const data = buf.getChannelData(0);
-      for (const start of [0, 0.18, 0.37, 0.95, 1.15]) {
+      for (const start of [0, 0.191, 0.442]) {
         for (let i = 0; i < sr * 0.18; i++) {
           const t = i / sr;
           data[Math.floor(start * sr) + i] = Math.exp(-t * 29) *
@@ -227,6 +228,7 @@ class TerminalSoundEngine {
 
   play(cue: TerminalSoundCue): void {
     if (this.muted) return;
+    if (cue === 'knock' && this.roomKnock?.()) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 

@@ -1,6 +1,9 @@
 import {
+  blockers,
+  bounds,
   clamp,
   deskAngle,
+  desk,
   mix,
   range,
   type Pose,
@@ -30,6 +33,123 @@ export class CarryMotion {
   }
 }
 
+// Keep the near rim just below the mouth, pitching more as the cup empties.
+// The inner wall rises from r=41 mm at the foot to 48 mm below the lip.
+export function sipAngle(tip: number, servings: number) {
+  return tip * Math.atan2(0.108 - 0.022 * servings, 0.048);
+}
+
+// Time from the grab command in seconds. From the 1.214 m lip the jet
+// takes 160 ms to reach the empty mug and 120 ms to reach the full one.
+export const coffeeTiming = {
+  grab: 0.244, start: 0.716, first: 0.876, stop: 1.421, last: 1.541, seat: 1.919, release: 2.11,
+} as const;
+
+// The vertex path eases the individual grasp, horizontal travel and
+// hinge rotation. Reserve time at each end for the fingers alone.
+export function carafePose(t: number) {
+  const { grab, start, stop, seat, release } = coffeeTiming;
+  if (t <= 0 || t >= release) return 0;
+  if (t < grab) return 0.13 * t / grab;
+  if (t < start) return 0.13 + 0.87 * (t - grab) / (start - grab);
+  if (t <= stop) return 1;
+  if (t < seat) return 1 - 0.87 * (t - stop) / (seat - stop);
+  return 0.13 * (release - t) / (release - seat);
+}
+
+// The carafe turns farther as it drains. At these angles the horizontal
+// plane crosses the spout inlet (84 mm from the axis, 1.161 m up). Fit
+// the surface height to the tapered vessel's cross sections through the
+// approach and recovery. The 532 ml in four servings lowers it by 12 mm.
+export function potInto(data: Float32Array, i: number, pose: number, elapsed: number, brewed: number) {
+  const transfer = range(elapsed, coffeeTiming.start, coffeeTiming.stop);
+  const tipped = range(pose, 0.72, 1);
+  const angle = tipped * (0.756 + 0.087 * transfer);
+  const upright = 1.059 + 0.012 * (brewed - transfer);
+  const level = upright + angle * angle * (0.021 - 0.008 * transfer);
+  data[i] = Math.cos(angle);
+  data[i + 1] = Math.sin(angle);
+  data[i + 2] = data[i + 1]! / data[i]!;
+  data[i + 3] = level;
+}
+
+// First lateral mode of a cylindrical free surface. A change of speed
+// excites a damped wave. Once the hand stops the coffee can keep moving.
+// Keep the two axes in world space so turning the wrist doesn't rotate it.
+export class LiquidMotion {
+  private active = false;
+  private x = 0;
+  private z = 0;
+  private vx = 0;
+  private vz = 0;
+  private sx = 0;
+  private sz = 0;
+  private dx = 0;
+  private dz = 0;
+  private drift = 0;
+
+  advance(out: Vec, mug: Vec, turn: number, servings: number, dt: number, moving: boolean) {
+    const mx = mug[0] - this.x, mz = mug[2] - this.z;
+    this.x = mug[0]; this.z = mug[2];
+    if (!moving || !this.active || dt > 0.15 || Math.hypot(mx, mz) > 0.36) {
+      this.active = moving;
+      this.vx = this.vz = this.sx = this.sz = this.dx = this.dz = this.drift = 0;
+    } else if (dt > 0) {
+      const vx = mx / dt, vz = mz / dt;
+      const ax = clamp((vx - this.vx) / dt, -5, 5);
+      const az = clamp((vz - this.vz) / dt, -5, 5);
+      this.vx = vx; this.vz = vz;
+      const k = 1.841 / (0.041 + 0.0015 * servings);
+      const omega2 = 9.81 * k * Math.tanh(k * Math.max(0.004, 0.022 * servings));
+      const count = Math.ceil(240 * dt), h = dt / count;
+      for (let i = 0; i < count; i++) {
+        this.dx -= h * (omega2 * (this.sx + ax / 9.81) + 8.3 * this.dx);
+        this.dz -= h * (omega2 * (this.sz + az / 9.81) + 8.3 * this.dz);
+        this.sx = clamp(this.sx + this.dx * h, -0.36, 0.36);
+        this.sz = clamp(this.sz + this.dz * h, -0.36, 0.36);
+      }
+      const wake = -0.135 * (vx * Math.cos(turn) + vz * Math.sin(turn));
+      this.drift += (clamp(wake, -0.144, 0.144) - this.drift) * -Math.expm1(-dt / 0.11);
+    }
+    const scale = 1 / Math.max(1, Math.hypot(this.sx, this.sz) / 0.35);
+    out[0] = (this.sx * Math.cos(turn) + this.sz * Math.sin(turn)) * scale;
+    out[1] = this.drift; // sideways advection of the plume, in metres
+    out[2] = (this.sz * Math.cos(turn) - this.sx * Math.sin(turn)) * scale;
+  }
+}
+
+const cabinet = bounds(desk(0, 1.18, 0), [0.83, 0.69, 0.47], deskAngle);
+const obstacles = [cabinet, ...blockers.filter((b) => b.size[1] > 1.24)];
+
+// The hand and handle project farther toward a wall than the enamel. Solve
+// for the furthest point in that direction before constraining the base.
+function envelope(right: number, back: number, pitch: number) {
+  return Math.max(0.065 + 0.126 * Math.max(0, back * Math.sin(pitch)),
+    0.149 * right + 0.065 * back + 0.038,
+    0.115 * right - 0.021 * back + 0.022);
+}
+
+function clearance(mug: Vec, elbow: Vec, turn: number, pitch: number, slats: number) {
+  const sn = Math.sin(turn), cs = Math.cos(turn);
+  for (const b of obstacles) {
+    if (mug[1] > b.center[1] + b.size[1] / 2 || mug[1] + 0.16 < b.center[1] - b.size[1] / 2) continue;
+    const x = mug[0] - b.center[0], z = mug[2] - b.center[2];
+    const c = Math.cos(b.angle), s = Math.sin(b.angle);
+    const u = x * c + z * s, v = z * c - x * s;
+    const du = b.size[0] / 2 + 0.075 - Math.abs(u), dv = b.size[2] / 2 + 0.075 - Math.abs(v);
+    if (du <= 0 || dv <= 0) continue;
+    const dx = du < dv ? du * Math.sign(u || 1) : 0;
+    const dz = du < dv ? 0 : dv * Math.sign(v || 1);
+    mug[0] += dx * c - dz * s;
+    mug[2] += dx * s + dz * c;
+  }
+  const shutter = range(slats, 0.4, 0.93) * 0.155;
+  mug[0] = clamp(mug[0], -4 + envelope(-cs, sn, pitch), 4 - shutter - envelope(cs, -sn, pitch));
+  mug[2] = clamp(mug[2], -3 + shutter + envelope(-sn, -cs, pitch), 3 - envelope(sn, cs, pitch));
+  elbow[0] = clamp(elbow[0], -3.906, 3.906 - shutter);
+  elbow[2] = clamp(elbow[2], -2.906 + shutter, 2.906);
+}
+
 const idle: Vec = [0, 0, 0];
 type Carried = { elbow: Vec; mug: Vec; turn: number; reach: number; lag: Vec };
 
@@ -48,6 +168,8 @@ export function carryInto(
   lower: number,
   still: boolean,
   inertia = idle,
+  servings = s.sips,
+  slats = s.blinds,
 ) {
   const at = s.cup === 'hand' ? s.ring : s.cup;
   const rest = at === 'counter' ? -Math.PI / 2 : at === 'desk' ? deskAngle : 0;
@@ -63,11 +185,18 @@ export function carryInto(
   elbow[1] = pose.eye[1] - 0.44;
   elbow[2] = pose.eye[2] + 0.04 * cs + 0.337 * sn;
   const lap = range(chairTime, 0.32, 1.08);
-  const forward = 0.489 - 0.248 * tip - 0.229 * lap - lag[2];
+  const pitch = sipAngle(tip, servings);
+  const forward = 0.489 - 0.229 * lap - lag[2];
   const right = 0.142 - 0.13 * tip + sway + lag[0];
-  const up = -0.221 + 0.039 * tip + sway + lag[1] - 0.47 * lap - 0.46 * lower;
-  const distance = forward * Math.cos(pose.pitch) - up * Math.sin(pose.pitch);
-  const height = forward * Math.sin(pose.pitch) + up * Math.cos(pose.pitch);
+  const up = -0.221 + sway + lag[1] - 0.47 * lap - 0.46 * lower;
+  const gaze = clamp(pose.pitch, -0.66, 0.52);
+  const mouth = clamp(pose.pitch, -0.34, 0.37);
+  const lip = 0.126 * Math.sin(pitch) + 0.048 * Math.cos(pitch);
+  const rim = 0.126 * Math.cos(pitch) - 0.048 * Math.sin(pitch);
+  const distance = mix(forward * Math.cos(gaze) - up * Math.sin(gaze),
+    0.105 * Math.cos(mouth) + 0.083 * Math.sin(mouth) + lip, tip);
+  const height = mix(forward * Math.sin(gaze) + up * Math.cos(gaze),
+    0.105 * Math.sin(mouth) - 0.083 * Math.cos(mouth) - rim, tip);
   const start = locations[at];
   mug[0] = mix(start[0], pose.eye[0] + distance * sn + right * cs, lift);
   mug[1] = mix(start[1], pose.eye[1] + height, lift) + 0.119 * Math.sin(Math.PI * lift);
@@ -82,6 +211,7 @@ export function carryInto(
   }
   const angle = pose.yaw + 0.092 + lag[0] * 1.8 - rest;
   out.turn = rest + Math.atan2(Math.sin(angle), Math.cos(angle)) * lift;
+  if (lift > 0) clearance(mug, elbow, out.turn, pitch, slats);
   out.reach = clamp(reach);
   return out;
 }

@@ -1,7 +1,14 @@
 import type { Storm } from './frameUniforms';
 import { terminalSounds } from '../audio/terminalSounds';
 import { lofiMusic } from '../audio/lofiEngine';
-import { type Pose, type Vec, sub, rotate, tv, clamp, random, range } from './space';
+import { excitation, foleyRate, type Foley } from '../audio/foley';
+import type { Channel } from '../audio/dialogue';
+import { type Pose, type Vec, desk, start, tv, clamp, random, range } from './space';
+import { SoundSource, soundPath, roomTail, floorAt } from './acoustics';
+import { coffeeTiming } from './carry';
+import { railCrossings, railSpeed } from './railSound';
+import { SinkSound } from './sinkSound';
+import type { Sink } from './sink';
 import { type Flat, lightsInto, trains } from './state';
 
 type Layer = {
@@ -11,30 +18,42 @@ type Layer = {
   level: GainNode;
 };
 const kettle: Vec = [-3.63, 1, 0.86];
-const tones = {
-  sit: [124, 0.29, 0.041],
-  weight: [76, 0.36, 0.069],
-  step: [86, 0.161, 0.027],
-  switch: [789, 0.062, 0.025],
-  cup: [1536, 0.24, 0.033],
-  plug: [193, 0.108, 0.043],
-  relay: [369, 0.089, 0.023],
-  train: [233, 1.45, 0.013],
-  spoon: [1935, 0.16, 0.008],
-  buzz: [141, 0.225, 0.037],
-  tape: [714, 0.327, 0.023],
-  tap: [458, 0.09, 0.037],
-  drip: [639, 0.159, 0.012],
-} as const;
+const door: Vec = [2.814, 1.42, 2.96];
+const radio: Vec = [3.587, 1.229, -0.315];
+const tape: Vec = [-1.26, 1.2, 2.05];
+const phone = desk(-0.55, 0.82, 0.35);
+// The dry layer supplies contact texture. The excitation supplies the
+// changing load, floor resonance and response of the mechanism.
+const recorded: Partial<Record<Foley, [string, number, number]>> = {
+  wood: ['board-a', 0.64, 0.28],
+  blinds: ['blinds', 0.64, 0.54],
+  pour: ['pour', 0.92, 0.154],
+  sip: ['sip', 0.876, 0.156],
+  purr: ['purr', 1.06, 0.119],
+  swipe: ['swipe', .89, .26],
+  shutter: ['shutter', .94, .36],
+  eject: ['eject', .69, .52],
+};
 export class Soundscape {
   private power: [number, number, number, number] = [0, 0, 0, 0];
   private noise?: AudioBuffer;
   private layers: Layer[] = [];
   private ctx?: AudioContext;
   private bus?: GainNode;
-  private pose?: Pose;
+  private pose = start();
+  private tail?: ConvolverNode;
+  private water?: SinkSound;
+  private buffers = new Map<string, AudioBuffer>();
+  private sources = new Set<SoundSource>();
+  private slats = 0;
+  private pace = 0;
+  private nextBreath = 0;
+  private nextDrop = 0;
+  private nextDrip = 0;
+  private disposed = false;
   private last = -1;
   private lastWeather = -1;
+  private lastRail = -1;
   private rnd = random(307);
   private muted = false;
   private block = 1;
@@ -46,11 +65,26 @@ export class Soundscape {
     const bus = (this.bus = ctx.createGain());
     bus.gain.value = 0.0001;
     bus.connect(ctx.destination);
+    this.tail = roomTail(ctx);
+    this.tail.connect(bus);
+    this.water = new SinkSound(ctx, (input, at) => this.connect(input, at));
+    terminalSounds.roomKnock = this.knock;
+    terminalSounds.dialogue.route = this.dialogue;
+    // Load a small bank of mono contact sounds in parallel. Every event has
+    // a procedural layer and can play before these decodes complete.
+    for (const id of ['board-b', ...Object.values(recorded).map(([id]) => id)]) {
+      void fetch('/audio/room/' + id + '.mp3').then(response => {
+        if (!response.ok) throw Error(response.statusText);
+        return response.arrayBuffer();
+      }).then(data => ctx.decodeAudioData(data)).then(audio => {
+        if (!this.disposed) this.buffers.set(id, audio);
+      }).catch(() => undefined);
+    }
     const noise = ctx.createBuffer(1, ctx.sampleRate * 8, ctx.sampleRate);
     this.noise = noise;
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = this.rnd() * 2 - 1;
-    for (const frequency of [0, 0, 0, 58, 78, 0, 0, 0, 0, 0, 101]) {
+    for (const frequency of [0, 0, 0, 58, 78, 0, 0, 0, 0, 0, 101, 105, 211]) {
       const source = frequency ? ctx.createOscillator() : ctx.createBufferSource();
       if ('frequency' in source) source.frequency.value = frequency;
       else {
@@ -69,41 +103,97 @@ export class Soundscape {
       this.layers.push({ source, pan, filter, level });
     }
   }
-  private relative(at: Vec) {
-    const p = this.pose;
-    const v = p ? rotate(sub(at, p.eye), -p.yaw) : ([0, 0, -1] as Vec);
-    return {
-      pan: clamp(v[0] / (Math.hypot(v[0], v[2]) + 0.23), -0.93, 0.93),
-      distance: Math.hypot(...v),
-      back: v[2] > 0,
+  private knock = () => {
+    if (!this.bus || this.muted) return false;
+    this.play('knock', door);
+    return true;
+  };
+
+  private connect(input: AudioNode, at: Vec, dialogue = false) {
+    const source = new SoundSource(this.ctx!, input, dialogue ? this.ctx!.destination : this.bus!,
+      this.tail!, this.pose, at, dialogue);
+    source.update(this.pose, this.slats);
+    this.sources.add(source);
+    return () => {
+      source.dispose();
+      this.sources.delete(source);
     };
   }
-  play(name: keyof typeof tones, at: Vec = tv, delay = 0) {
-    const a = this.ctx;
-    if (!a || !this.bus || this.muted || terminalSounds.isMuted()) return;
-    const [hz, length, amp] = tones[name];
-    const { pan, distance } = this.relative(at);
-    const start = a.currentTime + delay;
-    const src = a.createOscillator(),
-      gain = a.createGain(),
-      p = a.createStereoPanner();
-    const pitch = hz * (0.949 + this.rnd() * 0.094);
-    src.type = name === 'cup' || name === 'spoon' || name === 'train' ? 'sine' : 'triangle';
-    src.frequency.setValueAtTime(pitch, start);
-    src.frequency.exponentialRampToValueAtTime(
-      pitch * (name === 'step' || name === 'weight' || name === 'sit' ? 0.31 : 0.96),
-      start + length,
-    );
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(
-      amp / (1 + distance * 0.21),
-      start + (name === 'train' ? 0.19 : 0.007),
-    );
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
-    p.pan.value = pan;
-    src.connect(gain).connect(p).connect(this.bus);
-    src.start(start);
-    src.stop(start + length + 0.01);
+
+  private dialogue = (voice: GainNode, channel: Channel, key: string) => {
+    const ctx = this.ctx;
+    if (!ctx || !this.tail || this.muted || this.disposed) return;
+    if (channel === 'radio' || channel === 'tape' || channel === 'door')
+      return this.connect(voice, { radio, tape, door }[channel], true);
+    // Keep Kieran centred inside the listener, with a quiet room return.
+    if (channel === 'room' || key.startsWith('kieran_')) {
+      const room = ctx.createGain();
+      room.gain.value = 0.41;
+      voice.connect(ctx.destination);
+      voice.connect(room).connect(this.tail);
+      return () => room.disconnect();
+    }
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = -0.164;
+    voice.gain.value *= 1.26;
+    voice.connect(pan).connect(ctx.destination);
+    return () => pan.disconnect();
+  };
+
+  footstep(at: Vec, side: number, speed: number) {
+    if (!this.ctx || this.muted) return;
+    const material = floorAt(at);
+    const strength = clamp(0.44 + 0.34 * speed, 0.41, 1.31);
+    this.play(material, at, 0, (1 + side * 0.031) * (0.956 + this.rnd() * 0.12), strength);
+    if (side > 0 || this.rnd() > 0.49) {
+      this.play('cloth', [at[0], 1.19, at[2]], 0.047, 0.87 + this.rnd() * 0.27, strength);
+    }
+    this.pace = Math.min(1, this.pace + 0.114 * strength * strength);
+    const time = this.ctx.currentTime;
+    if (this.pace > 0.29 && time > this.nextBreath) {
+      this.play('breath', this.pose.eye, 0.161, 0.96 + this.pace * 0.08, 0.26 + this.pace * 0.73);
+      this.nextBreath = time + 3.91 - this.pace * 1.68 + this.rnd() * 0.51;
+    }
+  }
+
+  play(name: Foley, at: Vec = name === 'buzz' ? phone : tv, delay = 0, pitch = 1, level = 1) {
+    const ctx = this.ctx;
+    if (!ctx || !this.bus || !this.tail || this.disposed || this.muted || terminalSounds.isMuted()
+      || this.sources.size >= 24 || level <= 0) return;
+    const variable = ['wood', 'rug', 'mat', 'cloth', 'pane', 'drip', 'sip'].includes(name);
+    const variant = variable ? Math.floor(this.rnd() * 3) : 0;
+    const detail = recorded[name];
+    const recording = detail && this.buffers.get(name === 'wood' && variant === 1 ? 'board-b' : detail[0]);
+    const key = name + variant + (recording ? '-layered' : '');
+    let clip = this.buffers.get(key);
+    if (!clip) {
+      const samples = excitation(name, 37 + variant * 23);
+      const length = Math.max(samples.length, Math.ceil((recording?.duration ?? 0) * foleyRate));
+      clip = ctx.createBuffer(1, length, foleyRate);
+      const data = clip.getChannelData(0);
+      data.set(samples);
+      if (recording && detail) {
+        const pcm = recording.getChannelData(0), step = recording.sampleRate / foleyRate;
+        const offset = name === 'wood' ? 0.037 : name === 'sip' ? 0.092 : 0;
+        for (let i = 0; i < length; i++) {
+          const x = step * (i + offset * foleyRate), j = Math.floor(x);
+          const sample = (pcm[j] ?? 0) * (1 - (x - j)) + (pcm[j + 1] ?? 0) * (x - j);
+          // A trimmed footfall or swallow can start mid-wave.
+          data[i] = data[i]! * detail[2] + sample * detail[1] * Math.min(1, i / 97);
+        }
+      }
+      this.buffers.set(key, clip);
+    }
+    const src = ctx.createBufferSource(), gain = ctx.createGain();
+    src.buffer = clip;
+    const fixed = name === 'warning' || name === 'eject' || name === 'shutter';
+    src.playbackRate.value = pitch * (fixed ? 1 : 0.966 + this.rnd() * 0.068);
+    gain.gain.value = level * (name === 'purr' && !recording ? 0.147 : 1);
+    src.connect(gain);
+    const detach = this.connect(gain, at);
+    const when = ctx.currentTime + delay;
+    src.onended = detach;
+    src.start(when);
   }
   private thunder(storm: Storm, volume: number, when: number) {
     const ctx = this.ctx;
@@ -148,17 +238,23 @@ export class Soundscape {
     load = 0,
     pull = 0,
     peek = 0,
+    railTime = s.rail,
+    reduced = false,
+    sink?: Sink,
   ) {
     this.pose = pose;
     this.muted = muted;
+    this.slats = s.blinds;
     const ctx = this.ctx;
-    if (!ctx || !this.bus) return;
+    if (!ctx || !this.bus || this.disposed) return;
     const now = ctx.currentTime,
-      t = s.time;
-    this.bus.gain.setTargetAtTime(muted ? 0.0001 : s.phones ? 0.31 : 1, now, 0.08);
+      t = storm.time;
+    this.water?.update(muted ? undefined : sink, now, pose.eye);
+    this.bus.gain.setTargetAtTime(muted ? 0 : s.phones ? 0.31 : 1, now, muted ? 0.012 : 0.08);
     // Schedule on the audio clock just ahead of arrival. Crossing this
     // short window only once avoids duplicates when the visuals pause.
-    const out = (focused ? 0.49 : 1) * (1 - 0.69 * peek) * (1 - 0.6 * pull);
+    const speech = terminalSounds.dialogue.speaking;
+    const out = (focused ? 0.49 : 1) * (1 - 0.69 * peek) * (1 - 0.6 * pull) * (speech ? 0.73 : 1);
     const arrival = storm.arrival;
     const previous = this.lastWeather;
     this.lastWeather = storm.time;
@@ -166,20 +262,38 @@ export class Soundscape {
         previous < arrival - 0.04 && storm.time >= arrival - 0.04) {
       this.thunder(storm, out, now + Math.max(0, arrival - storm.time));
     }
-    if (muted || Math.abs(this.last - t) < 0.055) return;
+    const previousRail = this.lastRail;
+    this.lastRail = railTime;
+    if (muted) {
+      this.last = -1;
+      return;
+    }
+    const [rail, , crown, block] = lightsInto(this.power, s);
+    if (rail > 0.01 && railTime !== previousRail) railCrossings(previousRail, railTime, event => {
+      if (event.cue === 'arc' && reduced) return;
+      const distance = Math.hypot(event.at[0] - pose.eye[0], event.at[1] - pose.eye[1], event.at[2] - pose.eye[2]);
+      this.play(event.cue, event.at, distance / 343, event.pitch, event.gain * out * rail);
+    });
+    if (Math.abs(this.last - t) < 0.055) return;
     const last = this.last;
     this.last = t;
-    const [rail, , crown, block] = lightsInto(this.power, s);
+    for (const source of this.sources) source.update(pose, this.slats, now);
+    this.pace *= Math.exp(-Math.max(0, t - last) * 0.418);
     const [rain, fog] = storm.weather;
     const layer = (i: number, at: Vec, amp: number, cutoff: number) => {
-      const { pan, distance, back } = this.relative(at),
+      const { pan, gain, cutoff: limit } = soundPath(pose, at, s.blinds),
         l = this.layers[i]!;
       l.pan.pan.setTargetAtTime(pan, now, 0.09);
-      l.filter.frequency.setTargetAtTime(cutoff * (back ? 0.63 : 1), now, 0.1);
-      l.level.gain.setTargetAtTime(amp / (1 + distance * 0.19), now, i === 3 ? 0.6 : 0.16);
+      l.filter.frequency.setTargetAtTime(Math.min(limit, cutoff), now, 0.1);
+      l.level.gain.setTargetAtTime(amp * gain, now, i === 3 ? 0.6 : 0.16);
     };
-    const train = trains(s.rail);
-    layer(0, [-1, 1.42, -3], rain * 0.074 * out, 3650);
+    const train = trains(railTime);
+    const speed = railSpeed(railTime);
+    const motor: Vec = [train * 0.73, -1.74, -11.57];
+    const tunnel = 1 - range(Math.abs(train), 47, 68);
+    const traction = tunnel * rail * out * Math.exp(-Math.abs(train) * 0.072) * Math.min(1, speed * 0.46);
+    const gust = 0.9 + 0.08 * Math.sin(t * 0.461) + 0.06 * Math.sin(t * 1.524);
+    layer(0, [-1, 1.42, -3], rain * 0.069 * out * gust, 3950 - 1570 * this.slats);
     layer(1, [2.64, 0.3, -3], rain * 0.087 * out * (0.87 + 0.13 * Math.sin(t * 0.94)), 1120);
     layer(2, [1, -3, -5], out * 0.094 * (0.46 + 0.54 * crown), 412 - fog * 149);
     layer(3, [-3, 0.35, -1.23], block * 0.014, 235);
@@ -194,42 +308,63 @@ export class Soundscape {
     layer(5, tv, off ? 0 : 0.033 + 0.006 * load + 0.097 * pull, 788 + load * 101 + 2360 * pull);
     layer(
       6,
-      [train * 0.34, -0.6, -4.23],
-      rail * out * 0.28 * Math.exp(-Math.abs(train) * 0.097) * (0.28 + 0.7 * Number(train !== 0)),
-      326,
+      motor,
+      tunnel * rail * out * 0.064 * Math.exp(-Math.abs(train) * 0.095) + traction * 0.618,
+      274 + speed * 47,
     );
-    const brewing = s.brew >= 0 && t - s.brew < 6 && block > 0;
-    const pour = t - s.poured;
-    const pouring = pour > 0.46 && pour < 1.17;
+    const brewing = s.brew >= 0 && s.time - s.brew < 6 && block > 0;
+    const pour = s.time - s.poured;
+    const pouring = pour > coffeeTiming.first && pour < coffeeTiming.last;
     layer(
       7,
       kettle,
-      brewing ? 0.19 * (0.57 + 0.42 * Math.sin(t * 15)) : pouring ? 0.105 + 0.025 * Math.sin(t * 46) : 0,
+      brewing ? 0.175 * (0.73 + 0.19 * Math.sin(t * 15) + 0.14 * Math.sin(t * 10.1)) : pouring ? 0.043 : 0,
       pouring ? 1240 + 860 * pour : 971,
     );
     layer(8, pull ? tv : [-1, -3, -3], rain * 0.133 * out + 0.24 * pull, 206 + 391 * pull);
-    layer(9, [3.56, 1, 0.1], block * (s.radio === 1 || s.radio === 2 ? 0.042 : 0), 1784);
+    layer(9, radio, block * (s.radio === 1 || s.radio === 2 ? 0.042 : 0), 1784);
     // The ballast in the stairwell becomes audible through the door.
     layer(10, [2.82, 2.38, 4.23], peek * block * (0.014 + 0.003 * Math.sin(t * 7)), 342);
-    const pos = this.relative(tv);
+    for (const i of [11, 12]) {
+      const hz = (89 + 32.6 * speed) * (i === 11 ? 1 : 2.012);
+      (this.layers[i]!.source as OscillatorNode).frequency.setTargetAtTime(hz, now, 0.091);
+      layer(i, motor, traction * (i === 11 ? 0.043 : 0.017), hz * 1.46);
+    }
+    const pos = soundPath(pose, tv);
     lofiMusic.place(
       s.phones ? 0 : pos.pan * 0.86,
-      !quiet && s.radio === 0 ? (s.phones ? 1 : block / (1 + 0.25 * pos.distance)) : 0,
+      !quiet && s.radio === 0 ? (s.phones ? 1 : block * pos.gain * 0.86) * (speech ? 0.65 : 1) : 0,
     );
-    if (last < 0 || t - last > 0.5) return;
+    if (last < 0 || t <= last || t - last > 0.5) return;
     const beat = (period: number, offset = 0) =>
       Math.floor((last - offset) / period) !== Math.floor((t - offset) / period);
-    if (s.rail >= 1.2 && s.rail < 1.2 + t - last && rail) this.play('train', [-4, 0, -7]);
-    if (beat(4.77) && block && s.pending !== 6) this.play('spoon', kettle);
-    if (beat(0.39) && brewing) this.play('drip', kettle);
+    if (rain > 0.16 && t > this.nextDrop) {
+      this.nextDrop = t + (0.138 + 1.54 * this.rnd() ** 2) / Math.max(0.31, rain);
+      const x = this.rnd() * 7.4 - 3.7;
+      this.play('pane', [x, 0.79 + this.rnd() * 1.97, -2.987], 0,
+        0.73 + this.rnd() * 0.63, out * rain * (0.34 + 0.72 * this.rnd()));
+    }
+    if (brewing && t > this.nextDrip) {
+      this.nextDrip = t + 0.17 + 0.42 * this.rnd();
+      this.play('drip', kettle, 0, 0.84 + this.rnd() * 0.48);
+    }
     if (beat(1.71) && typing) {
-      this.play('tap', tv);
-      this.play('tap', tv, 0.166);
+      const keyboard = desk(0, 0.855, 0.317);
+      this.play('tap', keyboard);
+      this.play('tap', keyboard, 0.166);
     }
     if (block < 0.12 && this.block >= 0.12) this.play('relay');
     this.block = block;
   }
   dispose() {
+    this.disposed = true;
+    if (terminalSounds.roomKnock === this.knock) terminalSounds.roomKnock = undefined;
+    if (terminalSounds.dialogue.route === this.dialogue) terminalSounds.dialogue.route = undefined;
+    this.water?.dispose();
+    for (const source of this.sources) source.dispose();
+    this.sources.clear();
+    this.buffers.clear();
+    this.tail?.disconnect();
     this.layers.forEach((l) => {
       l.source.stop();
       l.pan.disconnect();

@@ -1,11 +1,13 @@
 import { Mesh, M, Fx } from './mesh';
-import { type Vec, cross, sub, unit } from './space';
+import { basin } from './sink';
+import { type Vec, add, cross, scale, sub, unit } from './space';
 
 // Counter in kitchen-local coordinates. A cutout accepts the rolled rim
 // of the pressed basin. The cabinet, drain and rack all share this recess.
 export function sink(b: Mesh) {
   const laminate = 0xcbba9e,
-    steel = 0x9e9c91;
+    steel = 0x9e9c91,
+    brushed = 0x92938a;
   const left = 0.057,
     right = 0.657;
   for (const [x, r, z, f] of [
@@ -17,6 +19,7 @@ export function sink(b: Mesh) {
     b.box((x + r) / 2, 0.91, (z + f) / 2, r - x, 0.058, f - z, laminate, M.Enamel);
   b.box(-0.188, 0.903, 0.773, 2.01, 0.018, 0.009, 0xb19c7a, M.Steel);
   b.box(-0.188, 0.919, 0.774, 2.01, 0.004, 0.006, 0x684a34, M.Wood);
+  const bottom = (x: number) => basin.floor + Math.abs(x - basin.drainX) * basin.slope;
   const lip = [
     [0.938, 0.337, 0.242, 0.051],
     [0.947, 0.335, 0.24, 0.051],
@@ -31,15 +34,21 @@ export function sink(b: Mesh) {
   const rim = (ring: number, side: number, j: number): Vec => {
     const [y, w, d, r] = lip[ring]!;
     const a = (side * Math.PI) / 2 + (j * Math.PI) / 10;
+    const x = .357 + (side === 1 || side === 2 ? r - w : w - r) + Math.cos(a) * r;
     return [
-      0.357 + (side === 1 || side === 2 ? r - w : w - r) + Math.cos(a) * r,
-      y,
+      x,
+      ring === lip.length - 1 ? bottom(x) : y,
       0.408 + (side < 2 ? d - r : r - d) + Math.sin(a) * r,
     ];
   };
   // The press die rounds over the lip and into the basin. Match the
   // normals at each ring, including both ends of the long straight sides.
   function normal(ring: number, side: number, j: number): Vec {
+    if (ring === lip.length - 1) {
+      const fall = Math.sign(basin.drainX - rim(ring, side, j)[0]);
+      // These rings wind around the outside of the pressed sheet.
+      return unit([-fall * basin.slope, -1, 0]);
+    }
     const a = side * Math.PI / 2 + j * Math.PI / 10;
     const around: Vec = [-Math.sin(a), 0, Math.cos(a)];
     const section = sub(rim(Math.min(ring + 1, lip.length - 1), side, j), rim(Math.max(0, ring - 1), side, j));
@@ -51,45 +60,165 @@ export function sink(b: Mesh) {
         const t = i === 5 ? (s + 1) % 4 : s,
           k = (i + 1) % 6;
         b.quad(rim(n - 1, s, i), rim(n - 1, t, k), rim(n, t, k), rim(n, s, i), steel, M.Steel, b.fx,
-          undefined, [normal(n - 1, s, i), normal(n - 1, t, k), normal(n, t, k), normal(n, s, i)]);
+          undefined, [normal(n - 1, s, i), normal(n - 1, t, k), normal(n, t, k), normal(n, s, i)],
+          n === lip.length - 1 ? [steel, steel, brushed, brushed] : undefined);
       }
     }
-  b.box(0.357, 0.783, 0.408, 0.537, 0.008, 0.343, 0x747775, M.Steel);
-  b.lathe(
-    [0.345, 0.787, 0.344],
-    [0.345, 0.795, 0.344],
-    [
-      [0, 0.047],
-      [1, 0.043],
-      [1, 0.036],
-      [0.35, 0.032],
-    ],
-    steel,
-    M.Steel,
-    24,
-  );
-  b.rod([0.345, 0.787, 0.344], [0.345, 0.789, 0.344], 0.034, 0x151c1c, M.Steel, 22);
-  for (let i = -2; i <= 2; i++) {
-    const r = Math.sqrt(0.033 ** 2 - (i * 0.011) ** 2);
-    b.box(0.345, 0.79, 0.344 + 0.011 * i, r * 2, 0.002, 0.003, steel, M.Steel);
+  // Shallow pressed falls on both sides of the waste. The jet lands on
+  // steel with a clear path to the strainer on its left.
+  for (const [lo, hi] of [[.109, basin.drainX], [basin.drainX, .606]] as const) {
+    b.quad([lo, bottom(lo), .254], [lo, bottom(lo), .562], [hi, bottom(hi), .562],
+      [hi, bottom(hi), .254], brushed, M.Steel);
   }
-  for (const z of [0.413, 0.635]) b.rod([0.025, 0.98, z], [0.687, 0.98, z], 0.005, steel);
-  for (const x of [0.031, 0.682])
-    for (const z of [0.413, 0.635]) b.rod([x, 0.95, z], [x, 0.986, z], 0.007, 0x303130, M.Enamel, 7);
-  for (const x of [0.337, 0.21, 0.47]) {
-    b.lathe(
-      [x, 0.939, 0.119],
-      [x, 0.963, 0.119],
-      [
-        [0, 0.033],
-        [0.41, 0.033],
-        [0.58, 0.026],
-        [1, 0.021],
-      ],
-      steel,
-      M.Steel,
-      16,
-    );
+  strainer(b);
+  mixer(b);
+  utensilCrock(b);
+
+  // The roll-up rack rests across both lips, clear of the stream.
+  for (const z of [.181, .634]) {
+    b.box(.589, .962, z, .161, .019, .025, 0x303433, M.Enamel, .004);
+    b.box(.589, .969, z, .144, .005, .012, 0x586365, M.Enamel);
+  }
+  for (let i = 0; i < 7; i++) {
+    const x = .526 + i * .021;
+    b.rod([x, .965, .18], [x, .965, .635], .0046, steel, M.Steel, 10);
+  }
+}
+
+// A thrown stoneware crock on the laminate, just behind the draining rack.
+function utensilCrock(b: Mesh) {
+  const x = .677, z = .095;
+  const steel = 0xcac9b9, slip = 0xd5b98d;
+  b.rod([x, .939, z], [x, .945, z], .046, 0xa58164, M.Enamel, 24);
+  b.lathe([x, .943, z], [x, 1.083, z], [
+    [0, .046], [.033, .052], [.082, .055], [.87, .053], [.946, .056],
+    [.986, .055], [1, .053], [1, .05], [.978, .047], [.91, .047],
+  ], 0xa54c2f, M.Enamel, 28);
+  b.lathe([x, .953, z], [x, 1.071, z], [[1, .047], [0, .048], [0, 0]], 0x56291b, M.Enamel, 24);
+  for (const [y, r, h] of [[1.057, .0538, .0036], [1.052, .0538, .0012], [.966, .0554, .002]] as const)
+    b.lathe([x, y, z], [x, y + h, z], [[0, r], [1, r]], slip, M.Enamel, 28);
+
+  // Both bowls follow the angle of their handles. A flared oval and
+  // changing normals catch a crescent of light inside the concavity.
+  function spoon(heel: Vec, center: Vec, turn: number, wood: boolean) {
+    const axis = unit(sub(center, heel)), side = unit(cross(axis, [Math.sin(turn), .14, Math.cos(turn)]));
+    const face = cross(side, axis);
+    const color = wood ? 0x8b4827 : steel, mat = wood ? M.Wood : M.Steel;
+    const rx = wood ? .021 : .0165, ry = rx * 1.48;
+    b.lathe(heel, add(center, add(scale(axis, -ry * .91), scale(face, .006))),
+      [[0, .0062], [.35, .0061], [.87, .0045], [1, .0054]], color, mat, 9);
+    const pt = (r: number, i: number) => {
+      const angle = i * Math.PI / 10;
+      const u = r * Math.cos(angle), v = r * Math.sin(angle);
+      const p = add(center, add(scale(side, rx * u * (1 + .14 * v)), scale(axis, ry * v)));
+      const normal = unit(sub(face, add(scale(side, u * .014 / rx), scale(axis, v * .014 / ry))));
+      return { p: add(p, scale(face, .007 * r * r)), normal };
+    };
+    for (let i = 0; i < 20; i++) {
+      for (let j = 0; j < 4; j++) {
+        const a = pt(j / 4, i), d = pt(j / 4, i + 1);
+        const c = pt((j + 1) / 4, i + 1), e = pt((j + 1) / 4, i);
+        b.quad(a.p, e.p, c.p, d.p, color, mat, b.fx, undefined, [a.normal, e.normal, c.normal, d.normal]);
+      }
+    }
+    if (wood) b.wire(Array.from({ length: 21 }, (_, i) => pt(1, i).p), .0015, 0x985732, mat, 5);
+  }
+  spoon([.689, .953, .098], [.624, 1.197, .088], -.49, true);
+  spoon([.658, .953, .081], [.669, 1.166, .148], .56, false);
+  // A pair of chopsticks of slightly different lengths rests at the back.
+  for (const i of [0, 1]) {
+    const end: Vec = [.692 + .026 * i, 1.228 + .008 * i, .044 + .01 * i];
+    b.lathe([.681 + .005 * i, .953, .098], end,
+      [[0, .002], [.91, .0038], [.995, .004], [1, .003], [1, 0]], 0x562c1c, M.Wood, 7);
+  }
+  const tines: Vec = [.723, 1.164, .119];
+  b.lathe([.667, .953, .095], tines,
+    [[0, .006], [.72, .004], [.921, .004], [.989, .01], [1, .01], [1, 0]], steel, M.Steel, 11);
+  for (let i = 0; i < 4; i++) {
+    const xx = tines[0] + (i - 1.5) * .0049;
+    b.lathe([xx, tines[1] - .005, tines[2]], [xx + .012, 1.208, .127],
+      [[0, .00185], [.82, .00124], [1, .00048]], steel, M.Steel, 6);
+  }
+}
+
+function strainer(b: Mesh) {
+  const { drainX: x, drainZ: z, floor: y } = basin;
+  const steel = 0xbfb8a4;
+  b.lathe([x, y - .001, z], [x, y + .0024, z],
+    [[0, .051], [.85, .048], [1, .045], [1, .04], [.2, .034]],
+    steel, M.Steel, 32);
+  b.rod([x, y, z], [x, y + .0007, z], .0375, 0x0c1314, M.Enamel, 28);
+  b.lathe([x, y + .0008, z], [x, y + .0027, z],
+    [[0, .035], [.79, .034], [.81, .031], [0, .03]], 0x8c928a, M.Steel, 32);
+  const point = (r: number, a: number): Vec =>
+    [x + r * Math.cos(a), y + .0013 + r * .035, z + r * Math.sin(a)];
+  for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8;
+    b.quad(point(.012, a + .131), point(.032, a + .084), point(.032, a - .084),
+      point(.012, a - .131), steel, M.Steel);
+  }
+  b.lathe([x, y, z], [x, y + .007, z],
+    [[0, .016], [.49, .014], [.49, .007], [.86, .006], [1, .005], [1, 0]],
+    steel, M.Steel, 16);
+  b.box(x, y + .0071, z, .006, .00025, .0014, 0x31271e, M.Enamel);
+}
+
+function mixer(b: Mesh) {
+  const { x, z, hot, cold, back, nozzle } = basin;
+  const chrome = 0xbcb9ac, gasket = 0x262724, brass = 0xad895b;
+  for (const q of [hot, cold, x]) {
+    b.rod([q, .939, back], [q, .943, back], .033, gasket, M.Enamel, 16);
+    b.lathe([q, .942, back], [q, 1.014, back],
+      [[0, .033], [.067, .033], [.108, .031], [.13, .025], [.2, .023],
+        [.33, .021], [.8, .019], [.87, .021], [.95, .021], [1, .018], [1, .014]],
+      chrome, M.Steel, 18);
+    b.rod([q, 1.012, back], [q, 1.017, back], .016, gasket, M.Enamel, 14);
+    if (q === x) continue;
+    // The porcelain grip pivots about the cartridge. An engraved H/C
+    // remains legible from above even when the circuit is dimmed.
+    const dir = q === hot ? -1 : 1;
+    const fx = q === hot ? Fx.TapHot : Fx.TapCold;
+    b.lathe([q, 1.016, back], [q, 1.048, back],
+      [[0, .019], [.14, .021], [.83, .021], [.95, .019], [1, .015], [1, .012]],
+      chrome, M.Steel, 18, fx);
+    b.rod([q, 1.046, back], [q, 1.049, back], .0128,
+      q === hot ? 0xb63420 : 0x1e5476, M.Enamel, 16, fx);
+    const enamel = 0xf3e7c9;
+    if (q === hot) {
+      for (const sign of [-1, 1])
+        b.box(q + sign * .004, 1.0493, back, .002, .00065, .013, enamel, M.Enamel, 0, fx);
+      b.box(q, 1.0493, back, .006, .00065, .002, enamel, M.Enamel, 0, fx);
+    } else {
+      const pt = (a: number, r: number): Vec => [q + Math.cos(a) * r, 1.0496, back + Math.sin(a) * r];
+      for (let i = 0; i < 9; i++) {
+        const a = .66 + .55 * i;
+        b.quad(pt(a, .0051), pt(a + .55, .0051), pt(a + .55, .0072), pt(a, .0072), enamel, M.Enamel, fx);
+      }
+    }
+    const stem = (length: number): Vec => [q + dir * length, 1.031 + .106 * length, back];
+    b.lathe(stem(.016), stem(.041),
+      [[0, .009], [.55, .007], [.79, .011], [1, .011]], brass, M.Steel, 12, fx);
+    b.lathe(stem(.039), stem(.093),
+      [[0, .0095], [.22, .0105], [.67, .013], [.84, .013], [.97, .01], [1, .006]],
+      enamel, M.Enamel, 12, fx);
+    b.rod(stem(.091), stem(.094), .0067, brass, M.Steel, 10, fx);
+  }
+  const neck: Vec[] = [[x, 1.015, back]];
+  for (let i = 0; i <= 16; i++) {
+    const a = Math.PI * i / 16;
+    neck.push([x, 1.191 + .136 * Math.sin(a), back + (z - back) * (.5 - .5 * Math.cos(a))]);
+  }
+  b.wire(neck, .0136, chrome, M.Steel, 16);
+  b.rod([x, 1.016, back], [x, 1.021, back], .0167, brass, M.Steel, 18);
+  // Threaded end cap, gasket and recessed diffuser.
+  b.rod([x, 1.191, z], [x, 1.199, z], .0144, gasket, M.Enamel, 18);
+  b.lathe([x, 1.197, z], [x, nozzle, z],
+    [[0, .014], [.13, .018], [.22, .018], [.26, .0174], [.32, .018],
+      [.81, .018], [.98, .0165], [1, .012], [.91, .011]], chrome, M.Steel, 22);
+  b.rod([x, nozzle + .0015, z], [x, nozzle + .003, z], .0111, 0x3c3931, M.Steel, 16);
+  for (let i = -3; i <= 3; i++) {
+    const r = Math.sqrt(.0105 ** 2 - (.003 * i) ** 2);
+    b.box(x + i * .003, nozzle + .0011, z, .0007, .0006, r * 2, chrome, M.Steel);
   }
 }
 

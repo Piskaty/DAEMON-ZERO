@@ -50,8 +50,10 @@ float shortShadow(float z,vec2 gradient){
 }
 `;
 
-// Depth in both paths is affine in 1/z. Project the height difference
-// directly into a slice, without reconstructing twelve view positions.
+// Local ground-truth ambient occlusion (GTAO). Depth stores reciprocal
+// view distance. In these coordinates the tangent plane is affine, so
+// the two horizon searches can share their gradient with contact rays.
+export const gtaoRadius = .128;
 export const horizonAO = `
 uniform vec2 skyAxis;
 float invDistance(vec2 st){
@@ -59,45 +61,90 @@ float invDistance(vec2 st){
  return depthIsInvZ?d:(1.000175-d)/.0345;
 }
 ${microShadows}
-vec2 horizon(vec2 axis,float radius,float center,float z){
- vec2 high=vec2(0.);
- float scale=lensHeight*z;
- for(int j=0;j<3;j++){
-   float stepPx=j==0?2.:j==1?max(4.,radius*.36):radius;
-   vec2 offset=round(axis*stepPx*.5)*2.;
-   vec2 delta=offset*invScene;
-   vec2 diff=vec2(invDistance(uv+delta),invDistance(uv-delta))-center;
-   // Opposing slopes cancel on a plane, even at grazing incidence.
-   // Allow one R16F quantization interval before raising the horizon.
-   vec2 reach=abs(diff)*z*z;
-   vec2 weight=1.-smoothstep(vec2(.027),vec2(.09),reach);
-   float tangent=clamp(.5*(diff.x-diff.y),-min(abs(diff.x),abs(diff.y)),min(abs(diff.x),abs(diff.y)));
-   vec2 rise=max(vec2(0.),diff-vec2(tangent,-tangent)-center*.0008);
-   rise=max(vec2(0.),rise*(scale*inversesqrt(dot(offset,offset)))-.065);
-   high=max(high,weight*rise*inversesqrt(1.+rise*rise));
- }
- return high;
+// Select the nearer continuation of the receiver at depth discontinuities.
+// The buffer can be either full-res D24 or half-res R16F.
+vec2 planeGradient(float center){
+ vec2 x=vec2(2.*invScene.x,0.),y=vec2(0.,2.*invScene.y);
+ vec2 a=vec2(invDistance(uv+x),invDistance(uv+y))-center;
+ vec2 b=center-vec2(invDistance(uv-x),invDistance(uv-y));
+ vec2 near=mix(a,b,lessThan(abs(b),abs(a)));
+ // Opposite neighbours on a smooth surface cancel the R16F quantisation
+ // error at the centre, especially when looking along the floor.
+ return mix(.5*(a+b),near,smoothstep(.0012,.004,abs(a-b)/center));
+}
+vec2 fastAngle(vec2 c){
+ vec2 x=abs(c);
+ vec2 a=(1.57079633-.156583*x)*sqrt(max(vec2(0.),1.-x));
+ return mix(a,3.14159265-a,lessThan(c,vec2(0.)));
+}
+// Project both directions of the slice into the true view plane. The
+// horizon cosine is relative to the eye ray, even on an ultrawide lens.
+// The squared-distance falloff rejects a distant wall behind the subject.
+vec2 horizonPair(vec2 axis,float pixels,float z,vec2 oblique,vec2 base,vec2 slope){
+ vec2 texels=2.*round(axis*(pixels*.5));
+ vec2 delta=texels*invScene;
+ vec2 sampleZ=vec2(invDistance(uv+delta),invDistance(uv-delta))*z;
+ // Evaluate the angle on the requested azimuth, correcting a snapped
+ // sample by its signed distance from the local receiver plane.
+ float shift=dot(texels-axis*pixels,slope);
+ vec2 lift=sampleZ-1.-vec2(shift,-shift);
+ float span=pixels/lensHeight;
+ vec2 x=lift*oblique.y+vec2(1.,-1.)*span*oblique.x;
+ vec2 len2=x*x+span*span*(1.-oblique.x*oblique.x);
+ vec2 distance2=len2*(z*z)/max(vec2(.0001),sampleZ*sampleZ);
+ vec2 fall=1.-smoothstep(.0007,${gtaoRadius*gtaoRadius},distance2);
+ vec2 c=(x-.00094)*inversesqrt(max(vec2(.0000001),len2));
+ return max(vec2(0.),c-base)*fall;
+}
+vec2 sliceAO(vec2 axis,float radius,float z,vec3 normal,vec3 eyeDir,float rayLength,vec2 slope){
+ float az=dot(axis,eyeDir.xy);
+ float nV=max(.0001,dot(normal,eyeDir));
+ float nT=(dot(normal.xy,axis)-az*nV)*inversesqrt(max(.001,1.-az*az));
+ float projected=length(vec2(nV,nT));
+ vec2 sine=vec2(nT,-nT)/projected;
+ vec2 base=-sine;
+ vec2 oblique=vec2(az,rayLength);
+ vec2 a=horizonPair(axis,2.8,z,oblique,base,slope);
+ vec2 b=horizonPair(axis,max(4.5,.329*radius),z,oblique,base,slope);
+ vec2 c=horizonPair(axis,radius,z,oblique,base,slope);
+ // A single high horizon from a whisker or an antenna shouldn't cast
+ // the shadow of a solid wall. Weight a second hit in the same sector.
+ vec2 peak=max(a,max(b,c));
+ vec2 second=max(min(a,b),min(c,max(a,b)));
+ vec2 rise=mix(peak,second,.34);
+ if(max(rise.x,rise.y)<.035)return vec2(0.);
+ // Closed integral of cos(h-gamma)*sin(h) over the blocked arcs,
+ // from the horizon h to the normal's tangent gamma + pi/2. Subtract
+ // from the flat-plane integral to avoid darkening sloping surfaces.
+ vec2 h=min(vec2(1.),base+rise);
+ vec2 arc=fastAngle(base)-fastAngle(h);
+ vec2 tangent=sqrt(max(vec2(0.),1.-h*h));
+ return .5*max(vec2(0.),h*h*nV+vec2(nT,-nT)*(arc+h*tangent));
 }
 float obscurance(){
  if(lensHeight==0.)return 0.;
  float center=invDistance(uv);
- vec2 gradient=vec2(dFdx(center),dFdy(center));
- float z=1./max(.0001,center);
- if(z>7.)return 0.;
+ if(center<.142857)return 0.;
+ float z=1./center;
+ vec2 gradient=planeGradient(center);
+ vec2 q=(2.*uv-1.-sampleOffset)/lens;
+ vec3 toEye=vec3(-q,1.);
+ float rayLength=length(toEye);
+ vec3 eyeDir=toEye/rayLength;
+ vec2 slope=.5*lensHeight*z*gradient;
+ vec3 normal=normalize(vec3(-slope,1.-dot(q,slope)));
  float ign=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
  float phi=ign*1.57079633;
  vec2 a=vec2(cos(phi),sin(phi)),b=vec2(-a.y,a.x);
- float radius=clamp(lensHeight*center*.043,6.,34.);
- vec2 x=horizon(a,radius,center,z);
- vec2 y=horizon(b,radius,center,z);
- // First moment of the unblocked hemisphere, projected on the sky key.
- vec3 bent=normalize(vec3(a*(x.y-x.x)+b*(y.y-y.x),2.));
- float shade=dot(x+y,vec2(.205));
- float cavity=min(.53,shade*(1.-.48*dot(bent.xy,skyAxis)));
- // Store joint visibility in the existing alpha. Both terms see the
- // same receiver depth in the cross-bilateral resolve.
+ float radius=clamp(lensHeight*center*.085,7.,57.);
+ vec2 x=sliceAO(a,radius,z,normal,eyeDir,rayLength,.5*z*gradient);
+ vec2 y=sliceAO(b,radius,z,normal,eyeDir,rayLength,.5*z*gradient);
+ // The first directional moment weights occlusion towards the window.
+ vec2 bent=a*(x.y-x.x)+b*(y.y-y.x);
+ float shade=dot(x+y,vec2(.66))-.16*dot(bent,skyAxis);
+ float cavity=clamp(shade,0.,.77);
  float contact=shortShadow(z,gradient);
- return cavity+(1.-cavity)*.226*contact;
+ return cavity+(1.-cavity)*.26*contact;
 }
 `;
 
@@ -107,7 +154,7 @@ export const crossBilateral = `
 float contactAt(vec2 st,float center,float slope){
  if(center<.1428)return 0.;
  // Positive weights let flat receivers skip the entire depth gather.
- float linearAO=textureLod(glow,st,0.).a;
+ float linearAO=textureLod(glow,st,slope<center*.002?.84:0.).a;
  if(linearAO<.002)return 0.;
  float tolerance=center*(.004+.008*center);
  if(slope<.42*tolerance)return linearAO;

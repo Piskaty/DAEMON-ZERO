@@ -50,7 +50,9 @@ export class WindowProjection {
 // anything crossing a boundary are always submitted in the middle.
 export const galleyBox = [-4.25, -0.25, -3.25, -1.6, 3.25, 3.25] as const;
 export const studioBox = [0.61, -0.25, -3.25, 4.25, 3.25, 3.25] as const;
-export type Sector = typeof galleyBox | typeof studioBox;
+// Includes raised ears, extended whiskers and the full tail sweep.
+export const catBox = [-.61, .325, -2.943, .168, 1.029, -2.361] as const;
+export type Sector = readonly [number, number, number, number, number, number];
 
 // Test the support vertex of the box against the near and side planes. A guard
 // band accommodates jitter, the near plane and roundoff in the shader.

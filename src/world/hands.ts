@@ -4,7 +4,8 @@ import { add, cross, dot, scale, sub, unit, type Vec } from './space';
 type Section = [number, number, number, number, number?];
 // Parallel-transport the section frame between knuckles. Elliptical sections
 // let the broad metacarpals blend into a much flatter wrist.
-function loft(b: Mesh, sections: Section[], color: number, sides = 14, axis: Vec = [0, 1, 0], finger = 0) {
+export function loft(b: Mesh, sections: Section[], color: number, sides = 14, axis: Vec = [0, 1, 0], finger = 0,
+  pressure?: readonly number[]) {
   const points = sections.map(([x, y, z]) => [x, y, z] as Vec);
   // For the finger joints the UV pair stores the digit and the distance
   // along its centreline, so a grip can close from index to little finger.
@@ -17,8 +18,10 @@ function loft(b: Mesh, sections: Section[], color: number, sides = 14, axis: Vec
     axis = unit(sub(axis, scale(tangent, dot(tangent, axis))));
     const side = cross(tangent, axis);
     const [, , , h, w = h] = sections[i]!;
-    const slope =
-      (sections[next]![3] - sections[last]![3]) / Math.hypot(...sub(points[next]!, points[last]!));
+    const length = Math.hypot(...sub(points[next]!, points[last]!));
+    const heightSlope = (sections[next]![3] - sections[last]![3]) / length;
+    const widthSlope = ((sections[next]![4] ?? sections[next]![3]) -
+      (sections[last]![4] ?? sections[last]![3])) / length;
     const rim: Vec[] = [],
       dirs: Vec[] = [];
     for (let j = 0; j < sides; j++) {
@@ -26,8 +29,11 @@ function loft(b: Mesh, sections: Section[], color: number, sides = 14, axis: Vec
         u = Math.cos(a),
         v = Math.sin(a);
       rim.push(add(p, add(scale(axis, h * u), scale(side, w * v))));
+      const slope = heightSlope * u * u + widthSlope * v * v * h / w;
       dirs.push(unit(add(add(scale(axis, u), scale(side, (v * h) / w)), scale(tangent, -slope))));
     }
+    // On the shutter release a short motion transfers from pad to nail.
+    const uv = finger ? [finger, pressure?.[i - 1] ?? i - 1, finger, pressure?.[i] ?? i] : undefined;
     if (i)
       for (let j = 0; j < sides; j++) {
         const k = (j + 1) % sides;
@@ -39,7 +45,7 @@ function loft(b: Mesh, sections: Section[], color: number, sides = 14, axis: Vec
           color,
           M.Skin,
           b.fx,
-          finger ? [finger, i - 1, finger, i] : undefined,
+          uv,
           [normals[j]!, normals[k]!, dirs[k]!, dirs[j]!],
         );
       }
@@ -60,7 +66,9 @@ export function hand(b: Mesh, pot: boolean) {
       [0.121, 0.064, -0.012, 0.03, 0.012],
       [0.123, 0.062, 0.003, 0.041, 0.018],
       [0.122, 0.061, 0.022, 0.042, 0.021],
-      [0.128, 0.058, 0.041, 0.038, 0.023],
+      [0.125, 0.059, 0.033, 0.041, 0.021],
+      [0.128, 0.058, 0.041, 0.038, 0.022],
+      [0.132, 0.056, 0.052, 0.034, 0.021],
       [0.137, 0.054, 0.062, 0.031, 0.023],
       [0.14, 0.051, 0.081, 0.029, 0.022],
       [0.145, 0.05, 0.101, 0.031, 0.023],
@@ -69,22 +77,24 @@ export function hand(b: Mesh, pot: boolean) {
     20,
   );
   for (let i = 0; i < 4; i++) {
-    const y = 0.091 - i * 0.019,
-      r = 0.0102 - i * 0.00047;
-    const x = 0.074 + (pot ? -0.005 : 0) + (i === 3 ? 0.008 : 0);
-    const z = pot ? -0.009 : 0;
+    const y = 0.091 - i * 0.0189,
+      r = [0.0102, 0.0105, 0.0096, 0.0085][i]!;
+    const x = 0.074 + (pot ? -0.005 : 0) + [0.002, -0.002, 0.002, 0.009][i]!;
+    const z = (pot ? -0.009 : 0) + [0.001, -0.003, -0.001, 0.004][i]!;
     loft(
       b,
       [
-        [0.126, y, 0.014, r],
+        [0.126, y, 0.019, r * 0.89],
+        [0.128, y, 0.006, r * 1.06, r * 1.23],
+        [0.126, y, -0.004, r * 1.16, r * 1.32],
         [0.122, y, -0.009, r * 1.14],
         [0.117, y, -0.021 + z, r],
         [0.11, y, -0.03 + z, r * 1.09],
         [0.101, y, -0.032 + z, r],
         [0.086, y, -0.029 + z, r * 0.93],
         [x + 0.003, y, -0.02 + z, r],
-        [x, y, -0.008 + z, r * 0.93],
-        [x + 0.001, y + 0.001, 0.005, r * 0.89],
+        [x, y, -0.008 + z, r * 0.89],
+        [x + 0.001, y + 0.001, 0.005, r * 0.89, r * 0.96],
         [x + 0.005, y + 0.002, 0.011, r * 0.71],
         [x + 0.009, y + 0.002, 0.013, 0.0001],
       ],
@@ -140,9 +150,13 @@ export function hand(b: Mesh, pot: boolean) {
       5,
     );
   }
-  // Sleeve rings are skinned along a curved wrist-to-elbow centreline in
-  // every pass. z encodes distance along the forearm, independent of reach.
-  b.fx = pot ? Fx.PourSleeve : Fx.Sleeve;
+  cuff(b, pot ? Fx.PourSleeve : Fx.Sleeve);
+}
+
+// Sleeve rings are skinned along a curved wrist-to-elbow centreline in
+// every pass. z encodes distance along the forearm, independent of reach.
+export function cuff(b: Mesh, group: Fx) {
+  b.fx = group;
   b.at([0, 0, 0]);
   const sleeve = (rings: [number, number][], color: number) =>
     b.lathe([0, 0, 0], [0, 0, 1], rings, color, M.Cloth, 20);
@@ -180,8 +194,13 @@ export function hand(b: Mesh, pot: boolean) {
       [0.411, 0.063],
       [0.443, 0.062],
       [0.47, 0.07],
-      [0.656, 0.076],
-      [0.82, 0.073],
+      [0.54, 0.074],
+      [0.586, 0.07],
+      [0.629, 0.064],
+      [0.656, 0.074],
+      [0.692, 0.077],
+      [0.74, 0.071],
+      [0.82, 0.074],
       [1, 0.084],
     ],
     0x345551,

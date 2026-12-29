@@ -1,3 +1,4 @@
+import { firstSwitch } from './keyLayout';
 import { galleyBox, studioBox } from './visibility';
 import { bakeContacts } from './contacts';
 import { tileBytes } from './detailMaps';
@@ -10,15 +11,15 @@ import { room, glass } from './room';
 import { workstation } from './desk';
 import { furnishings, translucent } from './interior';
 import { city } from './city';
-import { bakeVolume, decodeVolume, encodeVolume } from './irradiance';
+import { bakeVolume, contactLayout, decodeVolume, encodeVolume, probeLayout } from './irradiance';
 import { makeMaterials } from './materials';
+import type { ScenePacket } from './sceneTransfer';
 
 // Adjacent facets often share every attribute. Intern the final GPU words,
 // so hard edges, UV seams and independently moving parts stay distinct.
 // Remap all camera ranges together, keeping triangle and blend order intact.
-function weld(vertices: ArrayBuffer, indices: Uint32Array) {
+function weld(vertices: ArrayBuffer, indices: Uint32Array, count: number) {
   const words = new Uint32Array(vertices);
-  const count = words.length / 7;
   const remap = new Uint32Array(count);
   const slots = new Uint32Array(2 ** Math.ceil(Math.log2(count * 1.5)));
   const mask = slots.length - 1;
@@ -57,122 +58,153 @@ function weld(vertices: ArrayBuffer, indices: Uint32Array) {
   return vertices.slice(0, used * 28);
 }
 
-// Quad corners use 28 bytes. Preserve float precision for positions and
-// decal coordinates, pack normal, material, sRGB and animation into 8 bytes.
-function pack(mesh: Mesh, interior: number, horizon: number, sky: number) {
-  const { data, closed } = mesh;
-  const count = data.length / stride;
-  const vertices = new ArrayBuffer(count * 28),
-    indices = new Uint32Array(count * 1.5);
-  const f = new Float32Array(vertices),
-    b = new Uint8Array(vertices);
-  for (let i = 0; i < count; i++) {
-    const s = i * stride,
-      t = i * 7;
-    for (let k = 0; k < 3; k++) {
-      f[t + k] = data[s + k]!;
-      b[t * 4 + 12 + k] = Math.round(data[s + k + 3]! * 127);
-      b[t * 4 + 24 + k] = Math.round(data[s + k + 8]! * 255);
+// A valid production light bake removes the need to hold the entire
+// uncompressed mesh. Consume full-precision chunks before reusing them,
+// saving seven packed words per vertex and two visibility flags per quad.
+class Geometry {
+  private capacity = 180_000;
+  private vertices = new ArrayBuffer(this.capacity * 4 * 28);
+  private sides = new Int8Array(this.capacity);
+  private mirror = new Uint8Array(this.capacity);
+  private reflected = 0;
+  private count = 0;
+
+  append(data: Float64Array, inside: boolean) {
+    const interior = inside ? data.length : 0;
+    const count = data.length / stride;
+    if (this.count + count / 4 > this.capacity) {
+      this.capacity = Math.max(this.capacity * 2, this.count + count / 4);
+      const vertices = new ArrayBuffer(this.capacity * 4 * 28);
+      new Uint8Array(vertices).set(new Uint8Array(this.vertices));
+      this.vertices = vertices;
+      const sides = new Int8Array(this.capacity), mirror = new Uint8Array(this.capacity);
+      sides.set(this.sides);
+      mirror.set(this.mirror);
+      this.sides = sides;
+      this.mirror = mirror;
     }
-    b[t * 4 + 15] = data[s + 11]!;
-    f[t + 4] = data[s + 6]!;
-    f[t + 5] = data[s + 7]!;
-    b[t * 4 + 27] = data[s + 12]!;
-  }
-  // Stable partition within each opaque range. Preserve the vertex order
-  // and every original index offset used by the shadow and reflection passes.
-  let cursor = 0;
-  function emit(q: number) {
-    const i = q * 4;
-    indices[cursor++] = i;
-    indices[cursor++] = i + 1;
-    indices[cursor++] = i + 2;
-    indices[cursor++] = i;
-    indices[cursor++] = i + 2;
-    indices[cursor++] = i + 3;
-  }
-  function partition(begin: number, end: number) {
-    const first = begin / (4 * stride), last = end / (4 * stride);
-    for (let q = first; q < last; q++) if (closed[q]) emit(q);
-    const split = cursor;
-    for (let q = first; q < last; q++) if (!closed[q]) emit(q);
-    return split;
-  }
-  // Group only static quads wholly inside a sector. Shadows and reflected
-  // views still address the entire room, independently of camera culling.
-  const sides = new Int8Array(interior / (4 * stride));
-  for (let q = 0; q < sides.length; q++) {
-    const start = q * 4 * stride;
-    if (data[start + 12] !== Fx.None) continue;
-    const left = data[start]! < 0;
-    const box = left ? galleyBox : studioBox;
-    let j = start;
-    for (; j < start + 4 * stride; j += stride) {
-      if (data[j]! < box[0] || data[j]! > box[3] || data[j + 1]! < box[1] || data[j + 1]! > box[4] ||
-          data[j + 2]! < box[2] || data[j + 2]! > box[5]) break;
+    const f = new Float32Array(this.vertices),
+      b = new Uint8Array(this.vertices);
+    for (let i = 0; i < count; i++) {
+      const s = i * stride,
+        t = (this.count * 4 + i) * 7;
+      for (let k = 0; k < 3; k++) {
+        f[t + k] = data[s + k]!;
+        b[t * 4 + 12 + k] = Math.round(data[s + k + 3]! * 127);
+        b[t * 4 + 24 + k] = Math.round(data[s + k + 8]! * 255);
+      }
+      b[t * 4 + 15] = data[s + 11]!;
+      f[t + 4] = data[s + 6]!;
+      f[t + 5] = data[s + 7]!;
+      b[t * 4 + 27] = data[s + 12]!;
     }
-    if (j === start + 4 * stride) sides[q] = left ? -1 : 1;
-  }
-  function sector(covered: boolean, side: number) {
-    for (let q = 0; q < sides.length; q++) if (closed[q] === covered && sides[q] === side) emit(q);
-    return cursor;
-  }
-  const leftSolid = sector(true, -1), rightSolid = sector(true, 0), roomSplit = sector(true, 1);
-  const leftSheet = sector(false, -1), rightSheet = sector(false, 0);
-  sector(false, 1);
-  const sectors = { leftSolid, rightSolid, leftSheet, rightSheet };
-  const citySplit = partition(interior, horizon);
-  const railSplit = partition(horizon, sky);
-  for (let q = sky / (4 * stride); q < count / 4; q++) emit(q);
-  // Secondary views reuse vertex storage. Skip sub-pixel fittings in
-  // reflections, but keep emissive faces regardless of their footprint.
-  // Partition closed solids first so mirror cameras can cull backfaces with CW winding.
-  // Allocate just once. Partition the two ranges from opposite ends.
-  const coarse = new Uint32Array(interior / stride * 1.5);
-  let sealed = 0, open = coarse.length;
-  for (let i = 0; i < interior; i += 4 * stride) {
-    const material = data[i + 11]!;
-    if (material !== M.Light && material !== M.Sign && material !== M.Tube) {
-      const a = i + 2 * stride;
-      const extent =
-        (data[i]! - data[a]!) ** 2 + (data[i + 1]! - data[a + 1]!) ** 2 + (data[i + 2]! - data[a + 2]!) ** 2;
-      if (extent < 0.036 ** 2 && !(material === M.Fur && data[i + 12]! <= Fx.CatEar)) continue;
+    // Record sector and reflected-view membership before recycling the
+    // full-precision positions. Float32 rounding could move a face across
+    // the boundary or change a sub-pixel fitting's reflection cutoff.
+    for (let q = 0; q < interior / (4 * stride); q++) {
+      const start = q * 4 * stride;
+      // Key travel is vertical. The duvet only pulls towards the headboard,
+      // so anything inside the galley at rest remains inside it under load.
+      const fx = data[start + 12]!;
+      if (fx !== Fx.None && fx !== Fx.Blanket && fx < firstSwitch) continue;
+      const left = data[start]! < 0;
+      const box = left ? galleyBox : studioBox;
+      let j = start;
+      for (; j < start + 4 * stride; j += stride) {
+        if (data[j]! < box[0] || data[j]! > box[3] || data[j + 1]! < box[1] || data[j + 1]! > box[4] ||
+            data[j + 2]! < box[2] || data[j + 2]! > box[5]) break;
+      }
+      if (j === start + 4 * stride) this.sides[this.count + q] = left ? -1 : 1;
     }
-    const q = i / (4 * stride);
-    const v = q * 4;
-    let j = closed[q] ? sealed : (open -= 6);
-    if (closed[q]) sealed += 6;
-    coarse[j++] = v;
-    coarse[j++] = v + 1;
-    coarse[j++] = v + 2;
-    coarse[j++] = v;
-    coarse[j++] = v + 2;
-    coarse[j] = v + 3;
+    for (let i = 0; i < interior; i += 4 * stride) {
+      const material = data[i + 11]!;
+      if (material !== M.Light && material !== M.Sign && material !== M.Tube) {
+        const a = i + 2 * stride;
+        const extent =
+          (data[i]! - data[a]!) ** 2 + (data[i + 1]! - data[a + 1]!) ** 2 + (data[i + 2]! - data[a + 2]!) ** 2;
+        // The lids close openings in the head. Narrow cloth panels turn
+        // over the mattress lip and seal the folds in the reflected cover.
+        if (extent < 0.036 ** 2 && data[i + 12] !== Fx.CatEye && data[i + 12] !== Fx.Blanket) {
+          if (material !== M.Fur || data[i + 12]! > Fx.CatEar) continue;
+          // Keep the entire animated coat silhouette in planar reflections.
+          // Only the tiny groom cards repeat both UVs at their pointed tip.
+          if (data[a + 6] === data[a + stride + 6] && data[a + 7] === data[a + stride + 7]) continue;
+        }
+      }
+      const q = i / (4 * stride);
+      this.mirror[this.count + q] = 1;
+      this.reflected++;
+    }
+    this.count += count / 4;
   }
-  const coarseSplit = indices.length + sealed;
-  const combined = new Uint32Array(coarseSplit + coarse.length - open);
-  combined.set(indices);
-  combined.set(coarse.subarray(0, sealed), indices.length);
-  // Preserve decal order for coincident faces.
-  for (let i = coarse.length - 6, j = coarseSplit; i >= open; i -= 6)
-    for (let k = 0; k < 6; k++) combined[j++] = coarse[i + k]!;
-  return { vertices: weld(vertices, combined), indices: combined, end: indices.length, coarseSplit, roomSplit, citySplit, railSplit, sectors };
+
+  finish(closed: boolean[], interior: number, horizon: number, sky: number) {
+    const { sides, mirror, vertices } = this;
+    const count = this.count * 4, end = this.count * 6;
+    const indices = new Uint32Array(end + this.reflected * 6);
+    // Stable partition within each opaque range. Preserve the vertex order
+    // and every original index offset used by the shadow and reflection passes.
+    let cursor = 0;
+    function emit(q: number) {
+      const i = q * 4;
+      indices[cursor++] = i;
+      indices[cursor++] = i + 1;
+      indices[cursor++] = i + 2;
+      indices[cursor++] = i;
+      indices[cursor++] = i + 2;
+      indices[cursor++] = i + 3;
+    }
+    function partition(begin: number, end: number) {
+      const first = begin / (4 * stride), last = end / (4 * stride);
+      for (let q = first; q < last; q++) if (closed[q]) emit(q);
+      const split = cursor;
+      for (let q = first; q < last; q++) if (!closed[q]) emit(q);
+      return split;
+    }
+    function sector(covered: boolean, side: number) {
+      for (let q = 0; q < interior / (4 * stride); q++) if (closed[q] === covered && sides[q] === side) emit(q);
+      return cursor;
+    }
+    const leftSolid = sector(true, -1), rightSolid = sector(true, 0), roomSplit = sector(true, 1);
+    const leftSheet = sector(false, -1), rightSheet = sector(false, 0);
+    sector(false, 1);
+    const sectors = { leftSolid, rightSolid, leftSheet, rightSheet };
+    const citySplit = partition(interior, horizon);
+    const railSplit = partition(horizon, sky);
+    for (let q = sky / (4 * stride); q < count / 4; q++) emit(q);
+    // Reflected cameras cull solid backfaces, then include all sheets.
+    // Preserve the order of coplanar decals within either partition.
+    for (let q = 0; q < interior / (4 * stride); q++) if (mirror[q] && closed[q]) emit(q);
+    const coarseSplit = cursor;
+    for (let q = 0; q < interior / (4 * stride); q++) if (mirror[q] && !closed[q]) emit(q);
+    return { vertices: weld(vertices, indices, count), indices, end, coarseSplit, roomSplit, citySplit, railSplit, sectors };
+  }
 }
 
-function apartment() {
-  const atlas = new Atlas(false),
-    b = new Mesh(atlas, 110_000);
+function apartment(geometry?: Geometry) {
+  const atlas = new Atlas(false);
+  let inside = true;
+  const b = geometry
+    ? new Mesh(atlas, 2_048, data => geometry.append(data, inside))
+    : new Mesh(atlas, 156_000);
   room(b);
   practicals(b);
   workstation(b);
   furnishings(b);
   details(b);
+  b.flush();
+  inside = false;
   return b;
+}
+
+function prepareGeometry(stream: boolean) {
+  const geometry = new Geometry();
+  return { geometry, mesh: apartment(stream ? geometry : undefined), stream };
 }
 
 // These sweeps depend only on static geometry. The empty spans compress
 // well and decompression runs alongside construction of the apartment.
-const bakeVersion = 1;
+const bakeVersion = 3;
 const volumeOffset = probeBytes + tileBytes + 1;
 export const bakeBytes = volumeOffset + 2 * voxels.x * voxels.y * voxels.z;
 export function bakeApartment() {
@@ -180,31 +212,44 @@ export function bakeApartment() {
   const bytes = new Uint8Array(bakeBytes);
   const data = b.data;
   bytes[volumeOffset - 1] = bakeVersion;
-  const volume = bakeVolume(data, data.length, bytes.subarray(0, probeBytes), 192);
+  const bounce = new Uint8Array(probeBytes);
+  const volume = bakeVolume(data, data.length, bounce, 192, true);
+  encodeVolume(bounce, bytes.subarray(0, probeBytes), probeLayout);
+  encodeVolume(bakeContacts(data, data.length), bytes.subarray(probeBytes, volumeOffset - 1), contactLayout);
   encodeVolume(volume, bytes.subarray(volumeOffset));
-  bytes.set(bakeContacts(data, data.length), probeBytes);
   return bytes;
 }
 
-function assemble(precomputed?: Uint8Array, b = apartment()) {
+function validLighting(data?: Uint8Array) {
+  return data?.length === bakeBytes && data[volumeOffset - 1] === bakeVersion ? data : undefined;
+}
+
+function assemble(baked?: Uint8Array, prepared?: ReturnType<typeof prepareGeometry>) {
+  // A stale or missing file requires the full mesh for the local bake.
+  const { geometry, mesh: b, stream } = prepared && (!prepared.stream || baked)
+    ? prepared : prepareGeometry(!!baked);
   const atlas = b.atlas;
-  const interior = b.data.length;
-  const baked = precomputed?.length === bakeBytes && precomputed[volumeOffset - 1] === bakeVersion
-    ? precomputed : undefined;
-  const bounce = baked ? baked.slice(0, probeBytes) : new Uint8Array(probeBytes);
-  const volume = baked ? decodeVolume(baked.subarray(volumeOffset)) : bakeVolume(b.data, interior, bounce);
-  const contacts = baked ? baked.subarray(probeBytes, probeBytes + tileBytes) : bakeContacts(b.data, interior);
+  const interior = b.length;
+  const bounce = baked ? decodeVolume(baked.subarray(0, probeBytes), probeLayout) : new Uint8Array(probeBytes);
+  const volume = baked ? decodeVolume(baked.subarray(volumeOffset)) : bakeVolume(b.data, interior, bounce, 36, true);
+  const contacts = baked
+    ? decodeVolume(baked.subarray(probeBytes, volumeOffset - 1), contactLayout)
+    : bakeContacts(b.data, interior);
+  // The local bake has finished reading the apartment. Reuse its
+  // storage for the city instead of growing a second full-size copy.
+  if (!stream) b.flush(data => geometry.append(data, true));
   const horizon = city(b),
-    sky = b.data.length;
+    sky = b.length;
   b.box(0, 36, -29, 221, 121, 178, 0xffffff, M.Sky);
-  const exterior = b.data.length;
+  const exterior = b.length;
   glass(b);
   translucent(b);
-  const hall = b.data.length;
+  const hall = b.length;
   landing(b);
+  b.flush(data => geometry.append(data, false));
   const index = (floats: number) => (floats / stride) * 1.5;
   return {
-    ...pack(b, interior, horizon, sky),
+    ...geometry.finish(b.closed, interior, horizon, sky),
     labels: [...atlas.ids.keys()],
     volume,
     bounce,
@@ -224,21 +269,24 @@ function finishScene({ contacts, ...mesh }: ReturnType<typeof assemble>, pixels?
 }
 
 export function buildScene(precomputed?: Uint8Array) {
-  return finishScene(assemble(precomputed));
+  return finishScene(assemble(validLighting(precomputed)));
 }
 
 declare const __APARTMENT_BAKE__: string;
 
+function canReadLighting() {
+  return typeof __APARTMENT_BAKE__ !== 'undefined' && !!__APARTMENT_BAKE__ && typeof DecompressionStream !== 'undefined';
+}
+
 async function readLighting() {
-  if (typeof __APARTMENT_BAKE__ === 'undefined' || !__APARTMENT_BAKE__ || typeof DecompressionStream === 'undefined')
-    return;
+  if (!canReadLighting()) return;
   const controller = new AbortController();
   const limit = setTimeout(() => controller.abort(), 1200);
   try {
     const response = await fetch(import.meta.env.BASE_URL + __APARTMENT_BAKE__, { signal: controller.signal });
     if (!response.ok || !response.body) return;
     const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    return validLighting(new Uint8Array(await new Response(stream).arrayBuffer()));
   } catch {
     // Offline, older browser, or a stale asset. Use the local bake.
     return;
@@ -247,14 +295,21 @@ async function readLighting() {
   }
 }
 
-export async function prepareScene(pixels?: Promise<Uint8Array | undefined>) {
+export async function prepareScene(materials?: { ready: Promise<void>; pixels: Promise<Uint8Array | undefined> }) {
   const lighting = readLighting();
-  const mesh = apartment();
-  const scene = assemble(await lighting, mesh);
-  return finishScene(scene, await pixels);
+  // Starting a nested worker requires the parent to service its event loop.
+  // Yield until either asset is ready so the first geometry pass doesn't
+  // delay the relief maps or wait for a slow lighting download.
+  // If the bake already failed, build the local mesh directly.
+  const stream = canReadLighting() && (!materials || await Promise.race([
+    materials.ready.then(() => true), lighting.then(Boolean),
+  ]));
+  const prepared = prepareGeometry(stream);
+  const scene = assemble(await lighting, prepared);
+  return finishScene(scene, await materials?.pixels);
 }
 
 export type SceneData = ReturnType<typeof buildScene>;
-export function buffers(s: SceneData) {
-  return [s.vertices, s.indices.buffer, s.volume.buffer, s.bounce.buffer, s.materials.buffer];
+export function buffers(s: ScenePacket) {
+  return [s.vertices, s.quadIndices.buffer, s.volume.buffer, s.bounce.buffer, s.materials.buffer];
 }

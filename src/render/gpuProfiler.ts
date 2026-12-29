@@ -39,6 +39,9 @@ export class GpuProfiler {
   constructor(private gl: WebGL2RenderingContext) {}
 
   beginFrame(enabled: boolean) {
+    // The reflection budget needs the actual number of earlier draws even
+    // when F9 is off. Resetting the counter doesn't issue a GL call.
+    this.state.beginFrame();
     if (!enabled) {
       if (this.sample.enabled) {
         this.sample.enabled = false;
@@ -59,7 +62,6 @@ export class GpuProfiler {
     }
     this.measuring = true;
     this.started = performance.now();
-    this.state.beginFrame();
     const s = this.ring[this.frame++ % this.ring.length]!;
     if (!this.timer) return;
     // Revisit a slot only after the full ring. Skip the new measurement if

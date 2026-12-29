@@ -1,4 +1,5 @@
 import { random } from './space';
+import { dropSpread, focusedDrop } from './paneOptics';
 
 // Unwrap both windows into one 10 m strip. No per-frame particle objects.
 // Each moving bead stores position, radius, downward speed, crosswind and
@@ -184,7 +185,9 @@ layout(location=1) in vec2 state;
 out vec2 q;
 flat out float amount;
 void main(){
- q=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;
+ // Keep RGB at the original scale. The extra margin only holds the
+ // light concentrated around the drop, encoded in the free alpha.
+ q=(vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.)*${dropSpread};
  amount=state.y;
  vec2 p=q*body.zw;
  p.x-=state.x*p.y;
@@ -195,11 +198,12 @@ precision highp float;
 in vec2 q;
 flat in float amount;
 out vec4 water;
+${focusedDrop}
 void main(){
  vec2 d=q;
  d.x*=1.24+.24*d.y;
  float cap=max(0.,1.-dot(d,d));
  float wake=max(-amount,0.)*cap;
  float bead=max(amount,0.)*sqrt(cap);
- water=vec4(bead+wake*.26,wake,bead*cap,0.);
+ water=vec4(bead+wake*.26,wake,bead*cap,concentration(q,amount));
 }`;

@@ -1,326 +1,146 @@
 import { catBed, catHead } from './catMotion';
-import { Fx, M, type Mesh } from './mesh';
-import { add, cross, lerp, mix, random, range, scale, sub, unit, type Vec } from './space';
+import { bell, groom, skin, spline, tau, type Sections } from './catSculpt';
+import { face } from './catFace';
+import { Fx, type Mesh } from './mesh';
+import { add, cross, range, scale, sub, unit, type Vec } from './space';
 
-type Point = { p: Vec; u: number; v: number };
-type Surface = (s: number, t: number) => Point;
-const tau = Math.PI * 2;
-const coat = 0xffffff;
-const sq = (x: number) => x * x;
-const bell = (x: number) => Math.exp(-x * x);
-
-// Sample each patch once. Use adjacent positions to follow the changing
-// curvature, including the ridge of the nose and the tucked hind leg.
-function patch(b: Mesh, cols: number, rows: number, surface: Surface, colour = coat, loop = false) {
-  const grid = Array.from({ length: rows + 1 }, (_, j) =>
-    Array.from({ length: cols + 1 }, (_, i) => surface(i / cols, j / rows)),
-  );
-  const normals = grid.map((row, j) =>
-    row.map((_, i) => {
-      const l = i ? i - 1 : loop ? cols - 1 : 0,
-        r = i < cols ? i + 1 : loop ? 1 : cols;
-      let dx = sub(row[r]!.p, row[l]!.p);
-      if (Math.hypot(...dx) < 1e-8) {
-        const nearby = grid[j > 0 ? j - 1 : 1]!;
-        dx = sub(nearby[r]!.p, nearby[l]!.p);
-      }
-      const dy = sub(grid[Math.min(rows, j + 1)]![i]!.p, grid[Math.max(0, j - 1)]![i]!.p);
-      return unit(cross(dx, dy));
-    }),
-  );
-  for (let j = 0; j < rows; j++)
-    for (let i = 0; i < cols; i++) {
-      const a = grid[j]![i]!,
-        k = grid[j]![i + 1]!,
-        c = grid[j + 1]![i + 1]!,
-        d = grid[j + 1]![i]!;
-      b.quad(
-        a.p,
-        k.p,
-        c.p,
-        d.p,
-        colour,
-        M.Fur,
-        b.fx,
-        [a.u, a.v, k.u, k.v, c.u, c.v, d.u, d.v],
-        [normals[j]![i]!, normals[j]![i + 1]!, normals[j + 1]![i + 1]!, normals[j + 1]![i]!],
-      );
-    }
-}
-
-// Cubic sections through pelvis, ribs, shoulders and neck. The visible
-// haunch rolls forward over the flank, with a crease above the hock.
-const trunk = [
-  [-0.256, 0.069, -0.001, 0.002, 0.001],
-  [-0.239, 0.084, 0.002, 0.058, 0.068],
-  [-0.2, 0.092, 0.006, 0.097, 0.097],
-  [-0.145, 0.096, 0.008, 0.114, 0.104],
-  [-0.084, 0.097, 0.002, 0.116, 0.103],
-  [-0.024, 0.091, -0.008, 0.109, 0.098],
-  [0.015, 0.084, -0.014, 0.091, 0.088],
-  [0.055, 0.08, -0.012, 0.082, 0.084],
-  [0.093, 0.077, -0.008, 0.076, 0.078],
-  [0.128, 0.076, 0.009, 0.063, 0.06],
-  [0.148, 0.088, 0.015, 0.039, 0.043],
-  [0.157, 0.081, 0.017, 0.002, 0.002],
+// Sacrum, haunches, lumbar curve, ribs, shoulder blades and scruff.
+// Each transverse loop gives x, the crest and belly heights, the side
+// towards the glass and the side towards the player in millimetres.
+const spine = [
+  [-246, 78, 76, -24, -23], [-241, 104, 45, -49, 5],
+  [-226, 136, 16, -69, 30], [-198, 155, -5, -88, 52],
+  [-163, 165, -11, -96, 59], [-124, 166, -13, -97, 60],
+  [-81, 162, -14, -94, 59], [-47, 158, -11, -89, 54],
+  [-15, 158, -9, -84, 54], [19, 161, -6, -78, 58],
+  [46, 158, -5, -75, 62], [69, 148, -4, -71, 62],
+  [92, 134, -3, -64, 59], [115, 124, -1, -59, 53],
+  [138, 118, 6, -49, 48], [158, 109, 23, -29, 34],
+  [168, 79, 75, 0, 1],
 ] as const;
-function section(t: number, k: number) {
-  const f = t * (trunk.length - 1),
-    i = Math.min(Math.floor(f), trunk.length - 2),
-    u = f - i;
-  const a = trunk[i]![k]!,
-    b = trunk[i + 1]![k]!;
-  const l = trunk[Math.max(0, i - 1)]![k]!,
-    r = trunk[Math.min(trunk.length - 1, i + 2)]![k]!;
-  return a + (b - a) * u * u * (3 - 2 * u) + 0.5 * u * (1 - u) * ((b - l) * (1 - u) - (r - a) * u);
-}
-function torso(s: number, t: number): Point {
-  const a = tau * s,
-    x = section(t, 0),
-    up = Math.cos(a),
-    side = Math.sin(a);
-  const thigh = bell((x + 0.145) / 0.075) * bell((up + 0.22) / 0.63) * Math.max(0, side);
-  const crease = bell((x + 0.065 + 0.041 * up) / 0.017) * bell((up + 0.28) / 0.68) * Math.max(0, side);
-  const y = section(t, 1) + section(t, 3) * up;
-  const z = section(t, 2) + section(t, 4) * side + 0.046 * thigh - 0.023 * crease;
-  const u = (x + 0.274) / 0.48 + 0.034 * side - 0.043 * thigh;
-  const v = 0.077 + (0.835 * Math.acos(up)) / Math.PI + 0.062 * thigh;
-  return { p: [x, Math.max(0.001, y), z], u: 0.5 + 0.5 * u, v };
-}
 
-function foreleg(b: Mesh, side: number) {
-  b.fx = Fx.CatPaw;
-  patch(
-    b,
-    24,
-    16,
-    (s, t) => {
-      const a = tau * s,
-        y = Math.cos(a),
-        x = Math.sin(a);
-      const reach = Math.sin(t * Math.PI * 0.5);
-      const toes = range(reach, 0.62, 0.9);
-      const r = Math.sqrt(1 - reach ** 5);
-      const crease = toes * bell((Math.abs(x * r) - 0.214) / 0.093) * r;
-      const width = 0.04 - 0.011 * bell((reach - 0.51) / 0.22) + toes * 0.015;
-      const height = 0.036 + 0.018 * (1 - reach) - 0.006 * toes;
-      const px = 0.091 + side * 0.036 + (0.061 - side * 0.004) * reach + width * r * x;
-      const py = 0.031 + 0.022 * (1 - reach) ** 3 - 0.004 * toes + height * y * r - 0.011 * crease;
-      const z = -0.021 + 0.137 * reach - side * 0.011 - 0.011 * crease - 0.012 * toes * r * x * x;
-      return { p: [px, Math.max(0.001, py), z], u: 0.625 + 0.041 * x + 0.081 * side, v: 0.39 + 0.48 * reach };
-    },
-    0xfff8ee,
-    true,
-  );
-  // Four overlapping toes pushed slightly apart by the weight of the chin.
-  for (let toe = 0; toe < 4; toe++) {
-    const dx = (toe - 1.5) * 0.015;
-    const length = 0.022 - 0.004 * Math.abs(toe - 1.5);
-    patch(
-      b,
-      10,
-      7,
-      (s, t) => {
-        const a = s * tau,
-          h = (t - 0.5) * Math.PI,
-          r = Math.cos(h);
-        const px = 0.152 + side * 0.032 + dx * (1 + 0.11 * t) + 0.012 * Math.sin(a) * r;
-        const py = 0.0175 - 0.002 * Math.abs(toe - 1.5) + 0.014 * Math.cos(a) * r;
-        const pz = 0.1 - side * 0.011 + length * Math.sin(h) - 0.003 * Math.abs(toe - 1.5);
-        return { p: [px, Math.max(0.0007, py), pz], u: 0.81 + dx + 0.016 * Math.sin(a), v: 0.805 + t * 0.165 };
-      },
-      0xfff8ee,
-      true,
-    );
-  }
-}
-
-// Positions in the left half of the coat atlas measured from the bridge.
-// A transverse section specifies the width, front and back of the skull.
-const skull = [
-  [161, 0, -3, -3],
-  [171, 124, 20, -28],
-  [203, 221, 36, -49],
-  [252, 297, 47, -64],
-  [310, 349, 56, -72],
-  [382, 376, 62, -76],
-  [437, 390, 63, -76],
-  [464, 398, 63, -75],
-  [496, 404, 65, -73],
-  [541, 407, 67, -69],
-  [575, 403, 67, -65],
-  [599, 395, 68, -62],
-  [625, 379, 68, -57],
-  [650, 347, 68, -53],
-  [671, 314, 66, -48],
-  [698, 266, 69, -40],
-  [720, 211, 67, -32],
-  [741, 174, 63, -21],
-  [776, 132, 54, -10],
-  [797, 93, 43, 0],
-  [811, 0, 20, 20],
-] as const;
-const mm = 0.0002;
-function facePoint(row: number, a: number): Point {
-  const [v, w, front, back] = skull[row]!;
-  const x = Math.sin(a) * w;
-  const y = (460 - v) * mm;
-  const m = Math.cos(a);
-  const base = (front + back + (front - back) * m) * 0.5;
-  // Bridge, nose leather, paired whisker pads, lids and cheekbones.
-  const dx = Math.abs(x);
-  const nose = bell(x / 76) * bell((v - 611) / 58) * 8;
-  const bridge = bell(x / 96) * bell((v - 556) / 113) * 10;
-  const muzzle = bell((dx - 85) / 108) * bell((v - 660) / 68) * 21;
-  const lid = bell((dx - 151) / 79) * bell((v - 450) / 49) * 4;
-  const cheek = bell((dx - 254) / 104) * bell((v - 547) / 86) * 6;
-  const z = (base + (nose + bridge + muzzle + lid + cheek) * range(m, 0, 0.68)) * 0.00091;
-  const tx = x * (x < 0 ? 0.984 : 0.944);
-  return { p: [x * mm, y, z], u: (454 + tx) / 1774, v: v / 887 };
-}
-
-function ears(b: Mesh, side: number) {
-  b.fx = Fx.CatEar;
-  // The pinna is a cupped shell with a rounded helix. The two sides
-  // have different UVs and share their leading edge.
-  const shell = (s: number, t: number, front: boolean): Point => {
-    const f = s * 2 - 1;
-    const spread = (1 - t) ** 0.54;
-    const x = side * (281 + 112 * t + f * 111 * spread);
-    const y = 258 - t * 235 + (63 * f + 19) * spread;
-    const z = 0.02 - 0.032 * t + (0.014 * f * f - 0.012 * f - 0.008 - (front ? 0 : 0.048 * (1 - f * f))) * spread;
-    const u = front ? (side > 0 ? 448 + x : 445 + x) / 1774 : 0.75 + 0.092 * f;
-    return { p: [x * mm, (460 - y) * mm + 0.012 * t - 0.008 * spread, z], u, v: front ? y / 887 : 0.35 + 0.27 * t };
-  };
-  patch(b, 9, 10, (s, t) => shell(s, t, true));
-  patch(b, 9, 10, (s, t) => shell(s, t, false), 0xe2c6ae);
-}
-
-function eyes(b: Mesh, side: number) {
-  b.fx = Fx.CatEye;
-  patch(b, 16, 6, (s, t) => {
-    const x = side * (0.0189 + s * 0.0214);
-    const shape = 4 * s * (1 - s);
-    const y = (t - 0.5) * 0.012 * shape;
-    const z = (0.0679 - 0.0109 * s + 0.0032 * shape - 0.0009 * sq(2 * t - 1) * shape) * 0.91;
-    return { p: [x, 0.006 * s - 0.002 + y, z], u: s, v: t };
+function trunk(b: Mesh) {
+  b.fx = Fx.CatBody;
+  const hide = skin(b, 48, 56, (s, t) => {
+    const row = t * (spine.length - 1);
+    const x = spline(spine, row, 0), top = spline(spine, row, 1), low = spline(spine, row, 2);
+    const far = spline(spine, row, 3), near = spline(spine, row, 4);
+    const theta = tau * (s - 0.5), side = Math.sin(theta), up = Math.cos(theta);
+    const thigh = bell((x + 119 - 29 * up) / 66) * bell((up - 0.05) / 0.53);
+    const knee = bell((x + 73 + 32 * up) / 26) * bell((up + 0.23) / 0.27);
+    const fold = bell((x + 44 + 25 * up - 9 * up * up) / 13) * bell((up + 0.05) / 0.59);
+    const blade = bell((x - 48 + 27 * up) / 32);
+    const elbow = bell((x - 54 + 16 * up) / 27) * bell((up + 0.36) / 0.46);
+    const triceps = bell((x - 27 - 8 * up) / 29) * bell((up - .16) / .64);
+    const compression = range(x, -205, -161) * (1 - range(x, 58, 122));
+    const y = low + (top - low) * (0.5 + 0.5 * up) + 5.2 * blade * bell((side - 0.43) / 0.33);
+    // The compressed underside broadens at the contact patch. The stifle
+    // rolls over the flank and the far shoulder sits behind the near one.
+    const delta = 15.4 * thigh + 11.6 * knee - 12.7 * fold + 9.4 * elbow + 6.3 * triceps;
+    const z = far + (near - far) * (0.5 + 0.5 * side) + Math.max(0, side) * delta +
+      side * (0.9 + 3.9 * compression) * bell((y - 19) / 21);
+    return [x, Math.max(0.39, y), z];
   });
+  groom(b, hide, 4610, 4386, ([x,y,z]) => {
+    if (y < 6 || (x > 87 && y < 36)) return;
+    const ruff = range(x, 13, 118);
+    return [-1 + 0.81 * ruff, -0.5 - 1.1 * ruff, (z + 16) * 0.007];
+  }, 11.6, 5.1, .58);
+  groom(b, hide, 2080, 7432, ([x,y,z]) => {
+    if (y < 6 || y > 141 || x < 42) return;
+    return [-0.19, -1.6, (z + 16) * 0.011];
+  }, 14.8, 7.8, .53, 0xffedde);
 }
 
-function whiskers(b: Mesh, side: number) {
-  b.fx = Fx.CatFace;
-  for (let j = 0; j < 8; j++) {
-    const k = j / 7;
-    const root: Vec = [side * (0.017 + 0.007 * Math.sin(j * 4)), -0.041 + k * 0.013, 0.076 - 0.003 * Math.cos(j)];
-    const whisker = (s: number, t: number): Point => {
-      const l = t * (0.084 + 0.039 * Math.cos(j * 2.7));
-      return {
-        p: add(root, [
-          side * l,
-          t * (k - 0.32) * 0.044 - 0.038 * t * t + 0.00046 * (s - 0.5) * (1 - t),
-          0.018 * t - 0.048 * t * t - 0.009 * t * k,
-        ]),
-        u: 0,
-        v: 0,
-      };
-    };
-    patch(b, 1, 6, whisker, 0xf7e4c4);
+// A parallel transported polar frame prevents 180° twists along the tail
+// tip. Radius changes and the flattened contact edge affect the normals.
+function sweep(b: Mesh, knots: Sections, rings: number, sides: number, pads = 0) {
+  const centre = (at: number): Vec => [spline(knots, at, 0), spline(knots, at, 1), spline(knots, at, 2)];
+  const end = knots.length - 1;
+  let up: Vec = [0, 1, 0];
+  // The toe loops need a level base. Transport their frame from the
+  // pads towards the elbow so the wrist can arc down onto the board.
+  const frames = Array.from({ length: rings + 1 }, (_, j) => {
+    const t = (pads ? rings - j : j) * end / rings;
+    const tangent = unit(sub(centre(Math.min(end, t + 0.013)), centre(Math.max(0, t - 0.013))));
+    const side = unit(cross(tangent, up));
+    up = cross(side, tangent);
+    return { p: centre(t), tangent, up, side, height: spline(knots, t, 3), width: spline(knots, t, 4) };
+  });
+  if (pads) frames.reverse();
+  return skin(b, sides, rings, (s,t) => {
+    const { p, up, side, tangent, height, width } = frames[Math.round(t * rings)]!;
+    if (t === 1 && !pads) return p;
+    const theta = tau * (s - 0.5), a = Math.cos(theta), d = Math.sin(theta);
+    const v = add(add(p, scale(up, height * a)), scale(side, width * d));
+    if (pads && t > .53) {
+      // Across the metacarpals the rings turn into a pair of opposed
+      // arches. They close along the scalloped ends of all four toes.
+      // A round tube pinched off at a point loses these furrows in profile.
+      const finger = d * 2.13;
+      const groove = bell((finger - Math.max(-1, Math.min(1, Math.round(finger)))) * 4.25);
+      const pressure = range(t, .59, .79);
+      const toe = range(t, .60, .85);
+      const crease = 3.12 * groove + 2.26 * finger * finger + .58 * finger;
+      const projection = toe * (3.4 - crease);
+      v[0] += tangent[0] * projection;
+      v[2] += tangent[2] * projection;
+      v[1] += height * (Math.sign(a) * Math.abs(a) ** .68 - a) * pressure;
+      v[1] += height * pressure * a * (.11 - .21 * groove);
+    }
+    if (pads || v[2] < 95) v[1] = Math.max(0.41, v[1]);
+    return v;
+  }, pads === 2 ? 0x80ffff : 0xffffff);
+}
+
+function forelegs(b: Mesh) {
+  b.fx = Fx.CatPaw;
+  const wrists = [
+    [
+      [18, 87, 16, 22, 22], [28, 62, 33, 34, 32], [40, 43, 48, 34, 31],
+      [56, 29, 57, 29, 27], [78, 22, 61, 23.5, 24], [102, 20, 63, 19, 20],
+      [121, 18, 65, 17.6, 20], [136, 16, 67, 16.9, 22.8], [149, 14, 68, 15, 23.5],
+      [158, 13, 69, 12.1, 23], [163, 12.8, 69.5, 7.2, 22.3], [165, 12.8, 69.7, 0, 21],
+    ],
+    [
+      [99, 82, -19, 21, 21], [119, 54, -24, 32, 29], [133, 34, -22, 28, 27],
+      [146, 23, -16, 25, 24], [153, 20, -8, 21, 21], [159, 19, 2, 18, 19],
+      [165, 18, 13, 17.8, 20], [174, 16, 24, 16.9, 22.8], [183, 14, 33, 15, 23.5],
+      [189, 13, 39, 12.1, 23], [193, 12.8, 43, 7.2, 22.3], [195, 12.8, 45, 0, 21],
+    ],
+  ];
+  for (const [i, wrist] of wrists.entries()) {
+    // The effect is shared. The red channel selects the planted forefoot
+    // so the guard hairs and skin follow the same weight transfer.
+    const skin = sweep(b, wrist, 31, 48, i + 1);
+    groom(b, skin, 860, 327 + i, ([,y], _u,v) =>
+      y < 7 || v > .97 ? undefined : [1, -.53, i ? .8 : .16], 6.8, 2.58, .37, i ? 0x80f3cd : 0xfff3cd);
   }
 }
 
-// Tapered guard hairs soften the outline at the nape, the spine and
-// the cheeks. Attach both ends to the same moving part in rest space.
-function tufts(b: Mesh, surface: Surface, count: number, seed: number) {
-  const rng = random(seed);
-  for (let i = 0; i < count; i++) {
-    const s = rng(),
-      t = 0.06 + 0.88 * rng();
-    const a = surface(s, t),
-      k = surface(s + 0.002, t),
-      d = surface(s, t + 0.003);
-    if (b.fx === Fx.CatHead && a.p[2] > 0.036) continue;
-    if (b.fx === Fx.CatBody && a.p[1] < 0.04) continue;
-    const n = scale(unit(cross(sub(k.p, a.p), sub(d.p, a.p))), b.fx === Fx.CatHead ? -1 : 1);
-    const height = 0.0014 + 0.0038 * rng();
-    const tangent = scale(unit(sub(d.p, a.p)), b.fx === Fx.CatBody ? -0.005 : 0.003);
-    const tip = add(lerp(a.p, k.p, 0.5), add(scale(n, height), tangent));
-    b.quad(a.p, k.p, tip, tip, coat, M.Fur, b.fx, [a.u, a.v, k.u, k.v, d.u, d.v, d.u, d.v], [n, n, n, n]);
-  }
+function tail(b: Mesh) {
+  b.fx = Fx.CatTail;
+  const skin = sweep(b, [
+    [-194, 89, -29, 12, 14], [-230, 57, 7, 23, 23],
+    [-222, 29, 44, 23, 22], [-186, 22, 61, 22, 22],
+    [-131, 19, 73, 21, 21], [-81, 18, 75, 20, 20],
+    [-38, 19, 66, 21, 20], [0, 22, 76, 20, 19],
+    [24, 16, 104, 18.5, 18.5], [39, -15, 122, 18, 17.9],
+    [45, -49, 129, 17.6, 16.4], [56, -74, 132, 16.4, 15.8],
+    [76, -85, 129, 15.6, 14.8], [91, -83, 121, 12.8, 12.3], [99, -76, 119, 0.4, 0.4],
+  ], 56, 24);
+  groom(b, skin, 2210, 4567, ([,y], _u, t) => (y < 5 && t < 0.53) ? undefined :
+    [0.83 - range(t, 0.57, 0.7) * (1 - range(t, 0.82, 0.94)), -range(t, 0.4, 0.62), 0.07],
+  8.6, 4.18, 0.45);
 }
 
 export function sleepingCat(b: Mesh) {
   b.at(catBed);
-  b.fx = Fx.CatBody;
-  patch(b, 24, 31, torso, coat, true);
-  tufts(b, torso, 460, 43);
-  foreleg(b, 1);
-  foreleg(b, -1);
+  trunk(b);
   tail(b);
+  forelegs(b);
   b.at(add(catBed, catHead));
-  b.fx = Fx.CatHead;
-  const skullPoint: Surface = (s, t) => {
-    const at = t * (skull.length - 1),
-      i = Math.min(Math.floor(at), skull.length - 2),
-      a = (s - 0.5) * tau;
-    const l = facePoint(i, a),
-      r = facePoint(i + 1, a);
-    return { p: lerp(l.p, r.p, at - i), u: mix(l.u, r.u, at - i), v: mix(l.v, r.v, at - i) };
-  };
-  patch(b, 40, skull.length - 1, skullPoint, coat, true);
-  tufts(b, skullPoint, 350, 706);
-  for (const side of [-1, 1]) {
-    ears(b, side);
-    eyes(b, side);
-    whiskers(b, side);
-  }
+  face(b);
   b.fx = Fx.None;
   b.at([0, 0, 0]);
-}
-function tail(b: Mesh) {
-  b.fx = Fx.CatTail;
-  const path: Vec[] = [
-    [-0.207, 0.087, 0.022],
-    [-0.231, 0.056, 0.057],
-    [-0.207, 0.035, 0.084],
-    [-0.139, 0.034, 0.119],
-    [-0.052, 0.031, 0.115],
-    [0.012, 0.029, 0.101],
-    [0.058, 0.026, 0.102],
-    [0.094, 0.012, 0.124],
-    [0.121, -0.033, 0.143],
-    [0.15, -0.074, 0.145],
-    [0.174, -0.085, 0.14],
-  ];
-  const subdivisions = 4;
-  const steps = (path.length - 1) * subdivisions;
-  function spine(t: number): Vec {
-    const i = Math.min(Math.floor(t), path.length - 2),
-      f = t - i;
-    const a = path[i]!,
-      c = path[i + 1]!,
-      s = 1 - f;
-    const l = sub(c, path[Math.max(0, i - 1)]!),
-      r = sub(path[Math.min(path.length - 1, i + 2)]!, a);
-    return add(
-      add(a, scale(sub(c, a), f * f * (3 - 2 * f))),
-      add(scale(l, 0.5 * f * s * s), scale(r, -0.5 * f * f * s)),
-    );
-  }
-  function ring(i: number) {
-    const t = i / steps,
-      p = spine(i / subdivisions);
-    const tangent = unit(
-      sub(spine(Math.min(i + 0.1, steps) / subdivisions), spine(Math.max(0, i - 0.1) / subdivisions)),
-    );
-    const u = unit(cross(tangent, [0, 0, 1])),
-      v = cross(tangent, u);
-
-    const radius = (0.032 - 0.013 * t) * Math.sqrt(1 - t ** 15);
-    return (s: number) => {
-      const n = add(scale(u, Math.cos(s * tau)), scale(v, Math.sin(s * tau)));
-      return { p: add(p, scale(n, radius)), u: s, v: t };
-    };
-  }
-  const rings = Array.from({ length: steps + 1 }, (_, i) => ring(i));
-  patch(b, 12, steps, (s, t) => rings[Math.round(t * steps)]!(s), coat, true);
 }

@@ -1,6 +1,6 @@
 import recordings from './voices.json';
 
-type Channel = 'room' | 'phone' | 'radio' | 'tape' | 'door';
+export type Channel = 'room' | 'phone' | 'radio' | 'tape' | 'door';
 const available = new Set(recordings);
 
 export function hasRecording(id?: string): id is string {
@@ -15,7 +15,26 @@ export class Dialogue {
   private generation = 0;
   private queue: { channel: Channel; key: string }[] = [];
   private busy = false;
-  private current?: { source: AudioBufferSourceNode; gain: GainNode };
+  private current?: { source: AudioBufferSourceNode; gain: GainNode; since: number };
+  private foreground = '';
+  // The apartment can attach a moving spatial voice to the same context.
+  // Desktop and the illustrated fallback continue to use dry masters.
+  route?: (gain: GainNode, channel: Channel, key: string) => (() => void) | undefined;
+
+  get speaking() {
+    return this.busy;
+  }
+
+  // Loading, queued and scheduled clips aren't audible yet. The same
+  // AudioContext clock drives the start time and the visible subtitle.
+  get playing() {
+    const live = this.current;
+    return live && live.source.context.currentTime >= live.since ? this.foreground : '';
+  }
+
+  pending(key: string) {
+    return (this.foreground === key && !this.playing) || this.queue.some(line => line.key === key);
+  }
 
   constructor(private context: () => AudioContext | null) {}
 
@@ -41,6 +60,7 @@ export class Dialogue {
     this.generation++;
     this.queue.length = 0;
     this.busy = false;
+    this.foreground = '';
     if (!this.current) return;
     const { source, gain } = this.current;
     const now = source.context.currentTime;
@@ -50,25 +70,67 @@ export class Dialogue {
   }
 
   play(channel: Channel, ...lines: string[]) {
+    if (channel === 'phone' && this.busy) {
+      const call = lines[0] ?? '';
+      if (call.endsWith('_call') && this.foreground.startsWith('kieran_night_') && this.current) {
+        this.queue.length = 0;
+        this.append(channel, ...lines);
+        this.yieldAtPause();
+        return;
+      }
+      const reply = /^kieran_(\d\d)_[ab]$/.exec(call);
+      if (reply && (this.queue.at(-1)?.key ?? this.foreground).endsWith('_' + reply[1] + '_call')) {
+        this.append(channel, ...lines);
+        return;
+      }
+    }
     this.stop();
     this.append(channel, ...lines);
   }
 
+  // Accept the call immediately. Let the current sentence finish, or
+  // yield inside a real pause in the approved take. Never cut a syllable.
+  private yieldAtPause() {
+    const live = this.current;
+    const audio = live?.source.buffer;
+    if (!live || !audio?.getChannelData) return;
+    const samples = audio.getChannelData(0), rate = audio.sampleRate;
+    const now = live.source.context.currentTime;
+    const first = Math.max(0, Math.round((now - live.since) * rate));
+    const end = Math.min(samples.length, first + rate * 2.4);
+    let quiet = 0;
+    for (let i = first; i < end; i += 4) {
+      quiet = Math.abs(samples[i]!) < 0.011 ? quiet + 4 : 0;
+      if (quiet < 0.18 * rate) continue;
+      const at = now + (i - first) / rate - 0.085;
+      live.gain.gain.setTargetAtTime(0, at - 0.04, 0.008);
+      live.source.stop(at);
+      return;
+    }
+  }
+
   append(channel: Channel, ...lines: string[]) {
     for (const key of lines) if (hasRecording(key)) this.queue.push({ channel, key });
-    if (this.busy || !this.queue.length) return;
+    if (!this.queue.length) return;
     const ctx = this.context();
     if (!ctx || document.hidden) return this.stop();
+    if (this.busy) {
+      const key = this.queue[0]!.key;
+      void this.load(ctx, this.alternates.has(key) ? key + '_b' : key);
+      return;
+    }
     this.busy = true;
     const version = this.generation;
-    const next = async () => {
+    const next = async (after = 0) => {
       if (version !== this.generation) return;
       const step = this.queue.shift();
       if (!step) {
         this.busy = false;
+        this.foreground = '';
         return;
       }
       const { channel, key } = step;
+      this.foreground = key;
       const alternate = key + '_b';
       const id = this.alternates.has(key) ? alternate : key;
       try {
@@ -93,15 +155,18 @@ export class Dialogue {
           low.frequency.value = { phone: 4300, tape: 6100, radio: 5200, door: 1850 }[channel];
           source.connect(high).connect(low).connect(gain);
         }
-        gain.connect(ctx.destination);
+        const detach = this.route?.(gain, channel, key);
+        if (!detach) gain.connect(ctx.destination);
         source.onended = () => {
+          detach?.();
           gain.disconnect();
           if (version !== this.generation) return;
           this.current = undefined;
-          void next();
+          void next(channel === 'phone' || this.queue[0]?.channel === 'phone' ? 0.128 : 0.054);
         };
-        source.start();
-        this.current = { source, gain };
+        const since = ctx.currentTime + after;
+        source.start(since);
+        this.current = { source, gain, since };
         const upcoming = this.queue[0]?.key;
         if (upcoming) void this.load(ctx, this.alternates.has(upcoming) ? upcoming + '_b' : upcoming);
       } catch {

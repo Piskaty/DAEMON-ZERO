@@ -4,7 +4,11 @@ import { blinds, nextRandomSeed, range, type Vec4 } from './space';
 // One source of truth for the shader declarations and float offsets. vec3
 // members are followed by 16-byte aligned members, never by scalar tails.
 const vectors = ['cameraEye', 'cameraLook', 'cameraRight', 'cameraUp', 'lamp', 'tube', 'mug', 'clearSpot', 'ringPos', 'otherRing', 'elbow', 'lag'] as const;
-const quads = ['power', 'weather', 'displayTime', 'headsetPose', 'tubeInk', 'catPose', 'catTurn', 'storm', 'blindPose', 'windowTint', 'taskLight', 'paneSource'] as const;
+const quads = [
+  'mechanism', 'power', 'weather', 'displayTime', 'headsetPose', 'tubeInk',
+  'catPose', 'catTurn', 'catAim', 'catRig', 'catMuscle', 'storm', 'blindPose',
+  'windowTint', 'taskLight', 'paneSource', 'coffee', 'plumbing', 'finder', 'rollers',
+] as const;
 const pairs = ['lens', 'view', 'tubeRect', 'tubeRaster'] as const;
 const scalars = [
   'time', 'turn', 'reach', 'grip', 'tip', 'cord', 'fillCup', 'carafe', 'detail', 'stream',

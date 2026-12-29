@@ -77,14 +77,23 @@ describe('parallax room capture', () => {
   it('budgets both window draws, coalesces lighting changes and sleeps after publication', () => {
     const p = new ProbeSchedule();
     const update = (blind = 0, flash = 0) => p.update(1, .61, blind, 15, 0, flash);
+    expect(p.nextDraws).toBe(0);
     update();
+    expect(p.nextDraws).toBe(2);
     expect(p.take(1)).toBe(-1);
+    expect(p.nextDraws).toBe(2);
     expect(p.take(2)).toBe(5);
     update();
     expect(p.take(2)).toBe(0);
     update(.6);
-    expect(Array.from({ length: 6 }, () => p.take(2)).sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    const costs: number[] = [];
+    expect(Array.from({ length: 6 }, () => {
+      costs.push(p.nextDraws);
+      return p.take(p.nextDraws);
+    }).sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(costs).toEqual([2, 2, 2, 1, 1, 1]);
     expect(p.complete).toBe(true);
+    expect(p.nextDraws).toBe(0);
     for (let i = 0; i < 50; i++) {
       update(.6);
       expect(p.take(9)).toBe(-1);

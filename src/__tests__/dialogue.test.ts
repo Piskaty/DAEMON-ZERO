@@ -174,12 +174,37 @@ describe('dialogue playback', () => {
       onended: () => {},
     };
     const ctx = {
+      get currentTime() { return node.context.currentTime; },
       createGain: () => node,
       createBufferSource: () => node,
+      createBiquadFilter: () => ({ ...node, frequency: { value: 0 } }),
       decodeAudioData: async () => ({}),
     } as unknown as AudioContext;
     return { player: new Dialogue(() => ctx), node, fetch };
   }
+
+  it('drives captions from the audio clock through an early pickup and queued answer', async () => {
+    const { player, node } = harness();
+    player.play('room', 'kieran_night_01');
+    await vi.waitFor(() => expect(node.start).toHaveBeenCalledOnce());
+    player.play('phone', 'maya_01_call');
+    player.play('phone', 'kieran_01_a', 'maya_01_follow');
+    expect(player.playing).toBe('kieran_night_01');
+    expect(player.pending('maya_01_call')).toBe(true);
+    expect(player.pending('maya_01_follow')).toBe(true);
+    for (const [i, line] of ['maya_01_call', 'kieran_01_a', 'maya_01_follow'].entries()) {
+      node.onended();
+      await vi.waitFor(() => expect(node.start).toHaveBeenCalledTimes(i + 2));
+      expect(player.playing).toBe('');
+      expect(player.pending(line)).toBe(true);
+      node.context.currentTime += 0.13;
+      expect(player.playing).toBe(line);
+      expect(player.pending(line)).toBe(false);
+    }
+    player.stop();
+    expect(player.playing).toBe('');
+    expect(player.pending('maya_01_follow')).toBe(false);
+  });
 
   it('cancels a pending decode, current playback and queued replies on mute or scene exit', async () => {
     const { player, node } = harness();

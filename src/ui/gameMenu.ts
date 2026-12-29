@@ -1,7 +1,7 @@
 import type { GameEngine } from '../game/store';
 import type { HudFrame } from '../render/types';
 import type { GridMetrics } from '../tui/grid';
-import { adjustBlinds, adjustLight, antialiasModes, blindPositions } from '../world/state';
+import { adjustBlinds, adjustGraphics, adjustLight, antialiasModes, blindPositions } from '../world/state';
 import { clamp } from '../world/space';
 import { clock, home } from '../world/story';
 import { createApartment } from './apartment';
@@ -39,7 +39,7 @@ export function menuItems(
       value: supported ? toggle(display.full) : 'N/A',
       disabled: !supported,
     },
-    { id: 'quality', label: 'Graphics', value: s.economy ? 'ECO' : 'AUTO' },
+    { id: 'quality', label: touch ? 'Graphics' : 'Graphics   G', value: s.graphics.toUpperCase() },
     { id: 'antialias', label: 'Anti-aliasing', value: s.antialias.toUpperCase() },
     { id: 'roomLight', label: touch ? 'Room light' : 'Room light   Z / X', value: s.roomLight + '%' },
     {
@@ -130,7 +130,7 @@ export class GameMenu {
         s.instant = !s.instant;
         break;
       case 'quality':
-        s.economy = !s.economy;
+        adjustGraphics(s, dir);
         break;
       case 'antialias': {
         const modes = antialiasModes;
@@ -174,11 +174,12 @@ export class GameMenu {
       if (e.repeat || (e.isTrusted && performance.now() - this.lastEscape < 180)) return true;
       if (this.screen === 'title') this.settings();
       else this.close();
-    } else if (this.screen === 'settings' && /^(q|z|x)$/i.test(key)) {
+    } else if (this.screen === 'settings' && /^(g|q|z|x)$/i.test(key)) {
       if (!e.repeat) {
-        const id = key.toLowerCase() === 'q' ? 'blinds' : 'roomLight';
+        const k = key.toLowerCase();
+        const id = k === 'g' ? 'quality' : k === 'q' ? 'blinds' : 'roomLight';
         this.selected = this.buttons.findIndex((b) => b.id === id);
-        this.apply(this.selected, key.toLowerCase() === 'z' ? -1 : 1);
+        this.apply(this.selected, k === 'z' ? -1 : 1);
       }
     } else if (this.buttons.length) {
       const n = this.buttons.length;
@@ -247,7 +248,7 @@ export class GameMenu {
       if (activate) {
         const field = menuFieldWidth(button.w);
         const dx = x - (button.x + button.w - field);
-        const cycle = button.id === 'antialias' || button.id === 'blinds';
+        const cycle = button.id === 'quality' || button.id === 'antialias' || button.id === 'blinds';
         this.apply(at, dx < field / 2 && (!cycle || dx >= 0) ? -1 : 1);
       }
     }

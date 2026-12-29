@@ -107,12 +107,15 @@ vec3 carriageGlass(vec3 v,float lit){
  // Anchor every ray to the same plane, including the projecting door leaves.
  vec2 origin=vec2(x-centre,height+2.106)-ray*(P.z+10.33);
  float aa=clamp(length(P-eye)/(view.y*lens.y),.004,.027);
- float t=railTime*(1.-calm);
+ // The next service is already moving during the last five seconds of
+ // this one. Its riders, sway and rain trails cross zero continuously.
+ float clock=railTime>=58.?railTime-63.:railTime;
+ float t=clock*(1.-calm);
  float arrive=smoothstep(4.5,6.6,t)*exp(-max(.0,t-7.)*1.24);
  float sway=(.014+.061*arrive)*sin(t*4.5);
  // Keep each service's occupants stable, including while the train
  // brakes. Both clocks advance together during normal operation.
- float service=floor((time-railTime+31.5)/63.);
+ float service=floor((time-clock+31.5)/63.);
  float coach=car+service*4.;
  float variation=hash(vec2(coach,13.2));
  vec3 warm=mix(vec3(1.,.452,.163),vec3(1.,.686,.352),variation);
@@ -174,7 +177,10 @@ vec3 carriageGlass(vec3 v,float lit){
  float offset=crossing?mix(-.56,.64,phase):.171+.18*doors;
  float gait=crossing?phase:0.;
  vec2 point=aisle-vec2((2.+offset)*end+sway,0.);
- if(abs(point.x)<.45)
+ // The centre vestibules have real travellers who continue out onto
+ // the platform. Keep their passages free of the background silhouettes.
+ bool transfer=(car==1.||car==2.)&&end*centre<0.;
+ if(abs(point.x)<.45&&!transfer)
    cabin=passenger(cabin,point*vec2(end,1.),rider,true,gait,t,aa);
 
  // Near bench, clear of the door pockets. Leave occasional runs of free seats.
@@ -207,8 +213,34 @@ vec3 carriageGlass(vec3 v,float lit){
  vec3 gloss=vec3(.091,.184,.174)*film;
  gloss+=vec3(.067,.17,.18)*smoothstep(.41,.5,abs(fract(local*8.6+soot*.27)-.5))*film;
  float strip=exp(-abs(height+.573)*81.);
+ // Water is dragged back while the train is moving. Keep the larger
+ // beads fixed to the glass as the pocket leaves slide past a seat.
+ float speed=clock<7.?8.*(1.-max(.0,clock)/7.):max(.0,1.08*(clock-14.));
+ vec2 streak=vec2(local-height*speed*.048,height);
+ float run=noise(streak*vec2(67.,3.41)+vec2(.0,t*.73));
+ float tiny=noise(streak*vec2(58.,71.));
+ float bead=smoothstep(.71,.91,tiny)*smoothstep(.41,.97,run);
+ float corner=smoothstep(-.2,-.057,edge);
+ gloss+=weather.w*vec3(.118,.237,.263)*(bead+.19*corner*run);
+ cabin*=1.-weather.w*(.076*run+.194*corner);
  cabin+=warm*(.34*strip+.10*exp(-abs(p.y-dim.y+.067)*32.));
  return lit*(cabin*(1.-trim)*(.95+.14*soot)+gloss+
     vec3(.02,.041,.046)*smoothstep(-.024,.0,edge)+vec3(.085,.074,.042)*exp(-abs(edge+.039)*123.));
+}
+
+vec3 cabGlass(vec3 v,float lit){
+ // A deeper driver silhouette just behind the wiper plane. The glass
+ // reflects a broken line of cold canopy lights at a grazing angle.
+ vec2 p=vec2(P.z+11.57,P.y+.564);
+ vec2 driver=p-v.zy*(.48/max(.21,abs(v.x)))-vec2(.43,.025);
+ float head=oval(driver,vec2(.123,.159));
+ float jacket=oval(driver+vec2(.0,.276),vec2(.293,.207));
+ float mask=smoothstep(-.006,.018,min(head,jacket));
+ float glass=weather.w*noise(vec2(P.z*36.,P.y*4.82));
+ float strip=exp(-abs(p.y-.243)*27.);
+ float reflected=exp(-abs(p.y-.264+.39*v.y)*8.71);
+ vec3 cab=vec3(.21,.105,.041)*mask*(.47+.72*strip);
+ cab+=vec3(.08,.256,.31)*(.108+.52*glass)*reflected;
+ return lit*cab+vec3(.009,.013,.016);
 }
 `;

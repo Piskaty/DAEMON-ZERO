@@ -360,6 +360,7 @@ export class TouchController {
     const mode = walking
       ? [
           state!.paused,
+          state!.camera,
           state!.panel,
           state!.direction,
           state!.seated,

@@ -8,7 +8,7 @@ import {
   type TuiTheme,
 } from '../tui/palette';
 import { glState, type GLStateCache } from './glState';
-import { computeUploadRangesInto, type UploadRange } from './cellUploads';
+import { computeCellScissorInto, computeUploadRangesInto, type UploadRange } from './cellUploads';
 import type { Renderer, RenderStats } from './types';
 
 const GRID_VERT = `#version 300 es
@@ -200,6 +200,8 @@ export class WebGL2Renderer implements Renderer {
   private state!: GLStateCache;
   private lastLayout?: GridMetrics;
   private lastGrid?: AsciiFramebuffer;
+  private lastTubeTarget: WebGLFramebuffer | null = null;
+  private readonly clip: [number, number, number, number] = [0, 0, 0, 0];
   private ranges: UploadRange[] = [];
   private swatches = new Float32Array(0);
   private clear: [number, number, number, number] = [0, 0, 0, 1];
@@ -376,6 +378,12 @@ export class WebGL2Renderer implements Renderer {
       return { backend: 'webgl2', drawCalls: 0, uploadedCells: 0, lastFrameMs: 0 };
     }
 
+    // Only the physical tube has persistent pixels and a dedicated damage tracker.
+    const tubeTarget = tube && !fb.scene && !fb.customSwatches.length ? target : null;
+    const clipped = tubeTarget !== null && tubeTarget === this.lastTubeTarget &&
+      this.lastGrid === fb && this.lastLayout === metrics && this.uploadedAtlas === atlas &&
+      !this.themeDirty && computeCellScissorInto(damage, metrics, this.clip);
+    this.lastTubeTarget = null;
     this.uploadAtlasTextures(atlas);
     this.state.bindFramebuffer(gl.FRAMEBUFFER, target);
     this.state.viewport(0, 0, metrics.pixelW, metrics.pixelH);
@@ -406,10 +414,12 @@ export class WebGL2Renderer implements Renderer {
       }
     }
 
-    if (this.themeDirty) this.clear = hexToRgbaFloats(theme.bg[0]!);
-    const [vr, vg, vb] = this.clear;
-    this.state.clearColor(vr, vg, vb, 1.0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!clipped) {
+      if (this.themeDirty) this.clear = hexToRgbaFloats(theme.bg[0]!);
+      const [vr, vg, vb] = this.clear;
+      this.state.clearColor(vr, vg, vb, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
 
     this.state.useProgram(this.gridProg);
     this.state.activeTexture(gl.TEXTURE2);
@@ -450,7 +460,16 @@ export class WebGL2Renderer implements Renderer {
     this.state.bindTexture(gl.TEXTURE_2D, this.boldTex);
 
     this.state.bindVertexArray(this.gridVao);
-    this.state.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, total);
+    // Every cell writes opaque pixels, so a partial update needs no clear.
+    if (clipped) {
+      this.state.scissor(...this.clip);
+      this.state.enable(gl.SCISSOR_TEST);
+    }
+    try {
+      this.state.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, total);
+    } finally {
+      if (clipped) this.state.disable(gl.SCISSOR_TEST);
+    }
     let drawCalls = 1;
 
     // Optional second micro-pass for true-hex custom swatches
@@ -498,6 +517,7 @@ export class WebGL2Renderer implements Renderer {
 
     this.state.bindVertexArray(null);
 
+    this.lastTubeTarget = tubeTarget;
     this.stats.drawCalls = drawCalls;
     this.stats.uploadedCells = uploadedCells;
     this.stats.lastFrameMs = performance.now() - t0;
@@ -523,6 +543,7 @@ export class WebGL2Renderer implements Renderer {
     this.sceneWidth = this.sceneHeight = 0;
     this.gl = null;
     this.canvas = null;
+    this.lastTubeTarget = null;
     this.atlas = this.tubeAtlas = this.uploadedAtlas = null;
   }
 }

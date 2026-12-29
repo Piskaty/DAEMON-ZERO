@@ -200,6 +200,7 @@ export class TuiCompositor {
       getProfile: () => ({
         ...this.renderer.profiler?.sample,
         scale: this.world.gpu?.sceneScale,
+        graphics: this.world.s.graphics,
         aa: this.world.s.antialias,
         width: this.metrics.pixelW,
         height: this.metrics.pixelH,
@@ -326,7 +327,8 @@ export class TuiCompositor {
     if (this.world.key(event)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      this.dirty = true;
+      // Walk polls held keys every frame and consumes OS repeats without acting on them.
+      if (!repeat) this.dirty = true;
       return true;
     }
     // A shortcut can arrive before the first animation frame of a new scene.
@@ -588,7 +590,7 @@ export class TuiCompositor {
   private renderMonitor(grid: WebGL2Renderer, nowMs: number, onTube: boolean) {
     const gpu = this.world.gpu!;
     const display = onTube ? gpu.terminal : gpu.focusedTerminal;
-    const eco = this.world.s.economy || gpu.maxSceneSize < tubeMetrics.pixelW;
+    const eco = this.world.s.graphics === 'eco' || gpu.maxSceneSize < tubeMetrics.pixelW;
     const metrics = onTube ? (eco ? ecoTubeMetrics : tubeMetrics) : this.metrics;
     const fb = onTube ? this.tube : this.fb;
     // Pane renderers clamp scroll positions to their layout. The glass must
@@ -607,14 +609,15 @@ export class TuiCompositor {
         activeBuffer.cursorNeedsReveal = reveal!;
       }
     }
-    const dmg = (onTube ? this.tubeDamage : this.damage).diff(fb);
-    if (display.w === metrics.pixelW && display.h === metrics.pixelH &&
-        !dmg.full && !dmg.changedCells) return;
+    const tracker = onTube ? this.tubeDamage : this.damage;
+    // bind() replaces the texture storage on resize, even when the cells are identical.
+    if (display.w !== metrics.pixelW || display.h !== metrics.pixelH) tracker.invalidate();
+    const dmg = tracker.diff(fb);
+    if (!dmg.full && !dmg.changedCells) return;
     this.renderer.profiler?.phase('tui');
     display.bind(metrics.pixelW, metrics.pixelH);
     grid.render(fb, dmg, display.fb, metrics);
     display.finish();
-    if (onTube) gpu.terminalChanged();
   }
 
   private loop = (nowMs: number): void => {
@@ -735,6 +738,9 @@ export class TuiCompositor {
    * when `compose()` itself is what failed.
    */
   private reportFrameError(error: unknown, nowMs: number): void {
+    // A monitor diff may already have advanced past an interrupted draw.
+    this.tubeDamage.invalidate();
+    this.damage.invalidate();
     const message = error instanceof Error ? error.message : String(error);
     const isNewError = this.lastFrameError?.message !== message;
     this.lastFrameError = { message, at: nowMs };

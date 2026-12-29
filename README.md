@@ -18,7 +18,9 @@ The WebGL2 apartment and the workstation share a canvas and one game session. Th
 
 Choose **Start game** or **Continue** to enter 4B. Choose **Fullscreen** on either menu or press **Alt+Enter**. **Right-click** or press **F10** to go back or open settings. Both work in fullscreen, even when the browser reserves Escape.
 
-Walk with **WASD** and move the mouse to look around. The apartment captures the mouse on desktop and releases it at the terminal. If your browser blocks capture, drag to look or use the arrow keys. Press **E** to use an object, **J** to answer Maya or **F3** to go straight to the computer. Watch the train and the platform sign. **?** shows room controls. **F9** displays frame times and **G** switches to economy graphics while keeping terminal text sharp.
+Walk with **WASD** and move the mouse to look around. The apartment captures the mouse on desktop and releases it at the terminal. If your browser blocks capture, drag to look or use the arrow keys. Press **E** to use an object, **J** to answer Maya or **F3** to go straight to the computer. Watch the train and the platform sign. **?** shows room controls. **F9** displays frame times and **G** cycles through **Eco**, **High** and **Auto** graphics while keeping terminal text sharp.
+
+Press **F** in the WebGL2 apartment to raise the instant camera, **+** or **−** to change lenses and **E** to take a photograph. Give the print a few seconds to develop. Press **F** to put it away. The six latest shots hang on the board above the radio. **T** opens the prints, the arrow keys turn through them and **Y** saves the selected print as a JPEG.
 
 Use **1** or **2** to answer a call. Press **R** to tune the radio. In the terminal, select a **▶** message in COMMS to listen again, or select **Internal monologue** in INTEL to hear Kieran's thoughts. **V** in the apartment and **Sound** in settings mute speech and effects together. All dialogue remains readable with sound off.
 

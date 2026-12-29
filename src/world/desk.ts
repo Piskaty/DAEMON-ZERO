@@ -1,4 +1,5 @@
-import { legendUV, spineUV } from './printShop';
+import { keyboard } from './keyboard';
+import { spineUV } from './printShop';
 import { type Vec, deskAngle, origin, speakerJack, tubeSize, unit } from './space';
 import { Mesh, M, Fx } from './mesh';
 import { taskChair } from './chair';
@@ -111,74 +112,6 @@ function crt(b: Mesh) {
   b.box(0.28, 0.886, 0.015, 0.017, 0.007, 0.004, 0x69ffbd, M.Light, 0, Fx.Computer);
   b.box(0.021, 0.894, 0.018, 0.156, 0.064, 0.006, 0xd7b469);
   b.label([0.021, 0.894, 0.022], 0.151, 0.06, 'K. VALE|VANGUARD / 04', 0xffdc92);
-}
-
-function keyboard(b: Mesh) {
-  b.box(0, 0.817, 0.333, 0.612, 0.04, 0.214, 0xb7af97, M.Enamel, 0.012);
-  b.box(0, 0.834, 0.333, 0.587, 0.019, 0.193, iron, M.Enamel, 0.008);
-  const rows = [
-    '~1234567890-=←789',
-    ' QWERTYUIOP[] 456',
-    " ASDFGHJKL;'  123",
-    ' ZXCVBNM,./ ↑  0 ',
-    '     ⎵     ←↓→   ',
-  ];
-  for (const [j, row] of rows.entries()) {
-    for (let i = 0; i < row.length; i++) {
-      const key = row[i]!;
-      if (key === ' ' && i > 1 && i < 9) continue;
-      const w = key === '⎵' ? 0.237 : 0.031,
-        x = (i - 8) * 0.034,
-        z = 0.259 + j * 0.036,
-        y = 0.85 + (4 - j) * 0.002;
-      const c =
-        (i === 0 && j === 0) || (i === 13 && j === 2)
-          ? 0xb55936
-          : i > 13 || key === ' '
-            ? 0x676f6b
-            : [0xbab59f, 0xc4baa6, 0xbcb8a4, 0xbcb49d, 0xc1b7a4][(i * 13 + j * 7 + i * j) % 5]!;
-      // The moulded skirts sit in the dark recess between the keys.
-      const skirt = (((c & 0xfefefe) >> 1) + ((c & 0xfcfcfc) >> 2)) >>> 0;
-      b.box(x, y, z, w, 0.017, 0.032, skirt, M.Enamel);
-      // The angled shoulders catch light from the phosphor and the lamp.
-      const corners = (t: number): Vec[] =>
-        [
-          [-1, -1],
-          [-1, 1],
-          [1, 1],
-          [1, -1],
-        ].map(
-          ([u, v]) =>
-            [x + u! * (w * 0.5 - 0.003 * t), y + 0.008 + 0.004 * t, z + v! * (0.016 - 0.0026 * t)] as Vec,
-        );
-      const rim = corners(0),
-        cap = corners(1);
-      for (let k = 0; k < 4; k++) {
-        const l = (k + 1) % 4;
-        const nx = k === 0 ? -1 : k === 2 ? 1 : 0;
-        const nz = k === 1 ? 1 : k === 3 ? -1 : 0;
-        const outer: Vec = [nx * 0.94, 0.342, nz * 0.94];
-        const inner: Vec = [nx * 0.36, 0.933, nz * 0.36];
-        b.quad(rim[k]!, cap[k]!, cap[l]!, rim[l]!, c, M.Enamel, Fx.None, undefined, [outer, inner, inner, outer]);
-      }
-      b.quad(cap[0]!, cap[1]!, cap[2]!, cap[3]!, c, M.Enamel);
-      if (key !== ' ' && key !== '⎵')
-        b.plate([x - 0.002, y + 0.0123, z - 0.002], 0.022, 0.022, c, M.Keys, Fx.None, legendUV(key), right, up);
-    }
-  }
-  b.box(0.467, 0.805, 0.29, 0.26, 0.009, 0.32, iron, M.Leather, 0.004);
-  b.box(0.441, 0.831, 0.312, 0.08, 0.048, 0.131, cream, M.Enamel, 0.022);
-  b.box(0.441, 0.855, 0.284, 0.008, 0.01, 0.024, iron, M.Enamel, 0.004);
-  b.curve([0.441, 0.837, 0.25], [0.5, 0.89, -0.113], [0.37, 0.82, -0.19], 0.003, iron);
-  // Strain relief and retractile cable sitting on the writing surface.
-  b.rod([-0.18, 0.822, 0.207], [-0.18, 0.822, 0.227], 0.009, iron);
-  const coil: Vec[] = [[-0.18, 0.822, 0.217], [-0.182, 0.817, 0.188], [-0.2, 0.817, 0.172]];
-  for (let j = 0; j <= 100; j++) {
-    const a = j * Math.PI / 5;
-    coil.push([-0.208 - 0.00133 * j, 0.817 + 0.011 * Math.sin(a), 0.155 + 0.011 * Math.cos(a)]);
-  }
-  coil.push([-0.366, 0.816, 0.162], [-0.386, 0.81, 0.146], [-0.407, 0.808, 0.101], [-0.42, 0.817, -0.29]);
-  b.wire(coil, 0.0044, black, M.Leather, 5);
 }
 
 function readingLight(b: Mesh) {
@@ -493,8 +426,11 @@ export function workstation(b: Mesh) {
     b.rod([0.893, y + 0.032, 0.473], [1.065, y + 0.032, 0.473], 0.012, 0xab7747, M.Steel, 12, move);
   }
   b.box(0.979, 0.146, 0.204, 0.418, 0.061, 0.392, 0x604e36, M.Wood, 0, Fx.Drawer);
-  b.box(0.98, 0.173, 0.227, 0.232, 0.003, 0.198, cream, M.Cloth, 0, Fx.Drawer);
-  b.plate([0.98, 0.176, 0.227], 0.217, 0.166, 0xffffff, M.Board, Fx.Drawer, [0, 1, 0.25, 0.75], right, up);
+  // The drawer floor tops out at .1765. Keep the whole print above it
+  // and forward of the carcass when the slide reaches its .265 m stop.
+  const across: Vec = [.996, 0, .089], along: Vec = [.089, 0, -.996];
+  b.plate([.966, .1775, .253], .224, .173, cream, M.Cloth, Fx.Drawer, undefined, across, along);
+  b.plate([.966, .178, .253], .217, .166, 0xffffff, M.Board, Fx.Drawer, [0, 1, .25, .75], across, along);
   for (const x of [0.779, 1.18]) b.box(x, 0.217, 0.207, 0.019, 0.113, 0.39, 0x604e36, M.Wood, 0, Fx.Drawer);
   harness(b);
   b.box(0.54, 0.249, -0.241, 0.258, 0.495, 0.398, iron, M.Steel, 0.011);

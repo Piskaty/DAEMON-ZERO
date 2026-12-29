@@ -13,7 +13,7 @@ export const blocks = [
   // x, front, width, parapet, depth
   [-3.23, -22.5, 8.18, 5.79, 6.24],
   [5.82, -19.1, 4.33, 3.64, 3.61],
-  [31.4, -15.96, 7.79, 7.28, 3.64],
+  [31.4, -15.96, 7.79, 0.57, 3.64],
 ] as const;
 function roofline(b: Mesh) {
   const rng = random(0xb4a1);
@@ -66,7 +66,7 @@ function roofline(b: Mesh) {
     }
     // Broken Yagi aerials and a warning lamp on the rooftop mast.
     for (let j = 0; j < 3; j++) {
-      const px = x - w * 0.36 + j * 0.31 * w;
+      const px = x - w * 0.36 + j * 0.31 * w - (i === 0 && j === 1 ? 1.21 : 0);
       const y = top + 1.22 + rng() * 2.46;
       b.rod([px, top, z - 1.12], [px, y, z - 1.12], 0.031, iron, M.Steel, 5);
       if (j === 0) {
@@ -129,13 +129,54 @@ function nightCafe(b: Mesh) {
 // The exchanger plant sits between Helion and West House. The mouth of
 // each shaft is also the origin of a backlit plume in the atmosphere pass.
 export const vents = [
-  [3.31, 7.92, -32.8],
-  [5.41, 6.1, -32.8],
+  [3.31, 14.76, -32.8],
+  [5.41, 12.93, -32.8],
   [-15.46, 12, -21.6],
 ] as const;
+
+// The old exchanger gained a control room above its intake bank. A pair
+// of steel knees carry the cantilever at its western end. The face is
+// sixteen by ten cast glass blocks with a 350 mm pitch, UVs from the sill.
+function exchangeOffice(b: Mesh) {
+  const x = 3.04, y = 9.57, z = -29.84;
+  b.fx = Fx.Exchange;
+  b.box(x, y, z - 1.064, 6.26, 4.65, 1.98, 0x645448, M.Plaster);
+  b.box(x, 5.615, z - 1.058, 6.25, 3.37, 1.95, slate, M.Steel);
+  b.box(4.21, 6.59, -33.06, 5.75, 5.635, 2.834, iron, M.Steel);
+  for (const dx of [-1.471, 1.471]) {
+    b.box(x + dx, 5.864, z - 0.076, 2.536, 1.831, 0.119, 0x302c22, M.Steel);
+    for (let i = 0; i < 9; i++)
+      b.box(x + dx, 5.04 + 0.208 * i, z + 0.051, 2.57, 0.116, 0.206, 0x855446, M.Steel);
+    b.box(x + dx, 4.649, z + 0.104, 0.942, 0.076, 0.07, 0x98482c, M.Light);
+  }
+  b.box(x, 3.96, z - 0.816, 6.51, 0.284, 2.565, iron, M.Steel);
+  b.box(x, 7.28, z - 0.861, 6.39, 0.137, 2.473, iron, M.Steel);
+  b.box(x, y + 2.282, z - 0.861, 6.53, 0.191, 2.612, slate, M.Steel);
+  b.box(x, y + 2.37, z - 0.87, 6.61, 0.061, 2.7, 0x967965, M.Steel);
+  b.box(5.61, 12.081, -29.566, 0.433, 0.354, 0.421, iron, M.Steel);
+  b.box(5.61, 12.269, -29.566, 0.332, 0.051, 0.292, 0xbaf1ee, M.Light);
+  for (const dz of [-0.61, -1.55]) {
+    b.rod([1.13, 2.47, z + dz], [0.087, 3.886, z + dz], 0.127, iron, M.Steel, 5);
+  }
+  for (const dy of [-1.815, 1.815])
+    b.box(x, y + dy, z + 0.035, 5.86, 0.13, 0.397, iron, M.Steel);
+  for (const s of [-1, 1]) {
+    b.box(x + s * 2.859, y, z + 0.018, 0.118, 3.54, 0.278, slate, M.Steel);
+    b.box(x + s * 3.07, 7.9, z + 0.071, 0.17, 7.83, 0.27, iron, M.Steel);
+  }
+  b.plate([x, y, z], 5.6, 3.5, 0x629398, M.Glass);
+  b.rod([6.267, -13.1, z + 0.08], [6.267, y + 2.286, z + 0.08], 0.091, 0x885444, M.Steel, 6);
+  for (const h of [1.32, 4.08, 6.209, 8.257, 11.519])
+    b.box(6.205, h, z + 0.06, 0.37, 0.117, 0.248, iron, M.Steel);
+  // The gutter carries a run of conduit, returning through the side wall.
+  b.box(x, y + 2.151, z + 0.329, 6.397, 0.102, 0.13, 0x80563c, M.Steel);
+  b.curve([5.71, y + 2.16, z + 0.297], [6.57, y + 1.94, z + 0.62], [6.16, y + 1.29, z - 0.37], 0.035, slate, M.Steel, 6);
+}
+
 export function district(b: Mesh) {
   roofline(b);
   nightCafe(b);
+  exchangeOffice(b);
   b.fx = Fx.Helion;
   b.box(4.21, -4.24, -33, 6.28, 15.77, 5.23, iron, M.Steel);
   b.box(4.22, 3.717, -32.6, 6.12, 0.21, 5.07, 0x54636c, M.Steel);
@@ -181,10 +222,10 @@ export function district(b: Mesh) {
   // A glazed ambulance bridge into Mercy, with illuminated expansion
   // joints, lower cable trays and an open truss casting a broken silhouette.
   b.fx = Fx.Mercy;
-  b.box(22.32, 6.43, -26.91, 12.95, 2.6, 2.24, iron, M.Steel);
-  for (const y of [4.78, 5.05, 7.82]) b.box(22.24, y, -26.77, 13.04, 0.216, 2.64, slate, M.Steel);
-  for (let i = 0; i < 15; i++) {
-    const x = 16.54 + i * 0.829;
+  b.box(21.737, 6.43, -26.91, 11.784, 2.6, 2.24, iron, M.Steel);
+  for (const y of [4.78, 5.05, 7.82]) b.box(21.735, y, -26.77, 11.867, 0.216, 2.64, slate, M.Steel);
+  for (let i = 0; i < 14; i++) {
+    const x = 16.429 + i * 0.822;
     b.box(
       x,
       6.38,
@@ -301,6 +342,7 @@ export function district(b: Mesh) {
   // An inspection cradle and illuminated curfew notice. The orange
   // emitters share the commercial circuit with the tower.
   b.fx = Fx.Helion;
+  b.at([0, 0, -3.12]);
   b.box(19.14, 0.36, -18.73, 2.28, 14.7, 0.639, slate, M.Steel);
   for (const x of [18.014, 20.266]) b.box(x, 0.21, -18.336, 0.068, 14.54, 0.063, red, M.Light);
   for (let i = 0; i < 6; i++) {
@@ -315,5 +357,6 @@ export function district(b: Mesh) {
   b.box(19.1, -6.685, -18.371, 3.91, 0.191, 1.72, iron, M.Steel);
   for (let i = 0; i < 8; i++) b.box(17.25 + i * 0.522, -6.172, -17.535, 0.061, 1.004, 0.048, brass, M.Steel);
   b.box(19.1, -5.649, -17.553, 3.918, 0.062, 0.083, brass, M.Steel);
+  b.at([0, 0, 0]);
   b.fx = Fx.None;
 }

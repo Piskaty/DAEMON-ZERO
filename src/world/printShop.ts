@@ -1,16 +1,17 @@
 import { random } from './space';
 
-// The paper atlas shares one upload and one mip chain. The first nine
-// rows hold the wide signs, then 64 square legends, prints, and housewares.
+import { keyPitch, switches } from './keyLayout';
+
+// One slot per switch, including the two different Enter keys.
 export const labelSlots = 9 * 8;
-const legends = "~1234567890-=←QWERTYUIOP[]ASDFGHJKL;'ZXCVBNM,./↑↓→";
+const keyWidth = 56, keyHeight = 42, across = 36;
 const keysY = labelSlots / 8 * 128, photosY = keysY + 128, booksY = photosY + 256;
 const region = (x: number, y: number, w: number, h: number, pad = 5) =>
   [(x + pad) / 2048, (y + h - pad) / 2048, (x + w - pad) / 2048, (y + pad) / 2048];
-export function legendUV(key: string) {
-  const i = legends.indexOf(key);
-  if (i < 0) throw new Error('Missing key legend ' + key);
-  return region(i % 32 * 64, keysY + Math.floor(i / 32) * 64, 64, 64);
+export function legendUV(key: string | number) {
+  const i = typeof key === 'number' ? key : switches.findIndex(k => k.face === key);
+  if (!switches[i]) throw new Error('Missing key legend ' + key);
+  return region(i % across * keyWidth, keysY + Math.floor(i / across) * keyHeight, keyWidth, keyHeight, 3);
 }
 export const photoUV = (i: number) => region(i * 256, photosY, 256, 256);
 export const spineUV = (i: number) => region(i % 4 * 256, booksY + Math.floor(i / 4) * 64, 256, 64);
@@ -122,9 +123,47 @@ export function printShop(c: Context) {
   c.fillStyle = '#000';
   c.fillRect(0, keysY, 2048, 128);
   c.fillStyle = '#fff';
-  c.textAlign = 'center';
-  c.font = 'bold 46px monospace';
-  Array.from(legends).forEach((ch, i) => c.fillText(ch, i % 32 * 64 + 32, keysY + Math.floor(i / 32) * 64 + 47, 43));
+  c.textBaseline = 'middle';
+  const upper: Record<string, string> = {
+    '1': '!', '2': '@', '3': '#', '4': '$', '5': '%', '6': '^', '7': '&', '8': '*', '9': '(', '0': ')',
+    '-': '_', '=': '+', '[': '{', ']': '}', '\\': '|', ';': ':', "'": '"', ',': '<', '.': '>', '/': '?', '~': '~',
+  };
+  const num: Record<string, string> = {
+    '0': 'Ins', '1': 'End', '2': '↓', '3': 'PgDn', '4': '←', '6': '→', '7': 'Home', '8': '↑', '9': 'PgUp', '.': 'Del',
+  };
+  switches.forEach(({ face, width, height, left, row }, i) => {
+    if (!face) return;
+    const x = i % across * keyWidth;
+    const y = keysY + Math.floor(i / across) * keyHeight;
+    // Work in constant physical type sizes even on the long modifiers.
+    const w = 36 * (width * keyPitch - .0057) / (keyPitch - .0057);
+    const h = 36 * (height * keyPitch - .00556) / (keyPitch - .00556);
+    c.save();
+    c.translate(x + 3, y + 3);
+    c.scale((keyWidth - 6) / w, (keyHeight - 6) / h);
+    c.textAlign = 'left';
+    const label = (text: string, cx: number, cy: number, size: number) => {
+      c.font = 'bold ' + size + 'px Helvetica, sans-serif';
+      c.fillText(text, cx, cy, w - 2 * cx);
+    };
+    if (left < 15 && upper[face]) {
+      label(upper[face]!, 5, 9.5, 12);
+      label(face === '~' ? '\u0060' : face, 5, 26.5, 13);
+    } else if (left >= 19 && row > 1 && num[face]) {
+      label(face, 5, 10, 13);
+      label(num[face]!, 5, 26, 8);
+    } else if (face.length === 1 && /^[A-Z]$/.test(face)) {
+      label(face, 5, 12, 14);
+    } else if (width > 1) {
+      label(face === 'Back' ? '← Backspace' : face, 5, 14, 11);
+    } else {
+      c.textAlign = 'center';
+      c.font = 'bold ' + (face.length === 1 ? 15 : 10) + 'px Helvetica, sans-serif';
+      c.fillText(face, w / 2, h / 2, w - 6);
+    }
+    c.restore();
+  });
+  c.textBaseline = 'alphabetic';
   c.textAlign = 'left';
   for (let i = 0; i < 4; i++) {
     c.save();

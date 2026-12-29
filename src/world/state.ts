@@ -11,9 +11,17 @@ export type Order = 'homes' | 'rail';
 export type Phase =
   'idle' | 'compare' | 'armed' | 'wave' | 'dark' | 'recover' | 'held' | 'restored' | 'retained';
 export const stations = ['Deck  /  Night tapes', 'WNY  /  Upstairs', 'Metro East  /  Dispatch', 'Off'];
+export const graphicsModes = ['eco', 'high', 'auto'] as const;
+export type GraphicsMode = (typeof graphicsModes)[number];
 export const antialiasModes = ['off', 'fxaa', 'high'] as const;
 export type Antialias = (typeof antialiasModes)[number];
 export const blindPositions = ['OPEN', 'HALF', 'CLOSED'] as const;
+
+export function adjustGraphics(s: Flat, direction = 1) {
+  const index = (graphicsModes.indexOf(s.graphics) + direction + graphicsModes.length) % graphicsModes.length;
+  s.graphics = graphicsModes[index]!;
+  return s.graphics;
+}
 
 export function adjustBlinds(s: Flat, direction = 1) {
   const index = (Math.round(s.blinds * 2) + direction + blindPositions.length) % blindPositions.length;
@@ -41,6 +49,8 @@ export function apartment() {
     ringAt: -200,
     brew: -1,
     stamp: '',
+    // Photos are local binary objects. Keep just the album key in the save.
+    album: '',
     sips: 0,
     cold: false,
     poured: -300,
@@ -52,7 +62,7 @@ export function apartment() {
     rule: '',
     dot: true,
     capture: true,
-    economy: false,
+    graphics: 'auto' as GraphicsMode,
     antialias: 'fxaa' as Antialias,
     sensitivity: 1,
     fov: 60,
@@ -80,7 +90,6 @@ export function normalizeFlat(raw: unknown) {
     'phones',
     'dot',
     'capture',
-    'economy',
     'instant',
     'platform',
     'amber',
@@ -96,6 +105,8 @@ export function normalizeFlat(raw: unknown) {
   s.rail = num('rail', 0, 63) % 63;
   s.seed = Math.floor(num('seed', 1, 99999));
   s.roomLight = Math.round(num('roomLight', 0, 100));
+  // Older saves stored just the Eco toggle. Turning it off enabled adaptive scaling.
+  s.graphics = graphicsModes.find((mode) => mode === r.graphics) ?? (r.economy === true ? 'eco' : 'auto');
   if (antialiasModes.some((mode) => mode === r.antialias)) s.antialias = r.antialias as Antialias;
   s.blinds = num('blinds', 0, 1);
   s.radio = Math.floor(num('radio', 0, 3));
@@ -106,6 +117,7 @@ export function normalizeFlat(raw: unknown) {
   s.sensitivity = num('sensitivity', 0.25, 3);
   for (const k of ['stamp', 'anchor', 'gap', 'rule'] as const)
     if (typeof r[k] === 'string') s[k] = r[k].slice(0, 200);
+  if (typeof r.album === 'string' && /^[a-z0-9-]{8,48}$/.test(r.album)) s.album = r.album;
   for (const k of ['cup', 'ring'] as const)
     if (typeof r[k] === 'string' && Object.hasOwn(locations, r[k])) s[k] = r[k] as Place;
   if (r.order === 'rail') s.order = r.order;
@@ -150,8 +162,19 @@ export function climateInto(out: Vec4, seed: number, t: number) {
   }
   return out;
 }
+// Hold the brake just short of door release while a new player reads
+// the title. Start inherits exactly that pose even after a long wait.
+// Never move a saved service or the campaign clock in the menu.
+export function previewRail(s: Flat, seconds: number) {
+  if (s.time === 0 && s.phase === 'idle' && !s.used) return Math.min(7.08, s.rail + seconds);
+  return (s.rail + seconds) % 63;
+}
 export function trains(t: number) {
   const p = t % 63;
+  // Both ends of the line are enclosed from 47 m out. Recycle a whole
+  // train inside the sheds and coast up to the start of the braking curve
+  // at its entry speed. The service clock wraps without a jump in view.
+  if (p >= 58) return -68 + (p - 58) * 8;
   return p < 7 ? -28 * (1 - p / 7) ** 2 : p < 14 ? 0 : Math.min(68, 0.54 * (p - 14) ** 2);
 }
 export function lights(s: Flat) {

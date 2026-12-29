@@ -260,12 +260,13 @@ export function coffee(s: Flat, at: Place, stamp: string) {
       s.stamp = stamp;
       return 'The filter fills. I can leave it to drip.';
     }
+    if (!s.stamp) s.stamp = stamp;
     if (s.time - s.brew < 6) return 'Still brewing. Last pot at ' + s.stamp + '.';
     if (s.cup !== 'counter') return 'The mug is on the ' + s.cup + '.';
     s.poured = s.time;
     s.sips = 4;
     s.cold = false;
-    return 'Poured at ' + s.stamp + '. Pick up the cup.';
+    return 'Coffee   /   ' + s.stamp;
   }
   if (s.cup === 'hand') {
     s.cup = at;

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { buffers, buildScene } from '../world/build';
+import { compactScene, expandScene } from '../world/sceneTransfer';
+import { bounceSlices } from '../world/indirect';
 import { blocks } from '../world/district';
 import { room } from '../world/room';
 import { windowSeat } from '../world/windowSeat';
@@ -223,6 +225,34 @@ describe('4B graphics preparation', () => {
     // At least one in five quad corners shares its complete packed vertex.
     expect(max + 1).toBeLessThan(scene.end / 6 * 4 * 0.8);
     const packed = new Uint8Array(scene.vertices);
+    // These two primary shaders compile with a constant Fx.None. Verify
+    // all four corners, including welded vertices and two-sided sheets.
+    let animatedShell = 0;
+    for (let i = 0; i < scene.interior; i++) {
+      const base = scene.indices[i]! * 28;
+      const material = packed[base + 15];
+      if ((material === M.Floor || material === M.Wall) && packed[base + 27] !== Fx.None)
+        animatedShell++;
+    }
+    expect(animatedShell).toBe(0);
+    // The full coat and its tiny triangular groom cards are visible in
+    // the real camera. Mirror views retain every underlying coat face.
+    function coat(first: number, last: number) {
+      let cards = 0, surface = 0, eyes = 0;
+      for (let i = first; i < last; i += 6) {
+        const base = scene.indices[i]! * 28;
+        if (packed[base + 27] === Fx.CatEye) eyes++;
+        if (packed[base + 15] !== M.Fur || packed[base + 27]! > Fx.CatEar) continue;
+        if (scene.indices[i + 2] === scene.indices[i + 5]) cards++;
+        else surface++;
+      }
+      return { cards, surface, eyes };
+    }
+    const mainCoat = coat(0, scene.interior);
+    expect(mainCoat.cards).toBeGreaterThan(0);
+    expect(mainCoat.surface).toBeGreaterThan(0);
+    expect(mainCoat.eyes).toBeGreaterThan(0);
+    expect(coat(scene.end, scene.indices.length)).toEqual({ ...mainCoat, cards: 0 });
     // Closed batches can be culled only on the main camera. Keep all thin
     // sheets, moving slats and the sky out of those batches.
     for (const [begin, split, end] of [
@@ -293,11 +323,20 @@ describe('4B graphics preparation', () => {
     const repaired = atlas.tile('02  21|EAST   •   ARRIVING');
     expect(repaired[0]! - sign[0]!).toBe(0.125);
     expect(sign[1]).toBe(repaired[1]);
-    const transfer = buffers(scene);
+    const packet = compactScene(scene);
+    const transfer = buffers(packet);
     expect(transfer).toContain(scene.bounce.buffer);
-    expect(scene.bounce.some((value, i) => i % 4 === 2 && value > 15)).toBe(true);
+    const practical = scene.bounce.subarray(0, scene.bounce.length / bounceSlices);
+    expect(practical.some((value, i) => i % 4 === 2 && value > 15)).toBe(true);
     expect(transfer.reduce((a, b) => a + b.byteLength, 0)).toBeLessThan(16 * 1024 * 1024);
-    const copy = structuredClone(scene, { transfer });
+    expect(packet.quadIndices.byteLength * 2).toBe(scene.indices.byteLength);
+    const copy = expandScene(structuredClone(packet, { transfer }));
+    const before = new Uint32Array(scene.vertices);
+    const after = new Uint32Array(copy.vertices);
+    expect(after.length).toBe(before.length);
+    expect(after.every((word, i) => word === before[i])).toBe(true);
+    expect(copy.indices.length).toBe(scene.indices.length);
+    expect(copy.indices.every((v, i) => v === scene.indices[i])).toBe(true);
     expect(transfer.every((b) => b.byteLength === 0)).toBe(true);
     expect(Array.from(copy.indices.subarray(0, 6))).toEqual([0, 1, 2, 0, 2, 3]);
   });
@@ -425,20 +464,42 @@ describe('4B rendering budget', () => {
     expect(sceneScale('high', 1, 0, 3840, 2160, 8192)).toBe(1);
     expect(sceneScale('high', 1, 0, 1920, 1080, 2048) * 1920).toBeLessThanOrEqual(2048);
   });
-  it('starts fresh pacing windows after a resize and restores resolution within the economy cap', () => {
+  it('starts fresh pacing windows after a resize and restores Auto on a smaller viewport', () => {
     const pace = new FramePacing();
     const wide = 3440 * 1440, small = 1440 * 900;
     for (let i = 0; i < 119; i++) pace.observe(33);
     pace.resize(wide, small);
     expect(pace.observe(16.7)).toBeUndefined();
     expect(pace.scale).toBe(1);
-    pace.setEconomy(true);
     for (let i = 0; i < 120; i++) pace.observe(33);
-    expect(pace.scale).toBeLessThan(0.7);
+    expect(pace.scale).toBeCloseTo(0.89);
     pace.resize(wide, small);
-    expect(pace.scale).toBe(0.7);
+    expect(pace.scale).toBe(1);
   });
-  it('ignores a single hitch, scales back on sustained load and recovers within the manual cap', () => {
+  it('keeps manual scales fixed through slow frames and resizes, then starts Auto fresh', () => {
+    const pace = new FramePacing();
+    for (const mode of ['eco', 'high'] as const) {
+      pace.setMode(mode);
+      const expected = mode === 'eco' ? 0.7 : 1;
+      expect(pace.scale).toBe(expected);
+      for (let i = 0; i < 599; i++) pace.observe(33);
+      expect(pace.observe(33)).toContain('p95 33.0');
+      expect(pace.scale).toBe(expected);
+      pace.resize(3440 * 1440, 1440 * 900);
+      expect(pace.scale).toBe(expected);
+    }
+    for (let i = 0; i < 119; i++) pace.observe(33);
+    pace.setMode('auto');
+    expect(pace.observe(33)).toBeUndefined();
+    for (let i = 1; i < 120; i++) {
+      pace.setMode('auto');
+      pace.observe(33);
+    }
+    expect(pace.scale).toBeCloseTo(0.89);
+    pace.setMode('high');
+    expect(pace.scale).toBe(1);
+  });
+  it('ignores a single hitch, scales back on sustained load and recovers in Auto', () => {
     const pace = new FramePacing();
     function run(n: number, t: number) {
       for (let i = 0; i < n; i++) pace.observe(t);
@@ -451,12 +512,9 @@ describe('4B rendering budget', () => {
     expect(pace.scale).toBeCloseTo(0.89);
     run(720, 16.67);
     expect(pace.scale).toBe(1);
-    pace.toggle();
     run(480, 33);
     expect(pace.scale).toBe(0.56);
-    run(1500, 16.67);
-    expect(pace.scale).toBe(0.7);
-    pace.toggle();
+    run(3000, 16.67);
     expect(pace.scale).toBe(1);
   });
 });
