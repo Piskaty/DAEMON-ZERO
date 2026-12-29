@@ -250,7 +250,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  }
 
  if(timber)grain(albedo,rough,slope,a,deskPos,sampleMap);
- else if(IS_STEEL||IS_ENAMEL)kilnfired(albedo,rough,slope,a,sampleMap,v,deskPos,N0);
+ else if(IS_STEEL||IS_ENAMEL)kilnfired(albedo,rough,slope,a,sampleMap,v);
  else if(IS_WALL)limewash(albedo,rough,slope,a,sampleMap);
  else if(cloth){
    woven(albedo,rough,slope,fx==11?uv*(uv.x>1.5?vec2(.96,.5):vec2(1.72)):a,deskPos);
