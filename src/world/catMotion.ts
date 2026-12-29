@@ -1,10 +1,13 @@
 import { offset, type Storm } from './frameUniforms';
-import { clamp, mix, range, type Pose, type Vec } from './space';
+import type { CatTouch } from './catTouch';
+import { add, clamp, mix, range, type Pose, type Vec } from './space';
 
 export const catBed: Vec = [-0.21, 0.57, -2.708];
 // Atlas joint at the base of the skull, measured from the window seat.
 export const catHead: Vec = [0.138, 0.089, 0.017];
 export const headTravel: Vec = [0.003, 0.099, -0.009];
+export const catCentre = `(vec3(${add(catBed, catHead).join(',')})+
+  catPose.y*vec3(${headTravel.join(',')})+vec3(0.,.0016*catPose.x,.037*max(.0,catTurn.y)))`;
 export const collar: Vec = [0.012, 0.056, -0.017];
 // Optical frame in the unposed skull, in millimetres. Used for both
 // the corneal surface and refraction down to the moving iris.
@@ -141,6 +144,7 @@ export function catPoseInto(
   power: number,
   calm: boolean,
   visitor?: CatAttention,
+  touch?: CatTouch,
 ) {
   const attention = calm ? 0 : power;
   // The train recycles inside the tunnel before the rail clock wraps.
@@ -152,47 +156,53 @@ export function catPoseInto(
   const cueOut = range(rail, 14.01, 14.69) * (1 - range(train, 17, 33)) * outbound;
   const listen = cueIn + cueOut;
   const encounter = calm ? undefined : visitor;
-  const meeting = encounter?.meeting ?? 0;
-  const nod = encounter?.nod ?? 0;
-  const gaze = encounter?.gaze ?? 0;
-  const lift = mix(approach * 0.87 + departure, replyHeight - .07 * nod, meeting);
+  const pet = !calm && touch?.active ? touch : undefined;
+  const respond = pet?.attention ?? 0, press = pet?.pressure ?? 0;
+  const meeting = Math.max(encounter?.meeting ?? 0, respond);
+  const nod = (encounter?.nod ?? 0) * (1 - respond);
+  const gaze = Math.max(encounter?.gaze ?? 0, respond);
+  const lift = mix(approach * 0.87 + departure, replyHeight - .07 * nod, meeting)
+    + .048 * respond + .097 * press;
   const startle = range(rail, 14.01, 14.17) - range(rail, 14.17, 14.59);
   const blink = 1 - range(rail, 16.25, 16.37) + range(rail, 16.37, 16.6);
   const glance = range(rail, 3.78, 4.18) - range(rail, 4.89, 5.41);
   const transitYaw = -0.16 + approach * (1.02 - 0.5 * range(train, -6.1, -0.4))
     - departure * (0.73 + 0.89 * range(train, 1, 15));
-  const yaw = mix(transitYaw, encounter?.turn ?? 0, meeting);
+  const yaw = mix(transitYaw, encounter?.turn ?? 0, meeting) + .133 * press;
   const pitch = mix(0.174 - 0.254 * lift + 0.082 * approach * glance + 0.032 * departure,
-    (encounter?.tilt ?? 0) + .098 * nod, meeting);
-  const left = encounter?.pressLeft ?? 0, right = encounter?.pressRight ?? 0;
+    (encounter?.tilt ?? 0) + .098 * nod, meeting) - .124 * press;
+  const knead = pet?.knead ?? 0;
+  const left = mix(encounter?.pressLeft ?? 0, Math.max(knead, .55 * knead), respond);
+  const right = mix(encounter?.pressRight ?? 0, Math.max(-knead, -.55 * knead), respond);
   const roll = mix(-0.152 + 0.137 * lift + 0.106 * approach * glance - 0.046 * departure,
-    .064 - .096 * nod - .03 * yaw + .026 * (right - left), meeting);
+    .064 - .096 * nod - .03 * yaw + .026 * (right - left), meeting) + .258 * press;
   // The head moves first. The shoulder blades catch up as the weight
   // shifts between forepaws. Travel is measured against the rail clock
   // so restoring a save does not introduce a frame of lag or a pop.
   const settleIn = range(train, -17.8, -8.45) * (1 - range(rail, 4.89, 6.98)) * attention;
   const settleOut = range(rail, 14.41, 15.76) * (1 - range(train, 16, 36)) * outbound;
   const shoulder = .15 * lift + .22 * mix(.87 * settleIn + settleOut,
-    replyHeight - .042 * nod, encounter?.shoulders ?? 0);
+    replyHeight - .042 * nod, Math.max(encounter?.shoulders ?? 0, respond)) + .033 * press;
   const i = offset.catPose, j = offset.catTurn, a = offset.catAim, r = offset.catRig;
   // Short inhalation, soft pause at the bottom of the longer exhalation.
   const wave = 0.5 + 0.5 * Math.sin(time * 1.71 + 0.158 * Math.sin(time * 0.77));
   data[i] = calm ? 0 : wave * wave * (1.34 - 0.34 * wave) * (1 - 0.76 * lift);
   data[i + 1] = lift;
-  data[i + 2] = mix(range(lift, .043, .74) * blink, .92, gaze) * (encounter?.eyelids ?? 1);
+  data[i + 2] = mix(range(lift, .043, .74) * blink, .92, gaze) *
+    (encounter?.eyelids ?? 1) * (1 - (pet?.close ?? 0));
   data[i + 3] = clamp((attention * startle +
     lift * Math.sin(rail * 4.37) * (1 - range(rail, 16.9, 19.2))) * (1 - meeting) +
-    (encounter?.swish ?? 0), -1, 1);
+    (encounter?.swish ?? 0) + (pet?.flick ?? 0), -1, 1);
   data[j] = Math.cos(yaw);
   data[j + 1] = Math.sin(yaw);
   data[j + 2] = Math.cos(pitch);
   data[j + 3] = Math.sin(pitch);
-  data[a] = Math.min(.61, -.088 + (encounter?.left ?? 0) + (1 - meeting) *
+  data[a] = Math.min(.61, -.088 + (encounter?.left ?? 0) + .53 * press + (1 - meeting) *
     (.36 * cueIn - .16 * cueOut + .071 * listen * Math.sin(rail * 4.61 + .4)));
   data[a + 1] = Math.min(.61, .017 + (encounter?.right ?? 0) + (1 - meeting) *
     (.39 * cueOut - .1 * cueIn + .073 * listen * Math.sin(rail * 3.7)));
   data[a + 2] = mix(cueOut * (.11 + .08 * range(train, 1, 7)) - cueIn * (.14 - .31 * glance),
-    clamp(yaw - 1.12 * (encounter?.turn ?? 0) + (encounter?.fixation ?? 0), -.26, .26), gaze);
+    clamp(yaw - 1.12 * (encounter?.turn ?? 0) + (encounter?.fixation ?? 0) - .19 * respond, -.26, .26), gaze);
   data[a + 3] = mix(.07 * cueIn - .1 * glance * cueIn + .055 * cueOut,
     clamp(pitch - 1.18 * (encounter?.tilt ?? 0), -.16, .19), gaze);
   data[r] = Math.cos(roll);
@@ -202,6 +212,10 @@ export function catPoseInto(
   const m = offset.catMuscle;
   data[m] = left;
   data[m + 1] = right;
-  data[m + 2] = encounter?.throat ?? 0;
+  data[m + 2] = Math.max(encounter?.throat ?? 0, .56 * respond + .26 * knead);
   data[m + 3] = encounter?.adaptation ?? 0;
+  data[offset.catTouch] = pet?.stroke ?? 0;
+  data[offset.catTouch + 1] = press;
+  data[offset.catTouch + 2] = pet?.curl ?? 0;
+  data[offset.catTouch + 3] = pet?.extend ?? 0;
 }

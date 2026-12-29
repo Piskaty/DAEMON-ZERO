@@ -88,10 +88,10 @@ export function makeMaterials(contacts?: Uint8Array) {
           // Moulded plastic and glaze have no brushing direction. Fine
           // orange peel softens reflections without striping the colour.
           const cloud = noise(x + .018 * pits, y, 16);
-          const pit = clamp((-grain - .47 - .17 * cloud - .08 * broad) * 23);
-          h = .036 * grain + .043 * pits + .049 * cloud - .085 * pit;
-          tone = .084 * broad + .051 * cloud + .028 * grain - .238 * pit;
-          rough = .393 + .137 * broad + .122 * pits + .06 * grain + .24 * pit - .103 * cloud;
+          const pit = clamp((-grain - .478 - .137 * cloud - .058 * broad) * 23);
+          h = .036 * grain + .043 * pits + .049 * cloud - .055 * pit;
+          tone = .084 * broad + .051 * cloud + .028 * grain - .123 * pit;
+          rough = .393 + .137 * broad + .122 * pits + .06 * grain + .17 * pit - .103 * cloud;
         } else {
           const crease = Math.abs(noise(x + 0.01 * pits, y, 32) + 0.28 * pits);
           h = Math.min(0.158, crease * 1.52) + grain * 0.03 + broad * 0.11;

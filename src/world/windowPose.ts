@@ -1,3 +1,5 @@
+import { Fx } from './mesh';
+
 // Apply these transforms before the world-space pane basis. The index
 // finger is the pivot. The wrist moves back to let the other fingertips
 // fold into the palm without travelling through the glass.
@@ -67,4 +69,30 @@ void dressWindowCuff(vec3 wrist,vec3 elbowL,inout vec3 p,inout vec3 n) {
   p=wrist+axis*u+bow*(4.*u*(1.-u))+side*section.x+rise*section.y;
   n=normalize(side*n.x*1.08+rise*n.y+dir*n.z/max(.19,span));
 }
+`;
+
+export const touchPaneVertex = `
+  float extension=paneHand.x;
+  float curl=paneHand.y;
+  vec3 lateral=cameraRight;
+  vec3 aim=vec3(lateral.z,0.,-lateral.x);
+  vec3 start=cameraEye-.295*lateral+.127*aim-vec3(0.,.425,0.);
+  vec3 touch=mix(start,clearSpot,extension);
+  touch.y+=.36*extension*(1.-extension);
+  float twist=paneHand.z-.36*(1.-extension);
+  float cs=cos(twist),sn=sin(twist);
+  mat3 palm=mat3(cs,sn,0.,-sn,cs,0.,0.,0.,1.);
+  if(fx==${Fx.WindowHand}){
+    poseWindowHand(P,N,uv,curl);
+    P.z=max(0.,P.z-.0021*paneHand.w*extension);
+    P=touch+palm*P;
+    N=palm*N;
+  }else{
+    vec3 elbowL=cameraEye-.317*lateral-.044*aim-vec3(0.,.461,0.);
+    vec3 wrist=touch+palm*windowWrist(curl);
+    // The lower arm leads the shoulder on a long reach.
+    elbowL+=.49*extension*(wrist-elbowL);
+    elbowL.y-=.107*extension;
+    dressWindowCuff(wrist,elbowL,P,N);
+  }
 `;

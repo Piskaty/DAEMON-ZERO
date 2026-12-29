@@ -9,6 +9,10 @@ export interface Movement {
 }
 export type Footfall = (at: Vec, side: number, speed: number) => void;
 
+// Keep travel and interaction times in step through a frame as slow as
+// 8 Hz. Cap a long stall at 15 collision substeps (31 cm at full speed).
+export const maxWalkDelta = .125;
+
 // Place the sole a little ahead of the pelvis. The lead contracts for short
 // steps. Use the actual travel direction, including sideways and reverse.
 export function plant(eye: Vec, yaw: number, side: number, vx: number, vz: number): Vec {
@@ -87,7 +91,7 @@ export class WalkMotion {
     )
       return pose;
     const speed = (hurry ? 2.45 : 1.55) / Math.max(1, magnitude);
-    const length = Math.min(0.08, seconds);
+    const length = Math.min(maxWalkDelta, seconds);
     const count = Math.ceil(length * 120);
     const dt = length / count;
     const tau = magnitude ? 0.085 : 0.052;

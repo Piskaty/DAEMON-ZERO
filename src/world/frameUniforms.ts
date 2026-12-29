@@ -8,6 +8,7 @@ const quads = [
   'mechanism', 'power', 'weather', 'displayTime', 'headsetPose', 'tubeInk',
   'catPose', 'catTurn', 'catAim', 'catRig', 'catMuscle', 'catTouch', 'storm', 'blindPose',
   'windowTint', 'taskLight', 'paneSource', 'coffee', 'plumbing', 'finder', 'rollers',
+  'paneHand', 'relayImage',
 ] as const;
 const pairs = ['lens', 'view', 'tubeRect', 'tubeRaster'] as const;
 const scalars = [

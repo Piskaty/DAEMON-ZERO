@@ -37,10 +37,22 @@ describe('room acoustics', () => {
       expect(echo.gain).toBeLessThan(0.35);
     }
   });
+  it('steers persistent image sources with the listener while keeping the same wall', () => {
+    const source: Vec = [-3.67, 1.03, -.39];
+    const image = reflections(listener, source)[0]!;
+    const initial = { pan: image.pan, delay: image.delay };
+    const distance = Math.hypot(source[0], source[1] - 1.52, source[2]);
+    image.follow({ ...listener, yaw: Math.PI }, distance);
+    expect(image.pan).toBeCloseTo(-initial.pan, 6);
+    expect(image.delay).toBeCloseTo(initial.delay, 6);
+    const next: Pose = { ...listener, eye: [.95, 1.52, -.65] };
+    image.follow(next, soundPath(next, source).distance);
+    expect(image.delay).not.toEqual(initial.delay);
+  });
   it('synthesizes bounded, finite, repeatable dry cues with silent endpoints', () => {
     const cues: Foley[] = ['wood', 'rug', 'mat', 'cloth', 'breath', 'sit', 'weight', 'switch',
       'relay', 'tap', 'plug', 'tape', 'buzz', 'drawer', 'knock', 'blinds', 'glass', 'swipe',
-      'purr', 'cup', 'lift', 'pot', 'sip', 'pour', 'drip', 'pane', 'wheel', 'doors', 'brake', 'warning', 'arc',
+      'purr', 'brush', 'cup', 'lift', 'pot', 'sip', 'pour', 'drip', 'pane', 'wheel', 'doors', 'brake', 'warning', 'arc',
       'shutter', 'eject'];
     for (const cue of cues) {
       const clip = excitation(cue, 84);

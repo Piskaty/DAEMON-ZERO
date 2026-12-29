@@ -29,6 +29,11 @@ export class FramePacing {
   private fastest = Infinity;
   private mode: GraphicsMode = 'auto';
   scale = 1;
+  startMeasurement() {
+    // Exclude title-screen shader stalls from the first gameplay report.
+    // The current quality and overload streak still describe this GPU.
+    this.samples.length = 0;
+  }
   private reset() {
     this.samples.length = this.stable = this.slow = this.overloaded = 0;
     this.fastest = Infinity;

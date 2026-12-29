@@ -69,18 +69,23 @@ function leaf(bytes: Uint8ClampedArray) {
       const u = (i + 0.5) / size,
         y = ((j + 0.5) / size) * 2 - 1,
         v = Math.abs(y);
-      const rib = 1 - range(v, 0.003, 0.043 - 0.017 * u);
-      const phase = (u - 0.205 * v + 0.073 * y * y + 0.012 * Math.sin(16 * u + y) + 0.012 * y) * 13;
+      const rib = 1 - range(v, .004, .056 - .031 * u);
+      // The lateral veins arc up to the drip tip. Their positions on
+      // either side of the main rib differ by about half an internode.
+      const phase = (u - .227 * v + .079 * y * y + .011 * Math.sin(16 * u + y) + .018 * Math.sign(y)) * 12;
       const off = phase - Math.round(phase);
-      const vein = (1 - range(Math.abs(off), 0.012, 0.087)) * (1 - v * v);
+      const vein = (1 - range(Math.abs(off), .026, .149)) * (1 - v * v);
       const fork = phase * 2.7 + 6 * v + 0.55 * Math.cos(phase * 4);
       const fine = (1 - range(Math.abs(fork - Math.round(fork)), 0, 0.106)) * v;
-      const cells = Math.sin(41 * u + y * 7) * Math.sin(17 * y - u * 11) + Math.sin(125 * u + y * 9) * 0.36;
-      const pigment = 0.92 + 0.11 * cells + 0.16 * (rand() - 0.5);
-      bytes[p] = 128 + 47 * Math.sign(off) * vein + 14 * cells;
+      const ripple = Math.sin(19 * y + 27 * u) * .45 + Math.sin(41 * u - 11 * y) * .61;
+      const cells = Math.sin(31 * u + y * 4 + ripple) * Math.sin(11 * y - u * 17 + ripple)
+        + Math.sin(124 * u + y * 13 + ripple) * .25;
+      const edge = range(v + .038 * cells, .85, 1);
+      const pigment = .932 + .124 * cells + .124 * (rand() - .5) + .062 * ripple;
+      bytes[p] = 128 + 43 * Math.sign(off) * vein + 13 * cells;
       bytes[p + 1] = 128 + Math.sign(y) * (76 * rib + 16 * vein + 15 * cells);
-      bytes[p + 2] = 125 * pigment + 65 * rib + 29 * vein + 20 * fine;
-      bytes[p + 3] = 221 * pigment * (1 - 0.57 * rib - 0.32 * vein - 0.16 * fine);
+      bytes[p + 2] = 126 * pigment + 114 * rib + 64 * vein + 19 * fine + 14 * edge;
+      bytes[p + 3] = 221 * pigment * (1 - .68 * rib - .29 * vein - .17 * fine) + 28 * edge;
     }
 }
 

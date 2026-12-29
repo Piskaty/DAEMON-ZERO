@@ -528,6 +528,17 @@ describe('4B rendering budget', () => {
     for (let i = 0; i < 360; i++) pace.observe(16.67);
     expect(pace.scale).toBeCloseTo(0.615);
   });
+  it('starts F9 after loading without losing evidence of sustained overload', () => {
+    const pace = new FramePacing();
+    pace.observe(23800);
+    for (let i = 0; i < 10; i++) pace.observe(70);
+    expect(pace.scale).toBe(0.7);
+    pace.startMeasurement();
+    pace.observe(70);
+    expect(pace.scale).toBe(0.56);
+    for (let i = 1; i < 59; i++) expect(pace.observe(70)).toBeUndefined();
+    expect(pace.observe(70)).toContain('p95 70.0  max 70');
+  });
   it('separates compiler stalls, camera transitions and resizes from a sustained slowdown', () => {
     const pace = new FramePacing();
     const slow = () => {

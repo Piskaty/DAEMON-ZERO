@@ -53,15 +53,17 @@ export default defineConfig(async ({ command }): Promise<UserConfig> => {
         output: {
           codeSplitting: {
             groups: [
-              { name: 'world-core', test: /src\/world\/(?:space|mesh|print|printShop)\.ts$/, priority: 2 },
+              { name: 'world-core', test: /src\/world\/(?:space|mesh|print|printShop|deskInk)\.ts$/, priority: 2 },
               // The browser only needs the second copy of the builder if workers fail.
               {
                 name: 'scene-fallback',
-                test: /src\/world\/(?:bedding|bounce|build|cameraHands|cat|catFace|catSculpt|chair|city|contacts|desk|detailMaps|details|district|galley|hands|keyboard|hangingPlant|instantCamera|interior|irradiance|keepsakes|landing|materials|mudroom|photoWall|practicals|room|transit|windowHand|windowSeat)\.ts$/,
+                test: /src\/world\/(?:bedding|bounce|build|cameraHands|cat|catFace|catSculpt|chair|city|contacts|desk|deskEffects|detailMaps|details|district|galley|hands|windowHand|keyboard|hangingPlant|instantCamera|interior|irradiance|keepsakes|landing|materials|mudroom|photoWall|practicals|room|transit|windowSeat)\.ts$/,
                 priority: 1,
               },
               { name: 'render', test: /src\/render\// },
               { name: 'runtime', test: /src\/(?:sim|langs|audio)\// },
+              // Keep gripMotion, windowPose and pane interaction state in
+              // the apartment chunk alongside the walk and render loops.
               { name: 'apartment', test: /src\/world\// },
               { name: 'campaign', test: /src\/game\/(?:campaign\/|contracts\.ts$)/ },
               { name: 'ts-compiler', test: /node_modules\/typescript\// },

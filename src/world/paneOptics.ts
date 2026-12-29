@@ -19,7 +19,10 @@ vec2 runoffST(vec2 pane,bool frontPane){
  return p*vec2(.1,.4);
 }
 float surfaceWater(vec3 p){
- return 1.-wipe*(1.-smoothstep(.19,.325,length(p-clearSpot)));
+ // Outside, the top rail shadows the glass from nearly vertical rain.
+ // A hand on the room side cannot remove runoff or its light on the sill.
+ float shelter=smoothstep(2.31,2.77,p.y);
+ return 1.-.63*shelter*(1.-min(.69,abs(weather.z)));
 }
 vec2 wetCoordinate(vec2 pane,vec2 grain){
  return pane+(grain-.5)*vec2(.036,-.024);

@@ -33,6 +33,7 @@ export class Presence {
   private previous?: Pose;
   private time = 0;
   private phase = .56;
+  get exhale() { return range(this.phase, .37, .54) * (1 - range(this.phase, .64, .89)); }
   private settled = 0;
   effort = 0;
   cycle = 4.7;
@@ -41,13 +42,14 @@ export class Presence {
   reset() {
     this.previous = undefined;
     this.phase = .56;
+    this.cycle = 4.7;
     this.time = this.effort = this.settled = 0;
     this.inhale = false;
     this.x.reset();
     this.z.reset();
   }
 
-  advance(pose: Pose, dt: number, state: 'stand' | 'rest' | 'steady', reduced: boolean) {
+  advance(pose: Pose, dt: number, state: 'stand' | 'rest' | 'steady', reduced: boolean): Pose {
     this.inhale = false;
     const prior = this.previous;
     this.previous = pose;
@@ -86,8 +88,7 @@ export class Presence {
     const reach = weight * (.00132 * Math.sin(1.29 * t + .76) + .00175 * chest);
     const lift = weight * (.00318 * chest + .00033 * Math.sin(.62 * t));
     const tracking = rest ? 1.28 : .34;
-    // The automatic eye offset decays during the first step of a turn.
-    // Keep the voluntary change in aim one-to-one with the controls.
+    // Keep voluntary changes in aim one-to-one with the controls.
     return {
       eye: [
         pose.eye[0] + lateral * cos + reach * sin + inertialX,

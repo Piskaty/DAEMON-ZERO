@@ -165,7 +165,10 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
       const radius = Math.min(56, Math.round(w * 0.145), Math.round(h * 0.145));
       deck.stick = { x: pad + radius + 7, y: h - pad - radius - 7 - rise, radius };
     }
-    if (state.resting) primary(['Get up', 'Escape', true], rise);
+    if (state.resting && state.hit === 'Pet cat') {
+      primary(['Pet cat', 'e', true], rise);
+      primary(['Get up', 'Escape'], rise + 56);
+    } else if (state.resting) primary(['Get up', 'Escape', true], rise);
     else if (state.seated) {
       primary(['Lean in', 'F3', true], rise);
       primary(['Stand up', ' '], rise + 56);

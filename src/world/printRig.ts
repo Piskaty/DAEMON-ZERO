@@ -91,12 +91,17 @@ export const filmColor = `
  if(mat==${M.Print}&&fx==${Fx.InstantPrint}){
    vec3 dye=texture(positive,uv).rgb;
    vec2 gate=abs((uv-vec2(.5,.429166667))/vec2(.44,.36666667));
-   if(max(gate.x,gate.y)<1.&&rollers.z<1.){
-     float density=rollers.z+.065*(.5-uv.y)+.018*(noise(uv*16.)-.5);
-     float black=smoothstep(.03,.76,density);
-     vec3 silver=vec3(.69,.754,.74);
-     vec3 mono=vec3(dot(dye,vec3(.266,.596,.138)));
-     dye=mix(silver,mix(mono,dye,smoothstep(.19,.95,density)),black);
+   if(max(gate.x,gate.y)<1.){
+     // Compensate for viewing the scene through reflective stock twice.
+     // Keep the black point, paper white and stamped margin unchanged.
+     dye+=.225*dye*(1.-dye);
+     if(rollers.z<1.){
+       float density=rollers.z+.065*(.5-uv.y)+.018*(noise(uv*16.)-.5);
+       float black=smoothstep(.03,.76,density);
+       vec3 silver=vec3(.69,.754,.74);
+       vec3 mono=vec3(dot(dye,vec3(.266,.596,.138)));
+       dye=mix(silver,mix(mono,dye,smoothstep(.19,.95,density)),black);
+     }
    }
    albedo=dye*dye*1.45;
  }else`;

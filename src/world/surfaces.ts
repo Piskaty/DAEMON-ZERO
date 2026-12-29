@@ -24,7 +24,8 @@ export function sillCasters({ indices, vertices, interior }: Interior) {
   for (let i = 0; i < interior; i += 6) {
     const fx = bytes[indices[i]! * 28 + 27]!;
     if (!(fx >= Fx.CatBody && fx <= Fx.CatFace || fx === Fx.Blind || fx === Fx.Cup ||
-        fx === Fx.Hand || fx === Fx.Sleeve || fx === Fx.Headphones)) {
+        fx === Fx.Hand || fx === Fx.Sleeve || fx === Fx.Headphones ||
+        fx === Fx.WindowHand || fx === Fx.WindowCuff)) {
       let reject = 15;
       for (let j = 0; j < 4 && reject; j++) {
         const k = indices[i + (j === 3 ? 5 : j)]! * 7;

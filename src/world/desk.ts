@@ -3,6 +3,7 @@ import { spineUV } from './printShop';
 import { type Vec, deskAngle, origin, speakerJack, tubeSize, unit } from './space';
 import { Mesh, M, Fx } from './mesh';
 import { taskChair } from './chair';
+import { deskEffects } from './deskEffects';
 const iron = 0x323839,
   black = 0x171d20,
   cream = 0xccc1a1,
@@ -83,10 +84,27 @@ function crt(b: Mesh) {
     for (const s of [-1, 1]) b.box(s * 0.394, 1.32 - i * 0.017, -0.134, 0.003, 0.008, 0.123, iron);
   }
   b.label([-0.259, 0.889, 0.016], 0.148, 0.033, 'VALTEC|MULTISYNC  •  28', 0xd1c396);
-  for (const x of [0.195, 0.236, 0.319]) {
-    b.rod([x, 0.887, 0.011], [x, 0.887, 0.024], 0.016, iron, M.Enamel, 20);
-    b.rod([x, 0.887, 0.024], [x, 0.887, 0.027], 0.012, 0x978f76);
-    b.box(x, 0.895, 0.028, 0.002, 0.006, 0.003, black);
+  // Two knurled picture controls with inset pointers. The adjacent
+  // latching power switch has a recessed face and no rotary scale.
+  for (const [x, angle] of [[.195, -.202], [.236, .641], [.319, 0]] as const) {
+    const button = angle === 0;
+    b.lathe([x, .887, .011], [x, .887, .026],
+      [[0, .0167], [.23, .0167], [.32, .0158], [.32, .0145],
+        [.84, .0144], [.96, .0138], [1, .0127], [1, .0115]],
+      iron, M.Enamel, 22);
+    b.lathe([x, .887, .025], [x, .887, .0271],
+      [[0, .0119], [.81, .0119], [1, .0108], [button ? .32 : 1, 0]],
+      button ? 0x908570 : 0xb2a687, M.Steel, 22);
+    if (button) continue;
+    const s = Math.sin(angle), c = Math.cos(angle);
+    b.plate([x + .0075 * s, .887 + .0075 * c, .0274], .00186, .0076,
+      black, M.Enamel, Fx.None, undefined, [c, -s, 0], [s, c, 0]);
+    for (let j = 0; j < 26; j++) {
+      const a = angle + j * 2 * Math.PI / 26;
+      const u = Math.sin(a), v = Math.cos(a);
+      b.plate([x + .0145 * u, .887 + .0145 * v, .01955], .00145, .0065,
+        black, M.Enamel, Fx.None, undefined, [v, -u, 0], [0, 0, -1]);
+    }
   }
   for (let i = 0; i < 15; i++) b.box(0.077 + i * 0.0057, 0.889, 0.0129, 0.0023, 0.026, 0.002, iron);
   for (const s of [-1, 1]) {
@@ -574,39 +592,8 @@ export function workstation(b: Mesh) {
   b.rod([1.249, 1.084, 0.166], [1.249, 1.084, 0.181], 0.019, iron, M.Enamel, 20);
   b.rod([1.249, 1.084, 0.181], [1.249, 1.084, 0.184], 0.014, cream, M.Enamel, 20);
   b.box(1.31, 1.137, 0.173, 0.016, 0.009, 0.008, 0x71ffd0, M.Light, 0, Fx.Watch);
-  // A transit token, a stack of floppies and a bus transfer under the display.
-  for (let i = 0; i < 3; i++) {
-    const y = 0.806 + i * 0.011;
-    b.box(0.694, y, 0.172, 0.12, 0.011, 0.13, i === 2 ? 0xa74d2f : iron, M.Enamel, 0.003);
-    b.box(0.697, y + 0.0062, 0.141, 0.064, 0.002, 0.048, black);
-    b.box(0.693, y + 0.006, 0.199, 0.093, 0.003, 0.054, cream);
-  }
-  b.label([0.693, 0.836, 0.198], 0.087, 0.049, 'LOCAL|BACKUP', 0xffffff, M.Print, Fx.None, right, up);
-  for (let i = 0; i < 4; i++)
-    b.rod(
-      [0.811 + i * 0.018, 0.801, 0.183 + i * 0.029],
-      [0.811 + i * 0.018, 0.805, 0.183 + i * 0.029],
-      0.017,
-      brass,
-      M.Steel,
-      16,
-    );
-  b.label(
-    [-0.398, 0.801, 0.414],
-    0.123,
-    0.059,
-    'EAST|SINGLE    RIDE',
-    cream,
-    M.Print,
-    Fx.None,
-    [0.966, 0, 0.259],
-    [0.259, 0, -0.966],
-  );
+  deskEffects(b);
   b.plate([-0.241, 1.417, 0.0136], 0.107, 0.026, 0xffffff, M.Print, Fx.None, spineUV(12));
-  b.box(-0.15, 0.907, 0.042, 0.076, 0.059, 0.002, 0xd3be7a, M.Cloth);
-  for (let i = 0; i < 4; i++)
-    b.box(-0.148, 0.917 - 0.008 * i, 0.044, 0.043 + (i % 2) * 0.012, 0.002, 0.001, 0x51382b);
-  b.box(-0.15, 0.936, 0.044, 0.048, 0.011, 0.002, 0xecddb1, M.Cloth);
   // Handset on desk
   b.box(-0.553, 0.814, 0.349, 0.109, 0.029, 0.193, black, M.Enamel, 0.013, Fx.Phone);
   b.label([-0.553, 0.829, 0.347], 0.093, 0.146, 'CALL|4B   •   LINE', 0x6aeee1, M.Sign, Fx.Signal, right, up);

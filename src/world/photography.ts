@@ -9,6 +9,8 @@ const subjects: Record<string, string> = {
   bed: 'THE OTHER SIDE', clock: 'LAST CALL', tape: 'LOOPBACK', radio: 'SHORTWAVE',
   board: 'THE THREAD', photo: 'THE ARCHIVE', door: 'THE LANDING',
   maker: 'LAST POT', window: 'METRO EAST', blinds: 'EAST LINE', rest: 'AFTER HOURS',
+  service: '04   /   UNSCHEDULED', station: 'METRO EAST', train: 'EAST LINE   /   04',
+  reply: '4B   /   RETURN SIGNAL',
   phone: 'ON HOLD', drawer: 'THE ARCHIVE', feed: 'LIVE FEED', lamp: 'WORK LIGHT',
 };
 export type CameraMode = 'away' | 'aim' | 'develop' | 'album';
@@ -18,6 +20,7 @@ export class Photography {
   mode: CameraMode = 'away';
   selected = 0;
   subject = '';
+  filed = false;
   private returning = false;
   private lens = 0;
   private focal = Number(lenses[0]);
@@ -43,11 +46,13 @@ export class Photography {
   }
   stow() {
     this.mode = 'away';
+    this.filed = false;
     this.raise = 0;
     this.age = 0;
     this.returning = this.request = this.failed = this.settled = false;
   }
   aim() {
+    this.filed = false;
     this.settled = this.active;
     this.mode = 'aim';
     this.returning = false;
@@ -126,6 +131,7 @@ export class Photography {
 
   get title() {
     if (this.failed) return 'Exposure failed. Try another frame.';
+    if (this.filed && this.mode === 'develop' && !this.winding) return 'Metro East   /   Photo filed on F6';
     if (this.album.temporary) return 'Prints available in this tab only';
     if (this.album.loading) return 'Loading photographs…';
     if (this.gallery) return '4B    /    ' + (this.selected + 1) + '  of  ' + this.album.count;

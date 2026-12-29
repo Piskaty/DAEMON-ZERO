@@ -2,7 +2,7 @@
 // let the room place and colour it. Frequencies are in Hz and time in seconds.
 const cues = {
   wood: [0.41, 0.225], rug: [0.38, 0.142], mat: [0.34, 0.16], cloth: [0.47, 0.041],
-  breath: [1.73, 0.052], sit: [0.5, 0.144], weight: [0.59, 0.161],
+  breath: [3.39, 0.046], brush: [.87, .052], sit: [0.5, 0.144], weight: [0.59, 0.161],
   switch: [0.162, 0.121], relay: [0.18, 0.078], tap: [0.13, 0.094], plug: [0.241, 0.129],
   tape: [1.13, 0.121], buzz: [0.26, 0.089], drawer: [0.5, 0.117], knock: [1.01, 0.29],
   blinds: [0.84, 0.154], glass: [0.29, 0.128], swipe: [0.68, 0.129], purr: [2.83, 0.099],
@@ -88,12 +88,27 @@ export function excitation(name: Foley, seed = 0) {
       break;
     }
     case 'cloth': fabric(0); break;
-    case 'breath':
-      scrape(0, 0.72, 346, 1548, 0.96, 0.23, 0.56);
-      scrape(0.053, 0.69, 1710, 2990, 0.64, 0.21, 0.39);
-      scrape(0.643, 1.719, 114, 748, 1.14, 0.2, 0.78);
-      scrape(0.77, 1.52, 518, 2180, 0.45, 0.152, 0.65);
+    case 'breath': {
+      // Turbulent airflow rises gently, pauses at the top of the breath
+      // and falls into a longer, lower exhalation. Vary the nasal resonance.
+      const pitch = .94 + .12 * random();
+      let low = 0, mid = 0, high = 0, formant = 0, velocity = 0;
+      for (let i = 0; i < data.length; i++) {
+        const t = i / sr;
+        const out = t >= 1.38;
+        const u = out ? (t - 1.38) / 2.01 : t / 1.38;
+        const flow = Math.sin(.5 * tau * (u + .13 * Math.sin(.5 * tau * u)));
+        const air = (random() - .5) * flow * flow;
+        low += .061 * (air - low);
+        mid += (out ? .168 : .225) * (air - mid);
+        high += .471 * (air - high);
+        const resonance = (out ? .117 : .215) * pitch * (.91 + .21 * flow);
+        velocity += resonance * (mid - low - formant - velocity * .49);
+        formant += resonance * velocity;
+        data[i] = formant * .73 + (mid - low) * .65 + (high - mid) * (out ? .043 : .21);
+      }
       break;
+    }
     case 'sit':
     case 'drawer': {
       const caster = name === 'sit';
@@ -192,10 +207,27 @@ export function excitation(name: Foley, seed = 0) {
       }
       break;
     }
-    case 'purr':
-      // Quiet fur movement accompanies the separate close recording.
-      for (let i = 0; i < 3; i++) scrape(i * 0.861, i * 0.861 + 0.919, 116, 837, 0.27, 0.263, 0.56);
+    case 'brush':
+      scrape(0, .74, 231, 1738, .79, .247, .88);
+      scrape(.14, .825, 627, 3230, .25, .143, .72);
+      scrape(.42, .87, 390, 1689, .16, .081, .97);
       break;
+    case 'purr': {
+      // Pressure pulses continue on both halves of a breath. Their
+      // harmonics carry the rhythm on speakers with little bass extension.
+      let phase = 0, air = 0;
+      const pitch = 25.8 + random() * 1.31;
+      for (let i = 0; i < data.length; i++) {
+        const t = i / sr, lungs = Math.sin(t * 3.49);
+        phase += tau / sr * (pitch - .89 * lungs + .36 * Math.sin(t * 7.12));
+        air += .14 * (random() - .5 - air);
+        const pulse = .29 * Math.sin(phase) + .36 * Math.sin(2 * phase + .34)
+          + .36 * Math.sin(3 * phase) + .21 * Math.sin(4 * phase + .43) + .12 * Math.sin(6 * phase);
+        const weight = (.27 + .73 * Math.abs(lungs)) * Math.min(1, t / .29, (length - t) / .31);
+        data[i] = weight * (pulse + air * (1.72 + .94 * Math.sin(phase)));
+      }
+      break;
+    }
     case 'cup':
     case 'lift':
     case 'pot': {

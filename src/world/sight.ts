@@ -1,6 +1,7 @@
 import { bearings, blinds, blockers, bounds, desk, deskAngle, forward, rayScalar, type Pose, type Vec } from './space';
 import { cameraBasis } from './visibility';
 import { trains } from './state';
+import { frameGate } from './filmAlbum';
 
 const studio = [
   ...blockers,
@@ -55,10 +56,9 @@ export class StationObservation {
   get ready() {
     return this.sign >= .23 && this.train >= .23;
   }
-  // The phone's narrow crop often shows these in sequence. Allow either
-  // order, but don't credit a single accidental frame during a turn.
-  observe(p: Pose, focal: number, aspect: number, slats: number, rail: number, dt: number) {
-    if (this.ready || dt <= 0 || slats >= .986) return;
+
+  private sample(p: Pose, focal: number, aspect: number, slats: number, rail: number, exposure: boolean) {
+    if (slats >= .986) return 0;
     const { look, right, up } = this;
     cameraBasis(p, look, right, up);
     const visible = (x: number, y: number, z: number) => {
@@ -68,21 +68,52 @@ export class StationObservation {
           Math.abs(dx * up[0] + dy * up[1] + dz * up[2]) * focal > depth * .959) return false;
       return clearPane(p.eye, dx, dy, dz, slats);
     };
-    if (this.sign < .23) {
+    let seen = 0;
+    if (exposure || this.sign < .23) {
       const [x, y, z] = bearings[1]!.point;
-      const seen = Number(visible(x - 1.28, y, z)) + Number(visible(x, y, z)) + Number(visible(x + 1.28, y, z));
-      if (seen >= 2) this.sign += dt;
+      // The label is mounted on the near face of the steel housing.
+      // Require a readable section of both words in a single exposure.
+      if (exposure) {
+        if (visible(x - 1.44, y, -12.941) && visible(x, y, -12.941) && visible(x + 1.44, y, -12.941)) seen |= 1;
+      } else if (Number(visible(x - 1.28, y, z)) + Number(visible(x, y, z)) + Number(visible(x + 1.28, y, z)) >= 2) {
+        seen |= 1;
+      }
     }
     const offset = trains(rail);
-    if (this.train < .23 && Math.abs(offset) < 24) {
+    if ((exposure || this.train < .23) && Math.abs(offset) < 24) {
       for (let car = -1.5; car <= 1.5; car++) {
         const center = offset + car * 7.96;
-        if (visible(center - 2, -.68, -10.22) || visible(center + 2, -.68, -10.22) ||
-            visible(center, -.61, -10.22)) {
-          this.train += dt;
+        const leftDoor = visible(center - 2, -.68, -10.22), rightDoor = visible(center + 2, -.68, -10.22);
+        const window = visible(center, -.61, -10.22);
+        // A mullion can split a carriage down the middle. One door and
+        // a neighbouring light are sufficient to identify the service.
+        const match = exposure
+          ? leftDoor && (window || visible(center - 1, -.61, -10.33) || visible(center - 3, -.61, -10.33))
+            || rightDoor && (window || visible(center + 1, -.61, -10.33) || visible(center + 3, -.61, -10.33))
+          : leftDoor || rightDoor || window;
+        if (match) {
+          seen |= 2;
           break;
         }
       }
     }
+    return seen;
+  }
+
+  // The phone's narrow crop often shows these in sequence. Allow either
+  // order, but don't credit a single accidental frame during a turn.
+  observe(p: Pose, focal: number, aspect: number, slats: number, rail: number, dt: number) {
+    if (this.ready || dt <= 0) return;
+    const seen = this.sample(p, focal, aspect, slats, rail, false);
+    if (seen & 1) this.sign += dt;
+    if (seen & 2) this.train += dt;
+  }
+
+  // Viewfinder overscan is excluded. Sample the lens as it is now, even
+  // during a change of focal length. Never rely on a previous observation.
+  photograph(p: Pose, focal: number, aspect: number, slats: number, rail: number) {
+    const gate = frameGate(aspect, 1);
+    const seen = this.sample(p, focal / gate.height, gate.width / gate.height, slats, rail, true);
+    return seen === 3 ? 'service' : seen === 2 ? 'train' : seen === 1 ? 'station' : '';
   }
 }

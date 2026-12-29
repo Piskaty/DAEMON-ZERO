@@ -62,6 +62,10 @@ On **F7**, start a bounded rule such as `watch trace >= 30 every 2s`. Use **Rout
 
 At the sink, aim at a tap handle and press **E** to adjust the hot and cold water separately. Aim at the spout or basin to start or stop the flow. Listen for water still in flight when you shut it off. At the machine, wait for the coffee to finish pouring before lifting the mug. Leave it on the counter, desk or sill to free your hands for the camera.
 
+Look at the cat and press **E** to kneel. Press **E** again to offer a hand, or tap **Pet cat** on a touchscreen. Watch the ear turn and the paws shift as the cat leans into the stroke. Press again during contact to keep petting, look away to draw back, or use **F10** to stand. The cat remembers successful greetings and comes forward sooner on later visits. Reduced motion keeps the sound and a short text response.
+
+Headphones make it easier to follow the movement of sound in the apartment. Turn during a knock or a message on tape and listen for the first reflections from the walls. Your breathing and sleeve stay close while each footstep sounds from the spot where it landed. The breath and fur cues combine original Sound-generated recordings with synthesized airflow and friction. If those clips are still loading, the synthesized layer plays on its own.
+
 The instant camera uses the actual view through its 5∶4 gate. The finder marks and game controls stay off the exposure. The rollers feed the sheet into your left hand and the image develops over several seconds. The wall holds six prints. The seventh replaces the oldest, so use **Y** to keep a favourite. On a touchscreen use **Menu → Camera** and **JPG**. The shots stay in this browser’s IndexedDB on this origin. The save carries only the album key. Exported campaign saves therefore omit the pictures. If browser storage is blocked, prints remain available during play.
 
 ## In-game gallery

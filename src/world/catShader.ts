@@ -1,11 +1,10 @@
-import { catBed, catHead, collar, headTravel, orbitCos, orbitRadius, orbitSin, orbitX, orbitZ } from './catMotion';
+import { catBed, catCentre as centre, catHead, collar, orbitCos, orbitRadius, orbitSin, orbitX, orbitZ } from './catMotion';
+import { petPad } from './catTouch';
 import { Fx } from './mesh';
 import { add, lantern } from './space';
 
 const bed = `vec3(${catBed.join(',')})`;
 const skull = `vec3(${add(catBed, catHead).join(',')})`;
-const travel = `vec3(${headTravel.join(',')})`;
-const centre = `(${skull}+catPose.y*${travel}+vec3(0.,.0016*catPose.x,.037*max(.0,catTurn.y)))`;
 
 // The contact bake resolves the immobile pressure under the limbs. This is
 // the moving near-field shadow from the jaw and chest on the same board.
@@ -136,6 +135,10 @@ export function poseCat(depthOnly: boolean) {
         P.z-=scruff*(.005+.008*throat);
         P.y-=scruff*throat*.0104;
         P.y-=.0012*catMuscle.z*throat*(1.-smoothstep(.018,.048,P.z));
+        if(catTouch.y>0.){
+          float push=catTouch.y*(1.-smoothstep(.003,.024,length(P-${petPad})));
+          P+=vec3(.0019,-.0021,-.0017)*push;
+        }
         ${depthOnly ? '' : 'N.y+=.18*scruff*throat;'}
       }else if(fx==${Fx.CatEar}){
         ${depthOnly ? '' : `
@@ -153,6 +156,7 @@ export function poseCat(depthOnly: boolean) {
         P.x+=side*root*(.006-.012*lift);
         P.y-=root*(.004*(1.-lift)+.007*steer*steer);
         P.z+=root*(.005*lift-.014*steer);
+        if(side<0.) P.z-=root*.014*catTouch.y;
         ${depthOnly ? '' : 'N.xz=swivel*N.xz;'}
       }else if(fx==${Fx.CatFace}&&color.g>.91){
         // The lower fan rests against the board. The cheek nearest the
@@ -164,6 +168,7 @@ export function poseCat(depthOnly: boolean) {
         float soft=(1.-lift)*smoothstep(.043,.072,-P.y);
         P.y+=tip*(.0052+.003*catPose.x+.005*lift+.017*soft-.003*catPose.w+.003*flex);
         P.z+=tip*(.019*lift+.023*soft+.004*catPose.w+.005*flex)+.004*fold;
+        if(side<0.)P.y-=.009*tip*catTouch.y;
       }
       mat2 roll=mat2(catRig.xy,-catRig.y,catRig.x);
       mat2 pitch=mat2(catTurn.zw,-catTurn.w,catTurn.z);
@@ -201,7 +206,7 @@ vec3 glassEye(vec3 rest,vec3 n,vec3 v,vec3 energy,float sky){
  float rad=length(ir);
  float phi=atan(ir.y,ir.x+.00001);
  float exposure=sat(.21*sky+.24*roomLight+.69*dawn+.31*storm.y+.215*catMuscle.w);
- float w=.798-.636*exposure;
+ float w=.748-.595*exposure;
  vec2 pupilUV=ir/vec2(w,.889-.104*exposure);
  // As light reaches the pupil the two opposing arcs draw in from
  // the sides. The ends narrow gradually before it becomes a slit.
@@ -222,8 +227,13 @@ vec3 glassEye(vec3 rest,vec3 n,vec3 v,vec3 energy,float sky){
  float lower=smoothstep(.04+cover,.24+cover,uv.y);
  float upper=1.-smoothstep(.36-cover*.66,.852-cover,uv.y);
  float lidShadow=(.47+.53*lower)*(.155+.845*upper);
+ // Light refracted through the upper cornea collects on the opposite
+ // iris margin. The pupil and inner edge of the eyelid stay dark.
+ vec3 incident=faceDirection(normalize(opal-P));
+ float limbalLight=sat(-dot(ir,vec2(dot(incident,horiz),incident.y)))*
+    smoothstep(.34,.68,rad)*(1.-smoothstep(.77,1.08,rad));
  vec3 l=mix(iris,vec3(.0015,.002,.0031),pupil)*lidShadow*
-    (energy+vec3(.36,.43,.48)*sky+vec3(.19,.178,.152)*roomLight);
+    (energy+vec3(.36,.43,.48)*sky+vec3(.237,.23,.186)*roomLight*(1.+3.4*limbalLight));
  // Project the curved tear film into the same box-corrected room probe
  // as the varnish. Restore the luminance of the small individual lamps
  // lost to the low resolution and limited range of the cube capture.
@@ -238,11 +248,16 @@ vec3 glassEye(vec3 rest,vec3 n,vec3 v,vec3 energy,float sky){
  vec3 diff=normalize(toOpal)-r;
  float dome=length(diff*vec3(1.,1.42,1.))*length(toOpal);
  float op=(1.-smoothstep(.027,.121,dome))*(.93+.07*cos(128.*diff.z));
- float bed=glint(normalize(vec3(${lantern.join(',')})-P),r,.083);
- float task=glint(normalize(lamp-P),r,.092);
- float bulb=glint(normalize(nearestBulb(P.x+1.8*r.x)-P),r,.083);
- vec3 sparkle=roomLight*(vec3(.83,.56,.385)*op+vec3(1.07,.69,.38)*(bed+bulb));
- sparkle+=vec3(1.05,1.,.92)*taskLight.rgb*taskLight.a*task;
+ // Convolve the smallest source images with the pixel footprint. Preserve
+ // their integrated energy as the two eyes occupy fewer and fewer pixels.
+ float footprint=clamp(.24*length(fwidth(r)),.0,.172);
+ float width=sqrt(.009604+footprint*footprint);
+ float area=.009604/(width*width);
+ float bed=glint(normalize(vec3(${lantern.join(',')})-P),r,width);
+ float task=glint(normalize(lamp-P),r,width);
+ float bulb=glint(normalize(nearestBulb(P.x+1.8*r.x)-P),r,width);
+ vec3 sparkle=roomLight*(vec3(.83,.56,.385)*op+vec3(1.24,.84,.56)*(bed+bulb)*area);
+ sparkle+=vec3(1.24,1.19,1.08)*taskLight.rgb*taskLight.a*task*area;
  l+=sparkle*(.28+.72*lidShadow);
  return l;
 }
@@ -446,6 +461,15 @@ export const shadeCat = (forReflection: boolean) => `
       contact*=1.-.38*jaw;
    }
    contact=mix(contact,.79,scruff);
+   if(catTouch.w>.6){
+     vec3 finger=P-(${centre}+catForward(${petPad}));
+     float occlusion=1.-smoothstep(.006,.041,length(finger));
+     vec3 across=finger+.063*cameraRight-vec3(0.,.029,.0);
+     float palmShade=1.-smoothstep(.023,.126,length(across));
+     float reachHand=smoothstep(.72,1.,catTouch.w);
+     contact*=1.-reachHand*min(.72,.58*occlusion*catTouch.y+.31*palmShade);
+     opalVis*=1.-reachHand*.35*palmShade;
+   }
    opalVis=mix(opalVis,.58,scruff);
    vec3 warm=roomLight*vec3(.81,.43,.182)*opalVis;
    vec3 direct=warm*sat(.28+.73*dot(n,key));

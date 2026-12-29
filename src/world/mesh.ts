@@ -1,5 +1,6 @@
 import { labelSlots, legendUV } from './printShop';
 import { fieldNotes } from './housewares';
+import { deskInk } from './deskInk';
 import { nightMap } from './nightMap';
 import { nightline } from './print';
 import { type Vec, add, sub, cross, dot, scale, unit, lerp } from './space';
@@ -538,8 +539,8 @@ export class Atlas {
     ctx.beginPath();
     ctx.rect(0, 0, 248, 120);
     ctx.clip();
-    if (id === '@FIELDNOTES') {
-      fieldNotes(ctx);
+    if (id === '@FIELDNOTES' || deskInk(ctx, id)) {
+      if (id === '@FIELDNOTES') fieldNotes(ctx);
       ctx.restore();
       return uv;
     }

@@ -4,6 +4,7 @@ import { bakeContacts } from './contacts';
 import { tileBytes } from './detailMaps';
 import { probeBytes } from './bounce';
 import { details } from './details';
+import { windowHand } from './windowHand';
 import { landing } from './landing';
 import { practicals } from './practicals';
 import { Atlas, Mesh, stride, Fx, M, voxels, Tile, layers } from './mesh';
@@ -192,6 +193,7 @@ function apartment(geometry?: Geometry) {
   workstation(b);
   furnishings(b);
   details(b);
+  windowHand(b);
   b.flush();
   inside = false;
   return b;

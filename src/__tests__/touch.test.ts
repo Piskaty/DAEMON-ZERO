@@ -191,6 +191,7 @@ describe('thumb controls', () => {
     expect(keys(state({ hit: 'Use terminal' }))).not.toContain('F3');
     expect(keys(state({ seated: true }))).toEqual(expect.arrayContaining([' ', 'F3']));
     expect(state({ resting: true }).stick).toBeUndefined();
+    expect(keys(state({ resting: true, hit: 'Pet cat' }))).toEqual(expect.arrayContaining(['e', 'Escape']));
     expect(keys(state({ paused: true }))).toEqual(['Escape']);
     expect(state({ loopback: true }).stick).toBeUndefined();
     expect(keys(state({ loopback: true }))).toEqual(['Escape', 'a', 's', 'd']);

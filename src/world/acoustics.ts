@@ -1,4 +1,4 @@
-import { blockers, clamp, deskAngle, origin, random, rayScalar, type Pose, type Vec } from './space';
+import { blockers, clamp, deskAngle, origin, random, range, rayScalar, type Pose, type Vec } from './space';
 
 // Coordinates follow the rug in desk.ts and the woven mat in interior.ts.
 export function floorAt([x, , z]: Vec) {
@@ -41,21 +41,34 @@ export function soundPath(pose: Pose, source: Vec, blinds = 0) {
   };
 }
 
-// First-order image sources in the room shell. Rank by received pressure
-// and retain two distinct bounce paths. The dense tail handles later returns.
+// Retain the identity of each reflecting plane for the voice's whole life.
+// Re-ranking mid-syllable would jump between two unrelated delay lengths.
+class ImageSource {
+  pan = 0;
+  delay = 0;
+  gain = 0;
+
+  constructor(private x: number, private y: number, private z: number, private pressure: number) {}
+
+  follow(pose: Pose, direct: number) {
+    const dx = this.x - pose.eye[0], dy = this.y - pose.eye[1], dz = this.z - pose.eye[2];
+    const length = Math.hypot(dx, dy, dz);
+    this.delay = Math.max(0, (length - direct) / 343);
+    this.pan = azimuth(dx, dz, pose.yaw);
+    this.gain = this.pressure * (0.89 + direct) / (0.89 + length) * range(this.delay, .0001, .00055);
+  }
+}
+
+// Two strongest first-order returns. The dense tail handles later arrivals.
 export function reflections(pose: Pose, source: Vec) {
   const [x, y, z] = source;
   const [ex, ey, ez] = pose.eye;
   const direct = Math.hypot(x - ex, y - ey, z - ez);
-  const candidates: { pan: number; delay: number; gain: number }[] = [];
+  const candidates: ImageSource[] = [];
   function image(px: number, py: number, pz: number, reflection: number) {
-    const length = Math.hypot(px - ex, py - ey, pz - ez);
-    const delay = (length - direct) / 343;
-    if (delay < 0.00055) return;
-    candidates.push({
-      pan: azimuth(px - ex, pz - ez, pose.yaw), delay,
-      gain: reflection * (0.89 + direct) / (0.89 + length),
-    });
+    const echo = new ImageSource(px, py, pz, reflection);
+    echo.follow(pose, direct);
+    if (echo.delay >= .00055) candidates.push(echo);
   }
   image(-8 - x, y, z, 0.235);
   image(8 - x, y, z, 0.213);
@@ -94,7 +107,7 @@ export class SoundSource {
   private filter: BiquadFilterNode;
   private level: GainNode;
   private pan: StereoPannerNode;
-  private echoes: StereoPannerNode[] = [];
+  private echoes: { image: ImageSource; delay: DelayNode; bounce: GainNode; pan: StereoPannerNode }[] = [];
 
   constructor(
     ctx: AudioContext, input: AudioNode, output: AudioNode, tail: AudioNode,
@@ -113,7 +126,7 @@ export class SoundSource {
       bounce.gain.value = echo.gain;
       pan.pan.value = echo.pan;
       this.level.connect(delay).connect(bounce).connect(pan).connect(output);
-      this.echoes.push(pan);
+      this.echoes.push({ image: echo, delay, bounce, pan });
     }
   }
 
@@ -126,12 +139,43 @@ export class SoundSource {
     adjust(this.filter.frequency, this.dialogue ? Math.max(3100, path.cutoff) : path.cutoff);
     adjust(this.level.gain, this.dialogue ? 1.04 + 0.26 * path.gain : path.gain);
     adjust(this.pan.pan, path.pan * (this.dialogue ? 0.71 : 1));
+    if (now !== undefined) for (const { image, delay, bounce, pan } of this.echoes) {
+      image.follow(pose, path.distance);
+      adjust(delay.delayTime, image.delay);
+      adjust(bounce.gain, image.gain);
+      adjust(pan.pan, image.pan);
+    }
   }
 
   dispose() {
     this.filter.disconnect();
     this.level.disconnect();
     this.pan.disconnect();
-    for (const pan of this.echoes) pan.disconnect();
+    for (const { delay, bounce, pan } of this.echoes) {
+      delay.disconnect();
+      bounce.disconnect();
+      pan.disconnect();
+    }
+  }
+}
+
+// Body, hand and camera noise travel with the listener. Keep their direct
+// signal close even after a turn, with a quieter send to the room.
+export class PersonalSound {
+  private direct: StereoPannerNode;
+  private send: GainNode;
+
+  constructor(ctx: AudioContext, input: AudioNode, output: AudioNode, tail: AudioNode, pan: number) {
+    this.direct = ctx.createStereoPanner();
+    this.direct.pan.value = pan;
+    this.send = ctx.createGain();
+    this.send.gain.value = .39;
+    input.connect(this.direct).connect(output);
+    input.connect(this.send).connect(tail);
+  }
+
+  dispose() {
+    this.direct.disconnect();
+    this.send.disconnect();
   }
 }

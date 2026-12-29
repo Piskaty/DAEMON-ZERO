@@ -193,9 +193,14 @@ export function carryInto(
   const mouth = clamp(pose.pitch, -0.34, 0.37);
   const lip = 0.126 * Math.sin(pitch) + 0.048 * Math.cos(pitch);
   const rim = 0.126 * Math.cos(pitch) - 0.048 * Math.sin(pitch);
-  const distance = mix(forward * Math.cos(gaze) - up * Math.sin(gaze),
+  // Kneeling at the bay puts the regular grip below the board and among
+  // the paws. Tuck the hot cup back at the chest while the free hand
+  // reaches forward. Sipping still brings the near rim to the mouth.
+  const cradle = (1 - range(pose.eye[1], .974, 1.34)) * (1 - range(pose.eye[2], -2.153, -1.823)) *
+    (1 - range(Math.abs(pose.eye[0] + .17), .56, .87));
+  const distance = mix(mix(forward * Math.cos(gaze) - up * Math.sin(gaze), .164, cradle),
     0.105 * Math.cos(mouth) + 0.083 * Math.sin(mouth) + lip, tip);
-  const height = mix(forward * Math.sin(gaze) + up * Math.cos(gaze),
+  const height = mix(mix(forward * Math.sin(gaze) + up * Math.cos(gaze), -.329, cradle),
     0.105 * Math.sin(mouth) - 0.083 * Math.cos(mouth) - rim, tip);
   const start = locations[at];
   mug[0] = mix(start[0], pose.eye[0] + distance * sn + right * cs, lift);
@@ -211,7 +216,17 @@ export function carryInto(
   }
   const angle = pose.yaw + 0.092 + lag[0] * 1.8 - rest;
   out.turn = rest + Math.atan2(Math.sin(angle), Math.cos(angle)) * lift;
-  if (lift > 0) clearance(mug, elbow, out.turn, pitch, slats);
+  if (lift > 0) {
+    clearance(mug, elbow, out.turn, pitch, slats);
+    if (mug[2] < -2.27 && mug[1] < .91) {
+      // Include the knuckles on the handle. On pickup from the sill the
+      // grip clears the board before it crosses in front of the animal.
+      const pad = range(mug[0], -.659, -.547) * (1 - range(mug[0], .24, .45)) *
+        (1 - range(mug[1], .806, .91));
+      const near = -2.529 + envelope(-Math.sin(out.turn), -Math.cos(out.turn), pitch);
+      mug[2] += pad * Math.max(0, near - mug[2]);
+    }
+  }
   out.reach = clamp(reach);
   return out;
 }

@@ -1,5 +1,6 @@
 import { Mesh, M, Fx } from './mesh';
-import { random, type Vec, add, sub, unit, cross, pilot, blinds } from './space';
+import { leafGrid } from './hangingPlant';
+import { random, type Vec, add, pilot, blinds } from './space';
 const frame = 0x263336,
   base = 0x33302c;
 function bay(b: Mesh, w: number, count: number) {
@@ -64,11 +65,22 @@ export function plant(b: Mesh, p: Vec, s: number) {
       [0.93, 0.095],
       [0.93, 0],
     ],
-    0xb35e39,
-    M.Enamel,
-    20,
+    0xaa5e3d,
+    M.Plaster,
+    26,
   );
   b.rod(pt(0, 0.189, 0), pt(0, 0.196, 0), s * 0.1, 0x382a1e, M.Floor, 16);
+  // Pale mineral crust below the lip, irregular fired clay and perlite.
+  b.lathe(pt(0, .166, 0), pt(0, .177, 0),
+    [[0, .111 * s], [.27, .112 * s], [.59, .112 * s], [1, .111 * s]], 0xc48157, M.Plaster, 22);
+  const grit = random(713 + Math.round(500 * s));
+  for (let j = 0; j < 17; j++) {
+    const x = .083 * Math.sqrt(grit()) * Math.cos(j * 2.4);
+    const z = .083 * Math.sqrt(grit()) * Math.sin(j * 2.4);
+    const r = .003 + grit() * .009;
+    b.rod(pt(x, .193, z), pt(x + r * .27, .196 + .53 * r, z), s * r,
+      j % 4 ? 0x573321 : 0xb69970, M.Plaster, 5);
+  }
   b.lathe(
     p,
     pt(0, 0.033, 0),
@@ -97,12 +109,21 @@ export function plant(b: Mesh, p: Vec, s: number) {
       );
     b.wire(
       Array.from({ length: 10 }, (_, j) => cane(j / 9)),
-      0.005 * s,
-      0x585232,
-      M.Leaf,
+      (side ? .0047 : .0065) * s,
+      0x746238,
+      M.Plaster,
       5,
     );
     const spin = rng() * Math.PI;
+    // At the growing end, a narrow copper sheath still encloses the
+    // next leaf. Older stems only carry a short dried stipule.
+    if (window && (side === 0 || side === -.58 || side === .6)) {
+      const joint = cane(1);
+      const height = side === 0 ? .104 : .061;
+      const end = add(joint, [.023 * s * Math.cos(spin), s * height, .025 * s]);
+      b.lathe(joint, end, [[0, .004 * s], [.28, .009 * s], [.63, .007 * s],
+        [.84, .004 * s], [1, .0003 * s]], side ? 0x824832 : 0xb25e3d, M.Plaster, 7);
+    }
     for (let i = 0; i < count; i++) {
       const t0 = 0.28 + (0.72 * i) / (count - 1);
       // The new growth at the tip reaches past the older pair.
@@ -110,23 +131,31 @@ export function plant(b: Mesh, p: Vec, s: number) {
       const x = Math.cos(azimuth),
         z = Math.sin(azimuth);
       const length = (window ? 0.242 : 0.163) * (1.36 - 0.66 * t0 + rng() * 0.26);
-      const width = length * (0.157 + rng() * 0.119);
-      const lift = 0.047 + rng() * 0.093;
-      const fall = (window ? 0.182 : 0.109) * (1.13 - t0) * (1 + 0.31 * Math.cos(i * 5 + side));
-      const tint = [0x365427, 0x4a692d, 0x284f33, 0x526427][Math.floor(rng() * 4)]!;
+      const width = length * (.206 + rng() * .103) * (1.18 - .21 * t0);
+      const lift = (.026 + rng() * .056) * (.59 + .43 * t0);
+      const fall = (window ? .178 : .12) * (1.16 - t0) * (1 + .26 * Math.cos(i * 5 + side));
+      // Old leaves sag under their own weight. Newer growth still points
+      // toward the window, with one side of the blade curled inwards.
+      const reach = (window ? .086 : .046) * (t0 - .28) * (.51 + .49 * Math.cos(azimuth + side));
+      const roll = .93 * Math.sin(azimuth + side) + .25 * Math.cos(4 * i);
+      const shade = Math.floor(rng() * 4);
+      const tint = i === count - 1 ? 0x617b34 : [0x324d2f, 0x405c34, 0x255038, 0x365538][shade]!;
       const joint = cane(t0);
       // The centre fold, rippled margin and hooked tip share a continuous
       // UV parameterisation so that each lateral vein follows the curl.
       const blade = (t: number, k: number): Vec => {
-        const d = 0.045 + length * t * (1 - 0.064 * k * k * Math.sin(t * Math.PI));
-        const arc = Math.max(0, Math.sin(Math.PI * t ** 0.83));
-        const u = width * k * arc ** 0.78 * (1.12 - 0.31 * t + 0.075 * Math.sin(21 * t + i + k) + 0.044 * Math.sin(41 * t + k * 3));
+        const d = 0.045 + length * t * (1 - 0.037 * k * k * Math.sin(t * Math.PI));
+        const arc = Math.max(0, Math.sin(Math.PI * t ** 1.104));
+        const notch = i % 4 === 1 ? Math.max(0, 1 - 19 * Math.abs(t - .5714)) * Math.max(0, k) : 0;
+        const across = width * k * arc ** .55 * (1.022 - .141 * t + .031 * Math.sin(21 * t + i + k)
+          + .056 * Math.cos(7 * t + k * 1.92 + side) - .21 * notch);
+        const angle = roll * (.36 + .64 * t) + .31 * Math.cos(t * 3.17 + i * 1.28);
+        const u = across * Math.cos(angle) + length * arc * .047 * Math.sin(azimuth + side + t);
         const y =
-          0.034 +
-          lift * Math.sin(t * 2.82) -
-          fall * t * t -
-          width * arc * (0.41 * k * k + 0.62 * k * Math.sin(t * 4 + i + side)
-            + 0.081 * k * k * Math.cos(24 * t + side + i));
+          .034 + across * Math.sin(angle) + reach * t +
+          lift * Math.sin(t * 2.64) -
+          fall * t * t * (.66 + .34 * t) -
+          width * arc * k * k * (.206 + .075 * Math.cos(24 * t + side + i));
         const depth = z * d - x * u;
         // Shoots by the corner bend towards the room, clear of the blinds.
         const lateral = s * (x * d + z * u);
@@ -134,34 +163,8 @@ export function plant(b: Mesh, p: Vec, s: number) {
         const dx = window && lateral > 0 && p[0] > 0 ? clearance * Math.tanh(lateral / clearance) : lateral;
         return add(joint, [dx, s * y, s * depth * (window ? (depth < 0 ? 0.23 : 0.64) : 1)]);
       };
-      b.rod(joint, blade(0, 0), 0.0026 * s, 0x716537, M.Leaf, 4);
-      const normal = (t: number, k: number) => {
-        const v = Math.max(0.004, Math.min(0.996, t));
-        return unit(
-          cross(sub(blade(v + 0.002, k), blade(v - 0.002, k)), sub(blade(v, k + 0.002), blade(v, k - 0.002))),
-        );
-      };
-      const cols = window ? 4 : 2;
-      const steps = window ? 14 : 10;
-      for (let j = 0; j < steps; j++) {
-        const t = j / steps,
-          r = (j + 1) / steps;
-        for (let l = 0; l < cols; l++) {
-          const k = (2 * l) / cols - 1,
-            q = (2 * (l + 1)) / cols - 1;
-          b.quad(
-            blade(t, k),
-            blade(r, k),
-            blade(r, q),
-            blade(t, q),
-            tint,
-            M.Leaf,
-            Fx.None,
-            [t, k, r, q],
-            [normal(t, k), normal(r, k), normal(r, q), normal(t, q)],
-          );
-        }
-      }
+      b.rod(joint, blade(0, 0), .0026 * s, 0x716537, M.Plaster, 4);
+      leafGrid(b, blade, window ? 14 : 10, window ? 4 : 2, tint, Fx.None);
     }
   }
 }

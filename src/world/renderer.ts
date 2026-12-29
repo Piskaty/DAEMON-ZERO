@@ -1,4 +1,6 @@
 import type { Photography } from './photography';
+import type { PaneContact } from './paneContact';
+import { PaneTexture } from './condensation';
 import { reversedTriangles, sillCasters, sillTile, surfaceBatches, surfaceKinds } from './surfaces';
 import { bounceSlices } from './indirect';
 import { RoomProbe, faceDraws } from './probe';
@@ -6,6 +8,7 @@ import { MirrorMotion, ReflectionPyramid, reflectionFilter, mirrorExtent, mirror
 import { filmStock, gradeSize } from './filmStock';
 import { blockerSampler } from './softShadows';
 import { CatAttention, catPoseInto } from './catMotion';
+import type { CatTouch } from './catTouch';
 import { catFocus } from './sillCamera';
 import { carafePose, coffeeTiming, potInto, sipAngle } from './carry';
 import { printShop } from './printShop';
@@ -276,6 +279,7 @@ class Target {
 }
 export interface Frame {
   camera: Photography;
+  catTouch: CatTouch;
   storm: Storm;
   sink: Sink;
   mug: Vec;
@@ -303,8 +307,7 @@ export interface Frame {
   lamp: number;
   roomLight: number;
   alert: number;
-  patch: Vec;
-  wipe: number;
+  pane: PaneContact;
   office: number;
   off: boolean;
   bed: number;
@@ -370,6 +373,7 @@ export class Renderer4B {
   private volume = this.g.createTexture()!;
   private surfaces = this.g.createTexture()!;
   private runoff = new RainQueue();
+  private pane = new PaneTexture(this.g);
   private rainSurface = new Target(this.g);
   private rainVAO = this.g.createVertexArray()!;
   private drops = this.g.createBuffer()!;
@@ -426,7 +430,7 @@ export class Renderer4B {
   private tableKey = -1;
   private tableUpdate = -1;
   private shadowDirty = true;
-  private shadowKey = new RenderKey(20);
+  private shadowKey = new RenderKey(24);
   private lastScope = -5;
   readonly maxSceneSize = Math.min(
     this.g.getParameter(this.g.MAX_TEXTURE_SIZE),
@@ -460,9 +464,9 @@ export class Renderer4B {
       lightField: 8, materials: 9, practicalDepth: 12, bounceField: 14,
     });
     samplers(g, programs.convolve, { floorImage: 11, deskImage: 13 });
-    samplers(g, this.extProg, { paper: 0, materials: 9 });
+    samplers(g, this.extProg, { paper: 0, materials: 9, paneFilm: 8 });
     samplers(g, this.hallProg, { paper: 0, materials: 9 });
-    samplers(g, programs.film, { depthMap: 2, sunMap: 7, mirror: 4, roomImage: 5, backdrop: 10, runoff: 15, materials: 9 });
+    samplers(g, programs.film, { depthMap: 2, sunMap: 7, mirror: 4, roomImage: 5, backdrop: 10, runoff: 15, materials: 9, paneFilm: 8 });
     g.uniform3f(g.getUniformLocation(programs.film, 'rainLayers'), 1, 2, 3);
     samplers(g, programs.sink, { roomImage: 5, backdrop: 10 });
     samplers(g, programs.downDepth, { depth: 0, scene: 1 });
@@ -807,7 +811,7 @@ export class Renderer4B {
     const calmCat = n.game.crtSettings.reducedMotion;
     const visitor = this.catAttention.advance(time, f.pose, storm,
       power[3]! * f.roomLight ** 2 + f.dawn * (1 - f.slats), calmCat);
-    catPoseInto(this.data, time, rail, train, power[0], calmCat, visitor);
+    catPoseInto(this.data, time, rail, train, power[0], calmCat, visitor, f.catTouch);
     const pour = time - s.poured;
     const headphones = headsetPoseInto(this.headphones, f.pose, f.wear, f.swivel, f.slide);
     const data = this.data;
@@ -874,13 +878,15 @@ export class Renderer4B {
     data[u.fixedSign] = f.fixed;
     data[u.ringing] = (n.incoming && n.seconds < 18) || n.knock || s.pending === 11 ? 1 : 0;
     data[u.op] = n.op;
-    data[u.wipe] = f.wipe;
+    data[u.wipe] = Number(f.pane.field.active);
     data[u.night] = s.phase === 'wave' ? 0 : s.phase === 'dark' ? range(s.elapsed, 1.5, 2.1) : 1;
     data[u.watch] = f.alert;
     data[u.bulletin] = Number(s.morning === 'glass-house' && f.dawn > 0.3);
     data[u.heat] = !s.cold ? range(data[u.fillCup]!, 0, 0.92) * (1 - range(pour, 14, 54)) : 0;
     data.set(f.mug, u.mug);
-    data.set(f.patch, u.clearSpot);
+    data.set(f.pane.pad, u.clearSpot);
+    data.set(f.pane.hand, u.paneHand);
+    data.set(f.pane.signal, u.relayImage);
     data.set(f.elbow, u.elbow);
     data.set(f.lag, u.lag);
     data.set(locations[s.ring], u.ringPos);
@@ -906,8 +912,10 @@ export class Renderer4B {
     const seatedHeight = 0.29 * Math.min(w, h, W, H) / Math.tan(s.fov * Math.PI / 360);
     data[u.tubeRaster] = Math.min(576, Math.round(seatedHeight / 1.2)) / crt.pitch;
     data[u.tubeRaster + 1] = crt.enabled ? crt.scanlines / 100 : 0;
+    // At low Auto scales a scene-sized resolve costs less than running
+    // FXAA at display size once settled. Keep Eco's single-frame path.
     const settle = (!f.camera.active || f.camera.aiming) && storm.flash + storm.glow < .02 && !hall && !f.focus && !f.peek && !f.pullIn && !f.grip && !data[u.carafe] &&
-      !crt.reducedMotion && f.scale >= 0.88 && W * H <= 3_810_000 && s.antialias !== 'off';
+      !crt.reducedMotion && s.graphics !== 'eco' && W * H <= 3_810_000 && s.antialias !== 'off';
     this.still.advance(settle, f.pose, W, H, tan, time, f.steadyPose);
     data[jitter] = this.still.dx;
     data[jitter + 1] = this.still.dy;
@@ -954,6 +962,10 @@ export class Renderer4B {
     key.add(Math.round(f.bed * 12));
     key.add(Math.round(f.plug * 8));
     key.add(Math.round(f.tip * 6));
+    const pad = f.pane.hand[0] > .001;
+    key.add(pad ? Math.round(f.pane.pad[0] * 96) : 0);
+    key.add(pad ? Math.round(f.pane.pad[1] * 96) : 0);
+    key.add(Math.round(f.pane.hand[0] * 30 + data[u.catTouch + 3]! * 36));
     if (key.changed()) this.shadowDirty = true;
     // Quantise movement at approximately one texel of the window view.
     // Cosine as well as sine distinguishes a full head turn at departure.
@@ -1035,6 +1047,7 @@ export class Renderer4B {
     state.sample(4, this.fur);
     state.sample(6, this.cards);
     state.sample(7, this.skylight.tex);
+    this.pane.bind(f.pane.field, this.paper);
 
     const reflections = this.reflectionKey;
     reflections.add(W);
@@ -1383,6 +1396,7 @@ export class Renderer4B {
     ])
       t.dispose();
     this.runoff.dispose();
+    this.pane.dispose();
     g.deleteSampler(this.blockers);
     if (this.filmTexture) g.deleteTexture(this.filmTexture);
     this.planes.dispose();

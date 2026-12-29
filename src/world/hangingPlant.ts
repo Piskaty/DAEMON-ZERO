@@ -1,28 +1,45 @@
 import { Fx, M, type Mesh } from './mesh';
 import { type Vec, add, sub, unit, cross, random } from './space';
 
+// Adjacent facets reuse the same point and derivative samples. A single
+// smooth UV chart spans the midrib, from the petiole to the drip tip.
+export function leafGrid(b: Mesh, blade: (t: number, k: number) => Vec, steps: number,
+  cols: number, color: number, fx: Fx) {
+  const rows = Array.from({ length: steps + 1 }, (_, i) => {
+    const t = i / steps, v = Math.max(.004, Math.min(.996, t));
+    return Array.from({ length: cols + 1 }, (_, j) => {
+      const k = 2 * j / cols - 1;
+      const along = sub(blade(v + .002, k), blade(v - .002, k));
+      const across = sub(blade(v, k + .002), blade(v, k - .002));
+      return { t, k, p: blade(t, k), n: unit(cross(along, across)) };
+    });
+  });
+  for (let i = 0; i < steps; i++) {
+    const a = rows[i]!, c = rows[i + 1]!;
+    for (let j = 0; j < cols; j++) {
+      const left = a[j]!, right = c[j]!, far = c[j + 1]!, near = a[j + 1]!;
+      b.quad(left.p, right.p, far.p, near.p, color, M.Leaf, fx,
+        [left.t, left.k, far.t, far.k], [left.n, right.n, far.n, near.n]);
+    }
+  }
+}
+
 // A folded heart-shaped blade. The midrib runs down the UV seam. Each
 // half curls towards the light and ends in a long, drooping drip tip.
 export function pothos(b: Mesh, node: Vec, angle: number, size: number, color: number) {
   const x = Math.cos(angle), z = Math.sin(angle);
   const blade = (t: number, k: number): Vec => {
-    const arc = Math.max(0, Math.sin(Math.PI * t ** 0.63)) ** 0.73;
-    const curl = 1 + 0.099 * Math.sin(angle * 3 + t * 9) * k + 0.052 * Math.cos(t * 15 + k);
+    const arc = Math.max(0, Math.sin(Math.PI * t ** 0.61)) ** 0.82;
+    const curl = 1 + 0.139 * Math.sin(angle * 3 + t * 9) * k + 0.067 * Math.cos(t * 15 + k);
     const width = 0.42 * k * size * arc * curl;
-    const reach = size * (0.32 + t * (0.89 - 0.39 * t) + 0.13 * arc * k * k);
-    const fall = size * (0.79 * t ** 1.65 - 0.12 + k * arc * (0.12 * Math.sin(angle * 4 + t * 2.1) - 0.14 * k));
+    const lobe = Math.max(0, 1 - t * 2.1);
+    const reach = size * (.30 + t * (.89 - .39 * t) + .13 * arc * k * k - .32 * arc * lobe * k * k);
+    const fall = size * ((.79 + .089 * Math.cos(angle * 3)) * t ** 1.65 - .12 +
+      k * arc * (.189 * Math.sin(angle * 4 + t * 2.1) - .11 * k));
     return add(node, [x * reach - z * width, -fall, z * reach + x * width]);
   };
-  const normal = (t: number, k: number) => {
-    t = Math.max(0.005, Math.min(0.995, t));
-    return unit(cross(sub(blade(t + 0.002, k), blade(t - 0.002, k)), sub(blade(t, k + 0.01), blade(t, k - 0.01))));
-  };
   b.rod(node, blade(0, 0), 0.0016, 0x918042, M.Cloth, 4);
-  for (let i = 0; i < 6; i++) for (const k of [-1, 0]) {
-    const t = i / 6, e = (i + 1) / 6;
-    b.quad(blade(t, k), blade(e, k), blade(e, k + 1), blade(t, k + 1), color, M.Leaf,
-      Fx.Vine, [t, k, e, k + 1], [normal(t, k), normal(e, k), normal(e, k + 1), normal(t, k + 1)]);
-  }
+  leafGrid(b, blade, 9, size > .106 ? 4 : 2, color, Fx.Vine);
 }
 
 export function hangingPlant(b: Mesh) {

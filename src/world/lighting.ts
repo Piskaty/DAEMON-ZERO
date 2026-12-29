@@ -186,14 +186,19 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  bool plaster=IS_WALL||IS_PLASTER;
  vec3 tangent=abs(N0.x)>.7?vec3(0,0,1):vec3(1,0,0);
  bool horizontal=abs(N0.y)>.65;
- if(timber&&!IS_FLOOR&&P.x>.3&&P.z<.1&&P.z> -2.63&&abs(P.x)<3.5)tangent=vec3(.873,0,.488);
+ if(IS_WOOD&&P.x>.3&&P.z<.1&&P.z> -2.63&&P.x<3.5){
+   tangent=vec3(.873,0,.488);
+   if(abs(dot(tangent,N0))>.707)tangent=vec3(-.488,0,.873);
+ }
  vec3 bitangent=horizontal?vec3(-tangent.z,0,tangent.x):vec3(0,1,0);
  // Upright casework uses longitudinal veneer. Turn the tangent frame
  // with the flitch so its sheen, pores and relief all run up the stile.
  bool cabinet=IS_WOOD && !horizontal && p.z>2.393 && p.x>1.29 && p.x<1.967 && p.y>.13 && p.y<2.17;
  bool louver=cabinet && p.z<2.424 && p.y>1.725 &&
              abs(abs(p.x-1.631)-.152)<.11;
- bool upright=(cabinet&&!louver) || (IS_WOOD && !horizontal && abs(N0.x)>.69 && p.z>1.69
+ bool speaker=IS_WOOD && !horizontal && P.y>.8005 && P.y<1.084 && abs(deskPos.y+.007)<.091
+           && min(abs(deskPos.x+.482),abs(deskPos.x-1.085))<.074;
+ bool upright=speaker || (cabinet&&!louver) || (IS_WOOD && !horizontal && abs(N0.x)>.69 && p.z>1.69
             && p.x<-.92 && p.x>-1.47) || (IS_WOOD && abs(N0.x)>.91 && p.x< -3.1 && p.y<.89);
  if(upright){bitangent=tangent;tangent=vec3(0.,1.,0.);}
  vec2 a=vec2(dot(tangent,p),dot(bitangent,p));
@@ -231,13 +236,15 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  }
  if(fx==63||fx==64||fx==${Fx.CameraCuff}||fx==${Fx.PrintCuff}||fx==${Fx.WindowCuff})tex=vec2(p.x+p.y*.41,p.z*.39)*5.3;
  if(IS_SKIN)tex=vec2(p.x+p.z*.47,p.y+p.z*.83)*8.9;
+ if(IS_PRINT&&fx==${Fx.InstantPrint})tex=uv*vec2(1.37,1.31);
  vec2 boards=IS_FLOOR?plankCoord(a):vec2(0.);
  vec2 saw=IS_FLOOR?vec2(hash(floor(boards)-5.61),hash(floor(boards)+2.58)):vec2(0.);
  vec4 sampleMap=textureGrad(materials,vec3(tex+saw,layer),dFdx(tex),dFdy(tex));
  vec2 slope=(sampleMap.rg*2.-1.)*(cloth?.32:plaster?.63:.54);
  if(upholstery)slope*=.54;
  float rough=sampleMap.a;
- albedo*=max(.25,sampleMap.b*2.);
+ float tone=max(.25,sampleMap.b*2.);
+ albedo*=IS_PRINT?mix(1.,tone,.068):IS_KEYS||IS_BOARD?mix(1.,tone,.28):IS_SKIN?mix(1.,max(.905,tone),.37):tone;
  if(IS_FLOOR&&P.y<.03){
    vec2 q=fract(boards)-.5;
    vec2 edge=smoothstep(vec2(.496,.472),vec2(.5),abs(q));
@@ -250,7 +257,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  }
 
  if(timber)grain(albedo,rough,slope,a,deskPos,sampleMap);
- else if(IS_STEEL||IS_ENAMEL)kilnfired(albedo,rough,slope,a,sampleMap,v);
+ else if(IS_STEEL||IS_ENAMEL)kilnfired(albedo,rough,slope,a,sampleMap,v,deskPos,N0);
  else if(IS_WALL)limewash(albedo,rough,slope,a,sampleMap);
  else if(cloth){
    woven(albedo,rough,slope,fx==11?uv*(uv.x>1.5?vec2(.96,.5):vec2(1.72)):a,deskPos);
@@ -290,18 +297,29 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  }
 
  if(IS_LEAF){
-   float spent=smoothstep(.889,.99,uv.x+.28*(sampleMap.a-.83)+C.r-.314);
-   albedo*=vec3(.82,.93,.84);
-   albedo=mix(albedo,vec3(.236,.104,.032),spent);
+   float margin=smoothstep(.716,.995,abs(uv.y));
+   float age=smoothstep(.418,.847,.816-C.g);
+   float spent=smoothstep(.991,1.052,uv.x+.14*(sampleMap.a-.83)+.064*margin-.07*(1.-age));
+   albedo*=vec3(.89,.99,.94);
+   albedo+=vec3(.113,.105,.032)*smoothstep(.616,.84,sampleMap.b);
+   albedo=mix(albedo,vec3(.258,.116,.036),spent);
    if(fx==${Fx.Vine}){
-     float marbling=smoothstep(.525,.804,sampleMap.b+.067*sampleMap.a);
-     albedo+=vec3(.145,.118,.026)*marbling;
+     float marbling=smoothstep(.598,.762,sampleMap.b+.127*sampleMap.a);
+     albedo+=vec3(.191,.145,.051)*marbling;
    }
-   slope*=.68;
-   rough=.268+.219*sampleMap.a+.18*spent;
+   slope*=.58;
+   rough=.208+.169*sampleMap.a+.21*spent+.086*margin;
  }else if(IS_PRINT||IS_KEYS||IS_BOARD){
    slope*=.32;
    rough=IS_KEYS?.442+.22*rough:.637+.16*rough;
+   if(IS_PRINT&&fx==${Fx.InstantPrint}){
+     // Clear laminate protects the emulsion. The heat-sealed border
+     // scatters the room lights over a wider angle.
+     vec2 gate=abs((uv-vec2(.5,.429166667))/vec2(.44,.36666667));
+     float border=smoothstep(.994,1.006,max(gate.x,gate.y));
+     rough=.383+.204*border+.094*sampleMap.a;
+     slope*=.23+.14*border;
+   }
  }else if(IS_SKIN){
    // The nail has a smoother, less saturated lobe than the knuckles.
    bool holding=fx==${Fx.PrintGrip}||fx==${Fx.CameraGrip};
@@ -311,8 +329,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    albedo*=vec3(.85,.91,.94)+.16*(noise(tex*16.)-.53);
    if(holding && uv.x>.5){
      // Creases follow the digit, including through the shutter press.
-     float joint=uv.x<1.5?.636:min(abs(uv.y-.337),abs(uv.y-.698));
-     if(uv.x<1.5)joint=abs(uv.y-joint);
+     float joint=uv.x<1.5?abs(uv.y-.636):min(abs(uv.y-.337),abs(uv.y-.698));
      float fold=1.-smoothstep(.003,.018,joint);
      float tip=smoothstep(.68,.938,uv.y);
      albedo*=1.-(1.-nail)*(vec3(.14,.226,.261)*fold+vec3(.013,.079,.084)*tip);

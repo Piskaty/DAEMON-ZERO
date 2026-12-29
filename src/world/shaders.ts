@@ -1,4 +1,7 @@
 import { cameraVertex, filmColor } from './printRig';
+import { windowPose, touchPaneVertex } from './windowPose';
+import { petVertex } from './catTouch';
+import { returnSignal } from './returnSignal';
 import { firstSwitch } from './keyLayout';
 import { probeLighting } from './probe';
 import { mirrorScale } from './reflections';
@@ -69,6 +72,7 @@ layout(location=4) in float kind;
 layout(location=5) in float groupId;
 ${depthOnly ? '' : `out vec3 P,N,C,restP;\nout vec2 uv;\nflat out int mat,fx;`}
 ${railRig}
+${windowPose}
 vec3 graspHand(vec3 p,float grasp){
   if(coord.x>=2.){
     float delay=(coord.x-2.)*.074;
@@ -106,13 +110,15 @@ void dressArm(vec3 wrist,vec3 endPoint,inout vec3 P${depthOnly ? '' : ',inout ve
   ${depthOnly ? '' : 'N=normalize(side*normal.x*1.11+up*normal.y*.96+dir*normal.z/max(.27,arc));'}
 }
 void main(){
- ${depthOnly ? 'vec3 P=position;vec2 uv=coord;int mat=int(kind),fx=int(groupId);' : 'restP=position;P=position;N=normal;C=color;mat=int(kind);fx=int(groupId);uv=coord;'}
+ ${depthOnly ? 'vec3 P=position,N=normal;vec2 uv=coord;int mat=int(kind),fx=int(groupId);' : 'restP=position;P=position;N=normal;C=color;mat=int(kind);fx=int(groupId);uv=coord;'}
  if(fx!=0){
   if(((fx==16||fx==63)&&grip<=.001)||((fx==57||fx==64)&&carafe<=.001)||(fx==51&&stream<=.001)
-      ||fx==${Fx.WindowHand}||fx==${Fx.WindowCuff}){
+      ||((fx==${Fx.WindowHand}||fx==${Fx.WindowCuff})&&max(catTouch.w,paneHand.x)<=.001)){
     gl_Position=vec4(0.,0.,2.,1.);return;
   }
-  ${cameraVertex(depthOnly)}if(fx>=${firstSwitch}){
+  if(fx==${Fx.WindowHand}||fx==${Fx.WindowCuff}){
+    ${petVertex}else{${touchPaneVertex}}
+  }else ${cameraVertex(depthOnly)}if(fx>=${firstSwitch}){
     if(fx==int(mechanism.x))P.y-=mechanism.y;
   }else if(fx==62){
     if(visitor<.5){gl_Position=vec4(0.,0.,2.,1.);return;}
@@ -721,6 +727,7 @@ ${weatherNoise}
 ${powerExterior}
 ${curveHelper}
 ${railMotion}
+${returnSignal}
 ${streets}
 ${carriageInterior}
 void main(){
@@ -782,6 +789,17 @@ void main(){
      float cover=mix(diode,.41,smoothstep(.4,.96,aa));
      glow*=(.15+1.47*cover)*(.94+.12*hash(floor(px)));
      if(fixedSign<=.7)albedo*=vec3(4.38,3.55,.47);
+     if(relayImage.x>.0){
+       vec2 p=P.xy-vec2(1.84,2.112);
+       float scan=(.84+.16*hash(floor(p*26.)))*(.33+.67*cover);
+       albedo=mix(albedo,departureBoard(p)*scan,relayImage.x);
+     }
+   }
+   if(fx==${Fx.Lease}&&mat==${M.Sign}&&relayImage.x>.0){
+     float row=round((4.3-P.y)/3.18);
+     vec2 st=(P.xy-vec2(-9.45,4.3-row*3.18))/2.86+.5;
+     float led=returnInk(st,.093+.048*row);
+     albedo=mix(albedo,vec3(1.,.174,.038)*led*13.,relayImage.x);
    }
    if(fx==44)glow+=recorded*.33;
    if(fx==${Fx.Train}){
@@ -836,7 +854,7 @@ void main(){
    if(fx==${Fx.Platform})l=platformSurface(l,n,v,lit);
    if(fx==${Fx.Collector})l=collectorSteel(l,n,v,lit);
    if(fx==${Fx.Headlamp}&&mat==${M.Glass})l=cabGlass(v,lit);
-   if(fx==${Fx.Exchange}&&mat==${M.Glass})l=exchangeWindow(n,v,lit,0.);
+   if(fx==${Fx.Exchange}&&mat==${M.Glass})l=exchangeWindow(n,v,lit,relayImage.x>.0?exchangeInk():0.);
    if(fx==${Fx.Courier}||fx==${Fx.Traveller})l=wetClothing(n,v,albedo,lit);
    if((fx==2||fx==14||fx==49)&&n.z>.13&&mat!=3) l=trainShell(l,n,v,lit);
    if(fx==2||fx==14||fx==49||fx==20){

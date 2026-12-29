@@ -31,7 +31,9 @@ function staticLayers() {
   return { ready, pixels };
 }
 
-void prepareScene(staticLayers())
+const building = prepareScene(staticLayers());
+self.postMessage(null); // The lighting fetch and nested layer worker have started.
+void building
   .then((scene) => {
     const packet = compactScene(scene);
     self.postMessage(packet, { transfer: buffers(packet) });

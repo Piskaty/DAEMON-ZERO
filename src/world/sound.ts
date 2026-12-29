@@ -4,10 +4,11 @@ import { lofiMusic } from '../audio/lofiEngine';
 import { excitation, foleyRate, type Foley } from '../audio/foley';
 import type { Channel } from '../audio/dialogue';
 import { type Pose, type Vec, desk, start, tv, clamp, random, range } from './space';
-import { SoundSource, soundPath, roomTail, floorAt } from './acoustics';
+import { SoundSource, PersonalSound, soundPath, roomTail, floorAt } from './acoustics';
 import { coffeeTiming } from './carry';
 import { railCrossings, railSpeed } from './railSound';
 import { SinkSound } from './sinkSound';
+import { beds, BuildingSound, washerRunning } from './buildingSound';
 import type { Sink } from './sink';
 import { type Flat, lightsInto, trains } from './state';
 
@@ -22,10 +23,15 @@ const door: Vec = [2.814, 1.42, 2.96];
 const radio: Vec = [3.587, 1.229, -0.315];
 const tape: Vec = [-1.26, 1.2, 2.05];
 const phone = desk(-0.55, 0.82, 0.35);
+const personal: Partial<Record<Foley, number>> = {
+  breath: 0, cloth: -.046, sip: .051, shutter: .082, eject: .059,
+};
 // The dry layer supplies contact texture. The excitation supplies the
 // changing load, floor resonance and response of the mechanism.
 const recorded: Partial<Record<Foley, [string, number, number]>> = {
   wood: ['board-a', 0.64, 0.28],
+  breath: ['breath', .58, .54],
+  brush: ['fur-a', 1.31, .213],
   blinds: ['blinds', 0.64, 0.54],
   pour: ['pour', 0.92, 0.154],
   sip: ['sip', 0.876, 0.156],
@@ -43,11 +49,12 @@ export class Soundscape {
   private pose = start();
   private tail?: ConvolverNode;
   private water?: SinkSound;
+  private building?: BuildingSound;
   private buffers = new Map<string, AudioBuffer>();
-  private sources = new Set<SoundSource>();
+  private sources = new Set<SoundSource | PersonalSound>();
   private slats = 0;
-  private pace = 0;
-  private nextBreath = 0;
+  private purrUntil = 0;
+  private brush = 0;
   private nextDrop = 0;
   private nextDrip = 0;
   private disposed = false;
@@ -68,11 +75,12 @@ export class Soundscape {
     this.tail = roomTail(ctx);
     this.tail.connect(bus);
     this.water = new SinkSound(ctx, (input, at) => this.connect(input, at));
+    this.building = new BuildingSound(ctx, this.bus, this.tail);
     terminalSounds.roomKnock = this.knock;
     terminalSounds.dialogue.route = this.dialogue;
     // Load a small bank of mono contact sounds in parallel. Every event has
     // a procedural layer and can play before these decodes complete.
-    for (const id of ['board-b', ...Object.values(recorded).map(([id]) => id)]) {
+    for (const id of ['board-b', 'fur-b', ...Object.values(recorded).map(([id]) => id), ...beds]) {
       void fetch('/audio/room/' + id + '.mp3').then(response => {
         if (!response.ok) throw Error(response.statusText);
         return response.arrayBuffer();
@@ -109,10 +117,12 @@ export class Soundscape {
     return true;
   };
 
-  private connect(input: AudioNode, at: Vec, dialogue = false) {
-    const source = new SoundSource(this.ctx!, input, dialogue ? this.ctx!.destination : this.bus!,
-      this.tail!, this.pose, at, dialogue);
-    source.update(this.pose, this.slats);
+  private connect(input: AudioNode, at: Vec, dialogue = false, pan?: number) {
+    const source = pan !== undefined
+      ? new PersonalSound(this.ctx!, input, this.bus!, this.tail!, pan)
+      : new SoundSource(this.ctx!, input, dialogue ? this.ctx!.destination : this.bus!,
+        this.tail!, this.pose, at, dialogue);
+    if (source instanceof SoundSource) source.update(this.pose, this.slats);
     this.sources.add(source);
     return () => {
       source.dispose();
@@ -148,22 +158,27 @@ export class Soundscape {
     if (side > 0 || this.rnd() > 0.49) {
       this.play('cloth', [at[0], 1.19, at[2]], 0.047, 0.87 + this.rnd() * 0.27, strength);
     }
-    this.pace = Math.min(1, this.pace + 0.114 * strength * strength);
-    const time = this.ctx.currentTime;
-    if (this.pace > 0.29 && time > this.nextBreath) {
-      this.play('breath', this.pose.eye, 0.161, 0.96 + this.pace * 0.08, 0.26 + this.pace * 0.73);
-      this.nextBreath = time + 3.91 - this.pace * 1.68 + this.rnd() * 0.51;
-    }
+  }
+
+  breathe(effort: number, cycle: number) {
+    if (terminalSounds.dialogue.speaking) return;
+    this.play('breath', this.pose.eye, 0, 3.63 / cycle, .167 + .54 * effort);
   }
 
   play(name: Foley, at: Vec = name === 'buzz' ? phone : tv, delay = 0, pitch = 1, level = 1) {
     const ctx = this.ctx;
     if (!ctx || !this.bus || !this.tail || this.disposed || this.muted || terminalSounds.isMuted()
       || this.sources.size >= 24 || level <= 0) return;
-    const variable = ['wood', 'rug', 'mat', 'cloth', 'pane', 'drip', 'sip'].includes(name);
-    const variant = variable ? Math.floor(this.rnd() * 3) : 0;
+    if (name === 'purr') {
+      if (ctx.currentTime < this.purrUntil) return;
+      this.purrUntil = ctx.currentTime + 2.53 + delay;
+    }
+    const variable = ['wood', 'rug', 'mat', 'cloth', 'breath', 'purr', 'pane', 'drip', 'sip'].includes(name);
+    const variant = name === 'brush' ? this.brush++ % 2 : variable ? Math.floor(this.rnd() * 3) : 0;
     const detail = recorded[name];
-    const recording = detail && this.buffers.get(name === 'wood' && variant === 1 ? 'board-b' : detail[0]);
+    const recording = detail && this.buffers.get(
+      name === 'wood' && variant === 1 ? 'board-b' :
+      name === 'brush' && variant === 1 ? 'fur-b' : detail[0]);
     const key = name + variant + (recording ? '-layered' : '');
     let clip = this.buffers.get(key);
     if (!clip) {
@@ -188,9 +203,9 @@ export class Soundscape {
     src.buffer = clip;
     const fixed = name === 'warning' || name === 'eject' || name === 'shutter';
     src.playbackRate.value = pitch * (fixed ? 1 : 0.966 + this.rnd() * 0.068);
-    gain.gain.value = level * (name === 'purr' && !recording ? 0.147 : 1);
+    gain.gain.value = level * (name === 'purr' && !recording ? .47 : 1);
     src.connect(gain);
-    const detach = this.connect(gain, at);
+    const detach = this.connect(gain, at, false, personal[name]);
     const when = ctx.currentTime + delay;
     src.onended = detach;
     src.start(when);
@@ -277,8 +292,7 @@ export class Soundscape {
     if (Math.abs(this.last - t) < 0.055) return;
     const last = this.last;
     this.last = t;
-    for (const source of this.sources) source.update(pose, this.slats, now);
-    this.pace *= Math.exp(-Math.max(0, t - last) * 0.418);
+    for (const source of this.sources) if (source instanceof SoundSource) source.update(pose, this.slats, now);
     const [rain, fog] = storm.weather;
     const layer = (i: number, at: Vec, amp: number, cutoff: number) => {
       const { pan, gain, cutoff: limit } = soundPath(pose, at, s.blinds),
@@ -293,8 +307,10 @@ export class Soundscape {
     const tunnel = 1 - range(Math.abs(train), 47, 68);
     const traction = tunnel * rail * out * Math.exp(-Math.abs(train) * 0.072) * Math.min(1, speed * 0.46);
     const gust = 0.9 + 0.08 * Math.sin(t * 0.461) + 0.06 * Math.sin(t * 1.524);
-    layer(0, [-1, 1.42, -3], rain * 0.069 * out * gust, 3950 - 1570 * this.slats);
-    layer(1, [2.64, 0.3, -3], rain * 0.087 * out * (0.87 + 0.13 * Math.sin(t * 0.94)), 1120);
+    this.building?.update(this.buffers, now, t, pose, s, out, rain * gust, storm.weather[2], block, train, speed, rail);
+    const rainLevel = this.buffers.has('gutter') ? .51 : 1;
+    layer(0, [-1, 1.42, -3], rainLevel * rain * 0.069 * out * gust, 3950 - 1570 * this.slats);
+    layer(1, [2.64, 0.3, -3], rainLevel * rain * 0.087 * out * (0.87 + 0.13 * Math.sin(t * 0.94)), 1120);
     layer(2, [1, -3, -5], out * 0.094 * (0.46 + 0.54 * crown), 412 - fog * 149);
     layer(3, [-3, 0.35, -1.23], block * 0.014, 235);
     layer(
@@ -302,14 +318,15 @@ export class Soundscape {
       [-1, -1.7, -0.7],
       block *
         (0.009 + 0.006 * Math.sin(t * 7.9)) *
-        (s.pending === 6 || (s.morning === 'phase-zero' && s.pending === 18) ? 0 : 1),
+        (washerRunning(s) ? this.buffers.has('drum') ? .43 : 1 : 0),
       95,
     );
     layer(5, tv, off ? 0 : 0.033 + 0.006 * load + 0.097 * pull, 788 + load * 101 + 2360 * pull);
     layer(
       6,
       motor,
-      tunnel * rail * out * 0.064 * Math.exp(-Math.abs(train) * 0.095) + traction * 0.618,
+      tunnel * rail * out * 0.057 * Math.exp(-Math.abs(train) * 0.095) +
+        traction * (this.buffers.has('railbed') ? .294 : .618),
       274 + speed * 47,
     );
     const brewing = s.brew >= 0 && s.time - s.brew < 6 && block > 0;
@@ -361,6 +378,7 @@ export class Soundscape {
     if (terminalSounds.roomKnock === this.knock) terminalSounds.roomKnock = undefined;
     if (terminalSounds.dialogue.route === this.dialogue) terminalSounds.dialogue.route = undefined;
     this.water?.dispose();
+    this.building?.dispose();
     for (const source of this.sources) source.dispose();
     this.sources.clear();
     this.buffers.clear();

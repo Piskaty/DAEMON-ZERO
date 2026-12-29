@@ -7,20 +7,39 @@ export class Preparation {
   private worker?: Worker;
   private started = performance.now();
   private cancelled = false;
+  private building = false;
   private watchdog?: number;
   scene?: SceneData;
   failed = false;
   label = '';
+
+  // Give the worker a head start before submitting all the GL programs.
+  // Cap the wait so a slow module download can overlap shader compilation.
+  get mayCompile() {
+    return !this.worker || this.building || performance.now() - this.started >= 250;
+  }
+
   constructor() {
     try {
       const worker = (this.worker = new Worker(new URL('./build.worker.ts', import.meta.url), {
         type: 'module',
       }));
-      this.watchdog = window.setTimeout(() => {
-        if (this.worker === worker) void this.fallback();
-      }, 8000);
-      worker.onmessage = (event: MessageEvent<ScenePacket>) => {
+      // Shader compilation can block the event loop for several seconds.
+      // One overdue timeout may kill the worker before a queued message
+      // reaches us. Count eight one-second checks and keep immediate onerror.
+      let checks = 8;
+      const check = () => {
         if (this.worker !== worker) return;
+        if (--checks === 0) void this.fallback();
+        else this.watchdog = window.setTimeout(check, 1000);
+      };
+      this.watchdog = window.setTimeout(check, 1000);
+      worker.onmessage = (event: MessageEvent<ScenePacket | null>) => {
+        if (this.worker !== worker) return;
+        if (event.data === null) {
+          this.building = true;
+          return;
+        }
         window.clearTimeout(this.watchdog);
         worker.terminate();
         this.worker = undefined;

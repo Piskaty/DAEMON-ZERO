@@ -43,7 +43,10 @@ describe('Water on the glass', () => {
     expect(Math.abs(dropProfile.pinnedRatio * focus / cover - 1)).toBeLessThan(.01);
   });
 
-  it('binds runoff only in the glass and receiver shaders, with a common wipe and atlas mapping', () => {
+  it('shares exterior runoff with the receiver and keeps the indoor film on the pane', () => {
+    expect(paneWater).not.toContain('wipe');
+    expect(translucent).toContain('uniform sampler2D paneFilm;');
+    expect(roomFragment()).not.toContain('uniform sampler2D paneFilm;');
     for (const fragment of [translucent, roomFragment(), roomFragment(M.Fur)]) {
       expect(fragment).toContain(paneWater);
       expect(fragment.match(/uniform sampler2D runoff;/g)).toHaveLength(1);

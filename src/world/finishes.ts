@@ -86,7 +86,7 @@ float groutDepth(vec2 tile){
  vec2 edge=abs(fract(tile)-.5);
  return smoothstep(.454,.493,max(edge.x,edge.y));
 }
-void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 paint,vec3 v){
+void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 paint,vec3 v,vec2 deskPos,vec3 N0){
  vec4 sand=texture(materials,vec3(a*6.86,0.));
  float abrasion=paint.b*.44+paint.a*.36+sand.b*.2;
  float grease=texture(materials,vec3(mat2(1.13,.37,-.37,1.13)*a,4.)).b;
@@ -188,17 +188,49 @@ void kilnfired(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 pa
      rough=mix(rough,.08,drop);
    }
  }else{
-   // Orange peel on powder coating and moulded ABS.
-   base*=vec3(1.,.98,.93)+.17*(sand.b-.5);
-   // Speckled oxidation on the old monitor housing and radiator enamel.
-   if(C.r>.34){
-     float pores=texture(materials,vec3(a*3.1,4.)).b;
-     float pit=smoothstep(.55,.681,pores+.53*(sand.b-.5)+.19*(paint.a-.31));
-     float smudge=smoothstep(.38,.62,paint.b+.62*(grease-.5));
-     base*=vec3(1.,.983,.936)*(.77+.35*smudge-.61*pit);
-     rough+=.29*pit+.27*(smudge-.5);
+   // Old ABS dulls on exposed faces. Dust gathers along mouldings.
+   float face=max(0.,N0.y);
+   float dust=face*face*smoothstep(.37,.667,grease+.44*(sand.b-.5));
+   float pit=smoothstep(.53,.69,sand.b+.37*(grease-.49)+.23*(paint.a-.39));
+   float smudge=smoothstep(.38,.62,paint.b+.62*(grease-.5));
+   base*=vec3(1.,.982,.954)*(.914+.17*smudge-.24*pit);
+   base+=vec3(.039,.032,.022)*dust;
+   rough+=.12*pit+.095*(smudge-.5)+.127*dust;
+   slope*=.66;
+   bool bezel=abs(deskPos.x)<.399 && deskPos.y<.021 && deskPos.y>-.545
+            && P.y>.846 && P.y<1.447 && C.r>.45;
+   if(bezel){
+     vec2 local=vec2(deskPos.x,P.y);
+     // Heat and UV left a clean patch under the old inspection seal.
+     // Index the reveal on the actual 784 mm case and inset bezel.
+     vec2 tag=abs(local-vec2(.222,1.416))-vec2(.067,.0112);
+     float edge=max(tag.x,tag.y);
+     float fascia=smoothstep(.006,.011,deskPos.y);
+     float shield=fascia*(1.-smoothstep(-.0014,.0008,edge+.004*(paint.b-.5)));
+     float gum=fascia*lineCover(edge,.0014,.00065)*(.13+.87*smudge);
+     float amber=(1.-shield)*(.44+.52*face+.22*smudge);
+     vec2 mouth=abs(local-vec2(0.,1.165))-vec2(.356,.2375);
+     float lip=max(mouth.x,mouth.y);
+     float grime=fascia*(1.-smoothstep(.0,.012,abs(lip)))*(.3+.59*pit+.31*smudge);
+     base*=vec3(1.047,1.029,.997)-vec3(.0,.056,.182)*amber;
+     base*=1.-vec3(.32,.43,.51)*(grime+.55*gum);
+     rough=.419+.149*(paint.a-.39)+.077*smudge-.092*gum+.134*dust;
+   }else if(deskPos.x<-.416 && deskPos.x>-.849 && deskPos.y>.032 && deskPos.y<.47
+            && P.y>1.31 && P.y<1.7 && C.g>C.r){
+     // The lamp shade has a rolled, frequently handled lower lip.
+     vec3 axis=vec3(-.25,.92,-.306);
+     float h=dot(axis,vec3(deskPos.x+.62,P.y-1.415,deskPos.y-.237));
+     float rim=1.-smoothstep(.004,.028,abs(h));
+     float bare=smoothstep(.698,.91,pit+.21*smudge)*rim;
+     base=mix(base,vec3(.26,.139,.058),bare);
+     rough=.214+.094*paint.a+.069*dust-.055*rim+.179*bare;
+     slope*=.42;
+   }else if(P.x< -3.27 && P.y>.94 && P.y<1.41){
+     // Vitreous kettle and canisters reflect the under-cabinet strip.
+     float fired=smoothstep(.073,.243,C.r-C.g);
+     rough=mix(rough,.164+.153*paint.a+.189*pit,fired);
+     slope*=.81-.47*fired;
    }
-   slope*=.69;
  }
 }
 void limewash(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec4 skim){

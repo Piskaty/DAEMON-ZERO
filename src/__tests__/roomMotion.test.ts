@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { carafePose, carry, coffeeTiming, LiquidMotion, potInto, sipAngle } from '../world/carry';
 import { WalkMotion } from '../world/motion';
+import { watchCat } from '../world/sillCamera';
 import { RestTransition, WalkRoute } from '../world/route';
 import { approach, chair, collide, focus, start, sub, type Pose, type Vec } from '../world/space';
 import { apartment } from '../world/state';
@@ -9,6 +10,20 @@ const door: Pose = { eye: [2.84, 1.52, 2.38], yaw: Math.PI, pitch: 0 };
 const window: Pose = { eye: [0, 1.52, -2.67], yaw: 0, pitch: 0 };
 
 describe('body weight and travel', () => {
+  it.each([8, 10, 15, 60, 144])('keeps walking speed on a slow frame and bounds a stall at %i Hz', fps => {
+    const motion = new WalkMotion();
+    const input = { strafe: 0, forward: 1, turn: 0, tilt: 0, hurry: false };
+    let pose: Pose = { eye: [0, 1.52, 2.1], yaw: 0, pitch: 0 };
+    const feet: number[] = [];
+    for (let i = 0; i < fps * 2; i++) {
+      pose = motion.advance(pose, input, 1 / fps, true, false, (_, side) => feet.push(side));
+    }
+    expect(2.1 - pose.eye[2]).toBeCloseTo(2.96825, 5);
+    expect(feet).toEqual([-1, 1, -1, 1]);
+    const stall = motion.advance(pose, { ...input, hurry: true }, 2, true, false, () => {});
+    expect(pose.eye[2] - stall.eye[2]).toBeLessThan(.31);
+  });
+
   it.each([30, 60, 144])('plants alternating feet at the bottom of the gait at %i Hz', fps => {
     const motion = new WalkMotion();
     const feet: number[] = [];
@@ -64,6 +79,23 @@ describe('body weight and travel', () => {
 });
 
 describe('enamel and coffee', () => {
+  it('keeps the mug clear of the sill and the animal when kneeling with hot coffee', () => {
+    const flat = apartment();
+    flat.cup = 'hand';
+    flat.ring = 'sill';
+    flat.sips = 4;
+    for (const x of [-.78, -.17, .54]) {
+      const pose = watchCat([x, 1.52, -2.03]);
+      for (const tip of [0, .35, 1]) {
+        const { mug } = carry(pose, flat, 1, tip, 0, 0, false);
+        expect(mug[2]).toBeGreaterThan(-2.47);
+        expect(mug[1]).toBeLessThan(pose.eye[1] - .083);
+      }
+      const { mug } = carry(pose, flat, 0, 0, 0, 0, false);
+      expect(mug).toEqual([-.66, .573, -2.808]);
+    }
+  });
+
   it('grips before lifting and holds the liquid at the spout until the jet breaks', () => {
     const { grab, start, stop, seat, release } = coffeeTiming;
     expect(carafePose(0)).toBe(0);

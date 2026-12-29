@@ -5,6 +5,7 @@ import { railArcPoint } from './railEvents';
 // while rain in the street is evaluated on three planes behind that point.
 export const rain = `
 uniform sampler2D runoff;
+uniform sampler2D paneFilm;
 // Keep the layer IDs as uniforms. Folding them into the column hash
 // changes enough low bits on Metal to move streaks to different cells.
 uniform vec3 rainLayers;
@@ -130,6 +131,28 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
  float mist=smoothstep(.36,.82,(.5+(textureGrain.b-.5)*2.)+.24*dust+.19*micro);
  float fog=clear*(.002+dust*.027+.013*mist+edge*(.028+.099*dust+.023*micro))*
       (weather.y+weather.x*.4)*(1.-smoothstep(.0,.49,wake));
+ // Water condensed on the warm side scatters the backdrop separately
+ // from the moving drops outside. Shearing it leaves two bright edges.
+ float meniscus=0.;
+ float palmShadow=0.;
+ if(frontPane && wipe>.5 && p.y>.64 && p.y<2.64){
+   vec2 qs=(p-vec2(-4.,.64))*vec2(.125,.5);
+   vec2 stria=(textureGrain.rg-.5)*vec2(.73,.88);
+   vec3 film=textureLod(paneFilm,qs+stria/vec2(2048.,512.),0.).rgb;
+   float trace=smoothstep(.03,.94,film.r);
+   float veil=film.b*film.b*(.187+.119*mist+.089*dust);
+   fog=(fog+veil)*(1.-.969*trace);
+   meniscus=film.g*(.32+.68*textureGrain.g);
+   if(paneHand.x>.7){
+     vec2 local=p-clearSpot.xy;
+     float c=cos(paneHand.z),s=sin(paneHand.z);
+     local=mat2(c,-s,s,c)*local;
+     vec2 finger=local*vec2(65.,51.);
+     palmShadow=.58*exp(-dot(finger,finger))*smoothstep(.9,1.,paneHand.x);
+     vec2 palm=(local+vec2(.0,.085))*vec2(16.,10.);
+     palmShadow+=.27*exp(-dot(palm,palm))*(1.-paneHand.y);
+   }
+ }
  // The long traces behind old drops have a narrower specular edge.
  vec2 flow=p*vec2(21.3,.83);
  float column=floor(flow.x);
@@ -202,8 +225,7 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
    float ring=length(cafe);
    float radiance=exp(-abs(ring-1.35)*1.21);
    water+=vec3(1.,.139,.048)*radiance*power.y*(1.-dawn);
-   // Each street strip is stretched along the drainage paths. A
-   // partial wipe breaks the trace at the actual position of the hand.
+   // Each street strip is stretched along the drainage paths.
    float drip=exp(-abs(station.y-1.36)*.94)*bay*(.11+.89*channel);
    drip*=.54+.46*micro;
    water+=vec3(.16,.68,1.08)*drip*power.x;
@@ -226,7 +248,10 @@ vec4 wetGlass(vec3 n,vec3 v,vec2 st,float yard){
  additive+=roomLight*opalSpot*vec3(.036,.012,.002)*(.63+mist);
  additive+=wet*roomLight*vec3(1.,.364,.086)*columnLight*(.056+mist*.079+drop.w*1.27);
  additive+=wet*(drop.w*highlights*1.08+.23*drop.z*ref);
+ additive+=meniscus*(.29*highlights+.25*ref);
+ additive*=1.-.57*palmShadow;
  float alpha=clamp(k+fog+(.341*drop.z+.247*max(0.,drop.y))*wet,.01,.9);
+ alpha=min(.958,alpha+meniscus*.156+palmShadow);
  if(refractGlass){
    // The centre magnifies the scenery. A caustic at the lower lip
    // catches the inverted platform strip. Longer drops leave a vertical

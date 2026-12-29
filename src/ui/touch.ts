@@ -29,6 +29,7 @@ type Contact = {
   startX: number;
   startY: number;
   moved: boolean;
+  drawing?: boolean;
   axis?: 'x' | 'y';
 };
 
@@ -171,6 +172,7 @@ export class TouchController {
     this.reset();
   }
   private reset = () => {
+    this.world.touchPane(false);
     this.contacts.clear();
     this.stick();
     this.scroll = 0;
@@ -192,6 +194,7 @@ export class TouchController {
     const x = e.clientX - this.left,
       y = e.clientY - this.top;
     const t = this.contacts.begin(e.pointerId, x, y, this.deck, this.world.active);
+    if (t.key === 'e') t.drawing = this.world.touchPane(true);
     if (t.role === 'screen') this.scroll = 0;
     if (t.role === 'stick') this.updateStick(x, y);
   };
@@ -207,7 +210,7 @@ export class TouchController {
     if (!delta) return;
     const { t, dx, dy } = delta;
     if (t.role === 'stick') this.updateStick(x, y);
-    else if (t.moved && t.role === 'look') {
+    else if (t.moved && (t.role === 'look' || t.drawing)) {
       const m = this.metrics();
       this.world.swipe(dx, dy, Math.min(m.viewportW, m.viewportH));
     } else if (t.moved && t.role === 'screen') {
@@ -239,11 +242,17 @@ export class TouchController {
     this.scroll = 0;
   }
   private cancel = (e: PointerEvent) => {
-    if (this.contacts.end(e.pointerId)?.role === 'stick') this.stick();
+    const t = this.contacts.end(e.pointerId);
+    if (t?.drawing) this.world.touchPane(false);
+    if (t?.role === 'stick') this.stick();
   };
   private up = (e: PointerEvent) => {
     const t = this.contacts.end(e.pointerId);
     if (!t) return;
+    if (t.drawing) {
+      this.world.touchPane(false);
+      return;
+    }
     if (t.role === 'stick') {
       this.stick();
       return;
