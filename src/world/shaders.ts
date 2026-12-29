@@ -756,6 +756,7 @@ void main(){
    if(fx==35)glow*=1.-dark;
    if(fx==36||fx==22||fx==23||fx==24||fx==37||fx==44)glow*=.13;
    if(fx==22 && mat==11 && P.y>15.)glow*=3.4;
+   if(fx==${Fx.Helion}&&mat==${M.Light}&&P.y>23.)glow*=8.7;
    if(fx==35)glow*=3.2;
    if(fx==20)glow*=mat==11?.052:2.1;
    if(fx==21||fx==25||fx==26)glow*=.37;
@@ -792,6 +793,7 @@ void main(){
    if(fx==${Fx.Platform})glow*=.96;
    if(fx==48)glow*=1.-office*.83;
    l=albedo*(.009+glow*2.55);
+   if((fx==${Fx.Vacant}||fx==${Fx.Reply})&&n.z>.5)l=westHouse(l,v);
  }else if(mat==6){
    l=windows(n,lit,v);
  }else{

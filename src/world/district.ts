@@ -67,7 +67,8 @@ function roofline(b: Mesh) {
     // Broken Yagi aerials and a warning lamp on the rooftop mast.
     for (let j = 0; j < 3; j++) {
       const px = x - w * 0.36 + j * 0.31 * w - (i === 0 && j === 1 ? 1.21 : 0);
-      const y = top + 1.22 + rng() * 2.46;
+      const height = 1.22 + rng() * 2.46;
+      const y = top + (i === 0 && j === 2 ? 0.618 : height);
       b.rod([px, top, z - 1.12], [px, y, z - 1.12], 0.031, iron, M.Steel, 5);
       if (j === 0) {
         b.rod([px, y - 0.57, z - 1.12], [px + 1.19, top, z - 1.12], 0.017, iron, M.Steel, 4);
@@ -313,12 +314,14 @@ export function district(b: Mesh) {
   for (const [x, y, z] of [
     [-8.28, 4.35, -12.1],
     [6.68, 4.017, -14.27],
+    [10.26, 5.678, -13.825],
     [18.88, 5.364, -11.6],
   ] as const) {
     b.box(x, y - 1.565, z, 0.123, 3.34, 0.154, iron, M.Steel);
     b.box(x, y, z, 1.08, 0.109, 0.156, iron, M.Steel);
     for (const s of [-1, 1]) b.box(x + 0.38 * s, y + 0.103, z, 0.079, 0.186, 0.115, brass, M.Enamel);
   }
+  b.box(10.26, 2.918, -13.825, 0.136, 2.601, 0.161, iron, M.Steel);
   for (const s of [-1, 1]) {
     b.curve(
       [-8.28 + s * 0.38, 4.5, -12.1],
@@ -331,7 +334,16 @@ export function district(b: Mesh) {
     );
     b.curve(
       [6.68 + s * 0.38, 4.12, -14.27],
-      [13, 2.48 + s * 0.24, -12.2],
+      [8.44, 4.007 + s * 0.162, -14.117],
+      [10.26 + s * 0.38, 5.79, -13.825],
+      0.023,
+      slate,
+      M.Steel,
+      6,
+    );
+    b.curve(
+      [10.26 + s * 0.38, 5.79, -13.825],
+      [14.57, 4.386 + s * 0.24, -12.2],
       [18.88 + s * 0.38, 5.49, -11.6],
       0.023,
       slate,

@@ -154,6 +154,40 @@ vec3 windows(vec3 n,float lit,vec3 v){
  return mix(wall,light+glazing,win);
 }
 
+// The two amber flats on West House run on different circuits. Keep the
+// curtains, empty shelves and desk frame at distinct depths behind the
+// window so the view shifts naturally across the sill.
+vec3 westHouse(vec3 base,vec3 v){
+ bool upper=fx==${Fx.Vacant};
+ vec2 p=P.xy-vec2(10.67,upper?8.29:5.09);
+ vec2 slope=v.xy/max(.32,v.z);
+ vec2 cloth=p-slope*.13;
+ vec2 room=p-slope*.71;
+ float fold=cos(cloth.x*34.+.75*cloth.y);
+ float gathered=smoothstep(.71,.81,abs(cloth.x+.061*cloth.y-.088));
+ float fabric=mix(1.,.52+.22*fold,gathered);
+ float blindY=upper?.203:.529;
+ float blind=smoothstep(blindY,blindY+.023,cloth.y);
+ fabric*=1.-blind*(.62+.23*cos(70.*cloth.y));
+ float shade=.68+.29*room.y;
+ if(upper){
+   float shelving=step(.49,room.x)*step(room.y,.189);
+   float back=step(.57,abs(room.x-.143))*step(room.y,-.32);
+   shade*=1.-.71*max(shelving,back);
+   shade+=.63*exp(-length((room-vec2(-.26,.29))*vec2(1.38,1.9)));
+ }else{
+   float desk=step(-.431,room.x)*step(room.y,-.274);
+   float monitor=step(abs(room.x-.176),.214)*step(abs(room.y+.084),.134);
+   float stem=step(abs(room.x-.176),.029)*step(room.y,-.107);
+   shade*=1.-.89*max(max(desk,monitor),stem);
+   shade+=.71*exp(-length((room-vec2(.73,.071))*vec2(1.8,2.1)));
+ }
+ vec2 frame=smoothstep(vec2(.0),vec2(.084),vec2(1.28,.765)-abs(p));
+ float wet=noise(P.xy*vec2(41.,2.8));
+ return base*shade*fabric*(.26+.87*frame.x*frame.y)*(.9+.16*wet)
+   +vec3(.014,.036,.048)*weather.w*power.x*wet;
+}
+
 // Ribbed cast glass at the exchanger control room. Each hollow block
 // distorts the light behind it. Retain the joints when the lamps come on.
 vec3 exchangeWindow(vec3 n,vec3 v,float lit,float mark){

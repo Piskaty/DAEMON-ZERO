@@ -1,4 +1,5 @@
 import { Fx, M } from './mesh';
+import { collectPrint, holdCamera } from './gripMotion';
 
 // Camera coordinates are right-handed with +Z along the optical axis.
 // The positive faces its owner, so its horizontal axis is reversed.
@@ -56,6 +57,7 @@ export function cameraVertex(depthOnly: boolean) {
           vec3 endPoint=cameraEye-cameraRight*.235-cameraUp*.373+cameraLook*.035;
           dressArm(origin+paperBasis*vec3(-.112,-.113,.047),endPoint,P${color(',N')});
         }else{
+          if(fx==${Fx.PrintGrip}){${collectPrint}}
           P=origin+paperBasis*P;
           ${color('N=paperBasis*N;')}
         }
@@ -66,7 +68,7 @@ export function cameraVertex(depthOnly: boolean) {
         const mat3 unpose=mat3(-.157343,0.,-.987544, 0.,1.,0., .987544,0.,-.157343);
         vec3 local=unpose*(position-vec3(3.68,1.056,.307));
         float press=(finder.w>0.?1.:0.)*a*.0023;
-        if(fx==${Fx.CameraGrip}&&coord.x>=2.)local.y-=press*coord.y;
+        if(fx==${Fx.CameraGrip}){${holdCamera}}
         else if(local.y>.117 && length(local.xz-vec2(-.068,.012))<.010)local.y-=press;
         P=housing+body*local;
         ${color('N=body*unpose*N;')}

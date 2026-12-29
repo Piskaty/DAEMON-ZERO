@@ -200,6 +200,18 @@ export function city(b: Mesh) {
   tower(34, -32, 13, 12, 6, 3, Fx.Mercy);
   b.label(mercy!, 12, 2.38, '+ MERCY', 0xcdfff9, M.Sign, Fx.Mercy);
   b.box(29, 3, -25.84, 1, 1, 0.21, 0xc0fff8, M.Light, 0, Fx.Mercy);
+  // Two mid-distance profiles join the river office band to the roofs
+  // above the elevated track. Leave a clean sky behind the Helion fins.
+  tower(-19.42, -68, 8.86, 8.47, 24.91, 3);
+  tower(13.52, -48.84, 7.8, 7.62, 23.61, 0);
+  b.box(-21.8, 27.1, -68, 3.64, 4.12, 7.82, steel, M.Steel, 0, Fx.Office);
+  for (let i = 0; i < 6; i++)
+    b.box(-21.8, 25.57 + i * 0.614, -64.02, 3.11, 0.136, 0.197, metal, M.Steel, 0, Fx.Office);
+  for (const x of [11.36, 15.58]) {
+    b.box(x, 24.91, -48.84, 1.031, 2.71, 5.166, metal, M.Steel, 0, Fx.Office);
+    b.box(x, 26.31, -48.84, 1.227, 0.144, 5.334, steel, M.Steel, 0, Fx.Office);
+  }
+  b.box(13.5, 23.27, -44.859, 6.399, 0.163, 0.19, 0xffc475, M.Light, 0, Fx.Office);
   // Tenements, fire escape and the occupied flats
   for (const x of [-13.7, 11.3]) {
     const z = x < 0 ? -24 : -28,
