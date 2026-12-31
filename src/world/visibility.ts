@@ -52,6 +52,7 @@ export const galleyBox = [-4.25, -0.25, -3.25, -1.6, 3.25, 3.25] as const;
 export const studioBox = [0.61, -0.25, -3.25, 4.25, 3.25, 3.25] as const;
 // Includes raised ears, extended whiskers and the full tail sweep.
 export const catBox = [-.61, .325, -2.943, .168, 1.029, -2.361] as const;
+export const sillBox = [-.62, .567, -2.974, .26, .573, -2.608] as const;
 export type Sector = readonly [number, number, number, number, number, number];
 
 // Test the support vertex of the box against the near and side planes. A guard

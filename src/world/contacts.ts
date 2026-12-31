@@ -20,6 +20,9 @@ export function bakeContacts(data: ArrayLike<number>, end: number) {
       const fx = data[q + 12]!,
         mat = data[q + 11]!;
       if (fx !== Fx.None && fx !== Fx.Phone && fx !== Fx.CatBody && fx !== Fx.CatPaw && fx !== Fx.CatTail) continue;
+      // The wrist can lift clear of the board. Its moving footprint
+      // is evaluated with the posed joints in catShadeOnSill.
+      if (channel === 2 && fx === Fx.CatPaw) continue;
       if (mat === M.Glass || mat === M.Shadow || mat === M.Halo || (floor && mat === M.Cloth)) continue;
       const a = data[q + 1]!,
         b = data[q + stride + 1]!,

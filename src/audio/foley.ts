@@ -19,6 +19,7 @@ const cues = {
   slosh: [.41, .083], spill: [.234, .129], soak: [.19, .075],
   tip: [1.71, .154], wash: [.464, .124],
   toggle: [.232, .189], iris: [.219, .103], load: [.536, .133], unload: [.496, .118],
+  sniff: [.247, .045], lick: [.226, .049], trill: [.374, .041],
 } as const;
 export type Foley = keyof typeof cues;
 export const foleyRate = 24000;
@@ -30,7 +31,7 @@ export function variations(name: Foley) {
     case 'sash': case 'switch': case 'wheel': case 'cup': case 'wetpad': case 'drypad': case 'detent':
       return 3;
     case 'brush': case 'pressure': case 'spray': case 'disc': case 'paw': case 'settle':
-    case 'slosh': case 'spill': case 'soak': case 'wash':
+    case 'slosh': case 'spill': case 'soak': case 'wash': case 'sniff': case 'lick':
       return 2;
     default: return 1;
   }
@@ -407,6 +408,45 @@ export function excitation(name: Foley, seed = 0) {
       scrape(.017, down ? .327 : .221, 467, 3631, .32, .049, 1.41);
       break;
     }
+    case 'lick': {
+      // The short rasp of a damp tongue combing the wrist, then the
+      // much smaller release of the lip seal as the tongue retracts.
+      const release = .154 + .019 * random();
+      scrape(0, release, 401, 3037, .38, .019, 1.07);
+      scrape(.054, release + .024, 288, 1857, .65, .041, 1.42);
+      for (let j = 0; j < 11; j++) {
+        const t = .019 + .011 * j + .009 * random();
+        mode(t, 1480 + 1310 * random(), .049 + .076 * random(), .002, -.27);
+      }
+      mode(release, 681 + 166 * random(), .124, .006, -.52);
+      scrape(release, .219, 564, 4048, .189, .0031);
+      break;
+    }
+    case 'sniff': {
+      // Short unvoiced intake through the nostrils, with the smaller
+      // upper resonance following the flare of the nose leather.
+      let throat = 0, air = 0, lip = 0, cavity = 0, flow = 0;
+      const pitch = .93 + .14 * random();
+      for (let i = 0; i < data.length; i++) {
+        const t = i / sr / length;
+        const draw = Math.sin(Math.PI * (t + .131 * Math.sin(Math.PI * t)));
+        const hiss = (random() - .5) * draw * draw;
+        throat += .103 * (hiss - throat);
+        air += .337 * (hiss - air);
+        lip += .73 * (hiss - lip);
+        const k = pitch * (.31 + .091 * draw - .12 * t);
+        flow += k * (air - throat - cavity - .64 * flow);
+        cavity += k * flow;
+        data[i] = cavity + .65 * (air - throat) + .47 * (lip - air);
+      }
+      break;
+    }
+    case 'trill':
+      // Breath at the start of the chirrup, and an unvoiced tail if
+      // the sample is still streaming in when the visitor is recognised.
+      scrape(.017, .146, 312, 1532, .38, .027, .27);
+      scrape(.176, .348, 419, 2812, .49, .043, .37);
+      break;
     case 'purr': {
       // Pressure pulses continue on both halves of a breath. Their
       // harmonics carry the rhythm on speakers with little bass extension.

@@ -14,6 +14,23 @@ type Interior = Pick<SceneData, 'indices' | 'vertices' | 'roomSplit' | 'sectors'
 // map. Bounds are in normalised coordinates, rounded out to full tiles.
 export const sillTile = [26 / 64, 7 / 64, 11 / 64, 21 / 64] as const;
 
+// The clear coat blurs the outer hairs below the size of one pixel.
+// Collect the moving skin and the visitor's reaching hand once from
+// the same tile, skipping the degenerate quads used by the guard hairs.
+export function sillReflection(vertices: ArrayBuffer, casters: Uint32Array) {
+  const bytes = new Uint8Array(vertices);
+  const output = new Uint32Array(casters.length);
+  let end = 0;
+  for (let i = 0; i < casters.length; i += 6) {
+    const fx = bytes[casters[i]! * 28 + 27]!;
+    if (fx >= Fx.CatBody && fx <= Fx.CatEye) {
+      if (casters[i + 2] === casters[i + 5]) continue;
+    } else if (fx !== Fx.WindowHand && fx !== Fx.WindowCuff) continue;
+    for (let j = i; j < i + 6; j++) output[end++] = casters[j]!;
+  }
+  return output.subarray(0, end);
+}
+
 // A change of posture needn't resubmit the whole apartment. Include each
 // potential occluder in this tile, including the deployed blinds and the
 // movable mug and sleeve. The shadow camera has no backface culling.

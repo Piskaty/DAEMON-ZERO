@@ -23,6 +23,8 @@ export class CatTouch {
   private reached = false;
   private settled = false;
   private canExtend = false;
+  completed = -Infinity;
+  returned = false;
   active = false;
   brush = false;
   remember = false;
@@ -33,6 +35,7 @@ export class CatTouch {
   curl = 0;
   attention = 0;
   pressure = 0;
+  nuzzle = 0;
   close = 0;
   knead = 0;
   flick = 0;
@@ -80,10 +83,12 @@ export class CatTouch {
   }
 
   cancel() {
+    this.completed = -Infinity;
+    this.returned = false;
     this.active = this.brush = this.remember = false;
     this.tap = this.land = false;
     this.offer = this.lift = this.bend = this.squeeze = this.pinna = 0;
-    this.extend = this.pressure = this.attention = this.close = this.flick = this.knead = this.stroke = this.curl = 0;
+    this.extend = this.pressure = this.nuzzle = this.attention = this.close = this.flick = this.knead = this.stroke = this.curl = 0;
   }
 
   release(now: number) {
@@ -105,7 +110,12 @@ export class CatTouch {
       // When looking away immediately after contact, even a slow frame
       // can skip the last centimetre of the paw's return to the sill.
       const landed = !reduced && this.reached && !this.settled && age >= 0;
+      const completed = !reduced && this.leave === Infinity && end > finish;
       this.cancel();
+      if (completed) {
+        this.completed = this.start + this.delay + this.duration + finish;
+        this.returned = this.replies;
+      }
       this.land = landed;
       return;
     }
@@ -130,6 +140,10 @@ export class CatTouch {
     this.stroke = end > 0 ? 0 : range(t, .02, .651) - range(t, .693, 1);
     this.pressure = first * (1 - range(end, -.278, -.026)) *
       (.68 + .32 * this.stroke) * withdraw;
+    // Let the cheek follow the pad a little after first contact. The
+    // longer second stroke earns a firmer, more sustained push back.
+    const effort = contact === 1 ? 1 : .63 + .16 * this.familiar;
+    this.nuzzle = effort * this.pressure * (range(t, .173, .67) - range(t, .711, 1));
     if (this.pressure > .2) this.lastBrush = now;
     this.close = (range(after, -.061, .197) - range(end, -.071, .584)) * withdraw;
     this.knead = first * Math.sin(after * 5.85 + .21 * Math.sin(3.2 * after)) *
@@ -173,8 +187,8 @@ export class CatTouch {
 // Centre of the distal index pad on the actual skull surface in catFace.ts.
 // Both contact shading and the articulated hand use this moving point.
 export const petPad = 'mix(vec3(-.046,.021,.024),vec3(-.035,.033,.022),catTouch.x)';
-export const petVertex = `
- if(catTouch.w>0.){
+// Share the finger's actual pose with the whisker contact solver.
+export const petFinger = `
    vec3 touch=${petPad};
    touch.xy=mat2(catRig.xy,-catRig.y,catRig.x)*touch.xy;
    touch.yz=mat2(catTurn.zw,-catTurn.w,catTurn.z)*touch.yz;
@@ -194,7 +208,10 @@ export const petVertex = `
                    vec3(.765,.11,-.66),.4);
    invite=mix(invite,vec3(.95,.215,.37),.76*smoothstep(.075,.63,side.z));
    vec3 along=normalize(mix(petForward*(.764-.117*catTouch.x)+side*.692+vec3(0.,.265+.101*catTouch.y,0.),
-        invite,offer));
+        invite,offer));`;
+export const petVertex = `
+ if(catTouch.w>0.){
+   ${petFinger}
    vec3 widthDir=normalize(cross(along,vec3(0.,1.,0.)));
    mat3 palm=mat3(widthDir,along,cross(widthDir,along));
    float curl=catTouch.z;

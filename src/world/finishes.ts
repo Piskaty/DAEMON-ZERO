@@ -89,6 +89,34 @@ void grain(inout vec3 base,inout float rough,inout vec2 slope,vec2 a,vec2 deskPo
    rough+=.41*wear+.09*abrasion.r+.07*traffic*(scuff.b-.69);
    base+=vec3(.135,.076,.044)*wear;
    slope+=vec2(.21,-.076)*wear;
+   if(IS_WOOD && abs(P.y-.57)<.0026 && P.z< -2.61){
+     // Close to the sleeping patch the large-scale figure of the
+     // walnut gives way to short, open pores and tiny nicks in the
+     // lacquer. Filter those separately from the metre-long board.
+     vec2 local=P.xz-vec2(-.21,-2.708);
+     float nearby=1.-smoothstep(.306,.612,abs(local.x));
+     vec2 scale=vec2(4.35,7.23);
+     vec2 fine=P.xz*scale+vec2(.102*fibre,.011*cut.b);
+     vec3 small=textureGrad(walnut,fine,dFdx(P.xz)*scale,dFdy(P.xz)*scale).rgb;
+     float cell=small.g-.266;
+     vec4 grit=texture(materials,vec3(P.xz*vec2(8.17,13.61),2.));
+     float chips=smoothstep(.6,.802,grit.b-.51*cell);
+     float nest=length((local-vec2(-.018,.023))*vec2(.438,1.));
+     float rub=1.-smoothstep(.065,.142,nest+.023*cell);
+     base*=1.+nearby*(1.34*cell+.28*(grit.b-.5)+.31*chips);
+     slope+=nearby*(vec2(.024,.141)*cell+vec2(.054,.103)*(grit.rg-.5));
+     rough+=nearby*(.103*chips-.23*cell+.031*rub);
+     // A shallow pair of broken marks where a paw catches the finish.
+     vec2 q=mat2(.84,-.543,.543,.84)*(local-vec2(.233,.052));
+     float x=q.x+2.94*square(q.y)+.00039*cell;
+     float line=min(abs(x),abs(x-.0087+.064*q.y));
+     float pixel=max(.00001,fwidth(x));
+     float cuts=lineCover(line,.00015,pixel)*min(1.,.00024/pixel);
+     cuts*=(1.-smoothstep(.002,max(.005,.014-1.09*abs(x-.006)),abs(q.y-.48*x)))*smoothstep(.31,.66,grit.b+.53*cell);
+     base+=vec3(.129,.066,.025)*cuts;
+     slope+=vec2(.126,.072)*cuts;
+     rough+=.34*cuts;
+   }
    if(IS_FLOOR){
      // Shellac collects fine scuffs across the run of the board. Worn
      // islands expose dry fibres. The variation in the grain itself

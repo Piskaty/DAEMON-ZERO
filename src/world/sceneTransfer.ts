@@ -2,10 +2,11 @@ import type { SceneData } from './build';
 
 // The GPU consumes seven 32-bit words per vertex. Within a small patch
 // neighbouring facets reuse planes, tangents, UVs and finishes extensively.
-// Encode each column with a local dictionary. Even if every word differs,
-// 256 vertices need only byte-sized indices. No floats are requantized.
+// Encode each column independently. Constant finishes need just one word,
+// while the coordinates of the cat's guard hairs are nearly all unique.
+// Reserve tags 0 and 255 for those extremes. No floats are requantized.
 const width = 7, block = 256;
-function compressVertices(vertices: ArrayBuffer) {
+export function compressVertices(vertices: ArrayBuffer) {
   const words = new Uint32Array(vertices);
   const groups = Math.ceil(words.length / (width * block));
   const packet = new Uint32Array(1 + words.length + groups * 2 + width * Math.ceil(words.length / (4 * width)));
@@ -36,13 +37,23 @@ function compressVertices(vertices: ArrayBuffer) {
         }
         bytes[codes + i] = id - 1;
       }
-      bytes[sizes + column] = write - dictionary - 1;
+      const entries = write - dictionary;
+      const start = codes >>> 2;
+      if (entries === 1) {
+        packet[start] = packet[dictionary]!;
+        write = start + 1;
+        bytes[sizes + column] = 0;
+      } else if (write - start >= count) {
+        write = start;
+        for (let i = 0; i < count; i++) packet[write++] = words[base + column + i * width]!;
+        bytes[sizes + column] = 255;
+      } else bytes[sizes + column] = entries - 1;
     }
   }
   return packet.buffer.slice(0, write * 4);
 }
 
-function restoreVertices(vertices: ArrayBuffer) {
+export function restoreVertices(vertices: ArrayBuffer) {
   const packet = new Uint32Array(vertices);
   const bytes = new Uint8Array(vertices);
   const words = new Uint32Array(packet[0]!);
@@ -52,11 +63,21 @@ function restoreVertices(vertices: ArrayBuffer) {
     const sizes = read * 4;
     read += 2;
     for (let column = 0; column < width; column++) {
+      const tag = bytes[sizes + column]!;
+      if (tag === 0) {
+        const value = packet[read++]!;
+        for (let i = 0; i < count; i++) words[base + column + i * width] = value;
+        continue;
+      }
+      if (tag === 255) {
+        for (let i = 0; i < count; i++) words[base + column + i * width] = packet[read++]!;
+        continue;
+      }
       const codes = read * 4;
       read += (count + 3) >> 2;
       for (let i = 0; i < count; i++)
         words[base + column + i * width] = packet[read + bytes[codes + i]!]!;
-      read += 1 + bytes[sizes + column]!;
+      read += 1 + tag;
     }
   }
   return words.buffer;

@@ -70,11 +70,13 @@ export default defineConfig(async ({ command }): Promise<UserConfig> => {
             groups: [
               { name: 'prepare-scene', test: /src\/world\/(?:prepare|sceneTransfer)\.ts$/, priority: 4 },
               { name: 'world-core', test: /src\/world\/(?:space|mesh|print|printShop|deskInk|photoWall|evidenceWall|cameraArt|visibility)\.ts$/, priority: 3 },
+              // Share the cat's pose and anatomy across its coat, depth and reflection passes.
+              { name: 'tabby', test: /src\/world\/cat[A-Za-z]+\.ts$/, priority: 3 },
               // Keep the different WebGL passes together, separate from the
               // control loop and the worker's CPU-side geometry builders.
               {
                 name: 'optics',
-                test: /src\/world\/(?:brdf|catShader|filmStock|finishes|indirect|lighting|linenShader|occlusion|paneOptics|panelLight|practicalShadows|printRig|railShader|reflectedLighting|shaders|sinkShader|skinFinish|softShadows|stormSky|streets|windowLight)\.ts$/,
+                test: /src\/world\/(?:brdf|filmStock|finishes|indirect|lighting|linenShader|occlusion|paneOptics|panelLight|practicalShadows|printRig|railShader|reflectedLighting|shaders|sinkShader|skinFinish|softShadows|stormSky|streets|windowLight)\.ts$/,
                 priority: 2,
               },
               // The browser only needs the second copy of the builder if workers fail.

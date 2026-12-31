@@ -8,7 +8,7 @@ import { Storm } from './frameUniforms';
 import { Sink, sinkTargets, strike, basinTarget } from './sink';
 import { MugDrain } from './mugDrain';
 import { focalLength, StationObservation, throughGlass } from './sight';
-import { watchCat } from './sillCamera';
+import { SillLean, watchCat } from './sillCamera';
 import { CatTouch } from './catTouch';
 import { catBed } from './catMotion';
 import { PaneContact, withinReach } from './paneContact';
@@ -163,6 +163,7 @@ export class Walk {
   private from = chair();
   private returnTo?: Pose;
   private before?: Pose;
+  private sillLean?: SillLean;
   private keys = new Set<string>();
   private stickX = 0;
   private stickZ = 0;
@@ -414,6 +415,7 @@ export class Walk {
       panel: this.panel ? this.connecting ? 'close' as const : this.action : null,
       seated: this.seated,
       resting: !!this.before,
+      watchingCat: !!this.sillLean && !this.place,
       cupBusy: this.cupBusy,
       petting: this.f.catTouch.active,
       atMonitor: this.t === 2.05,
@@ -472,7 +474,7 @@ export class Walk {
     this.leaveCounter();
     this.f.catTouch.release(this.s.time);
     this.place = undefined;
-    this.before = undefined;
+    this.before = this.sillLean = undefined;
     this.sleeping = false;
     this.lastSeat = this.seated ? this.pose : undefined;
     if (!this.seated) {
@@ -1061,6 +1063,7 @@ export class Walk {
         const destination: Pose = id === 'cat' ? watchCat(this.pose.eye, aspect) : this.sleeping
           ? { eye: [-3.117, s.cup === 'hand' ? 1.195 : 1.014, 1.873], yaw: 0.874, pitch: 0.115 }
           : { eye: [-2.89, 1.22, -2.09], yaw: 0.63, pitch: -0.09 };
+        this.sillLean = id === 'cat' ? new SillLean(destination, aspect) : undefined;
         this.place = new RestTransition(this.pose, destination, false, seatTime);
         if (this.sleeping && this.epilogue && (n.op === 3 || n.op === 12)) codaKey(n, 'b');
         break;
@@ -1287,6 +1290,9 @@ export class Walk {
       this.g.crtSettings.reducedMotion,
       this.footfall,
     );
+    if (this.sillLean && !this.reach && !this.leaningFrom && !this.returning && !f.camera.active && !busy)
+      this.pose = this.sillLean.advance(this.pose, forward, strafe, dt,
+        this.g.crtSettings.reducedMotion, f.catTouch.extend, f.catTouch.offer);
     this.tapped.clear();
     if (this.reach) {
       const { at, progress, route } = this.reach;
@@ -1353,7 +1359,7 @@ export class Walk {
       this.t = this.dir = 0;
       this.pose = start(gl ? gl.drawingBufferWidth / gl.drawingBufferHeight : undefined);
       this.seated = false;
-      this.before = undefined;
+      this.before = this.sillLean = undefined;
       this.elapsed = 0;
       this.blur();
       this.place = undefined;
@@ -1517,7 +1523,7 @@ export class Walk {
         if (age > 0.82 && !n.offline) {
           this.t = 0;
           this.seated = this.sleeping = false;
-          this.place = this.before = undefined;
+          this.place = this.before = this.sillLean = undefined;
           n.cable();
           this.delayed = [];
           this.echo = [];
@@ -1627,7 +1633,7 @@ export class Walk {
       }
       if (this.place.progress >= 1) {
         this.place = undefined;
-        if (rising) this.before = undefined;
+        if (rising) this.before = this.sillLean = undefined;
       }
     } else this.walk(dt);
     const still = g.crtSettings.reducedMotion;
@@ -1652,7 +1658,7 @@ export class Walk {
       if (touch.brush) {
         this.roomSound.play('brush', [-.117, .758, -2.662], 0, 1 + .021 * s.catTrust);
         if (touch.remember) {
-          this.roomSound.play('purr', [-.108, .728, -2.691], .1, .98 + .02 * s.catTrust, 1.15);
+          this.roomSound.play('purr', this.gpu?.catAttention.voice ?? [-.108, .728, -2.691], .1, .98 + .02 * s.catTrust, 1.15);
           if (s.catTrust < 3) {
             s.catTrust++;
             this.persist();
@@ -1820,6 +1826,7 @@ export class Walk {
           : 'E   Lean in     Space   Stand'
         : this.before
           ? (restAction && hit ? 'E   ' + hit + '     ' : '') +
+            (this.sillLean && !this.sillLean.moved && !this.place ? 'W/S   Lean     A/D   Shift     ' : '') +
             'Right click / F10   Get up'
           : hit
             ? 'E    ' + hit
@@ -2085,7 +2092,19 @@ export class Walk {
       this.roomSound.play('eject', this.pose.eye, .29);
       this.persist();
     }
-    if (this.gpu!.catAttention.purr) this.roomSound.play('purr', [-.108, .728, -2.691]);
+    const cat = this.gpu!.catAttention;
+    if (cat.chirp) this.roomSound.play('trill', cat.voice, 0, .989 + .012 * this.s.catTrust);
+    if (cat.purr) this.roomSound.play('purr', cat.voice);
+    if (cat.rest.lick) this.roomSound.play('lick', [...cat.rest.pad], 0, 1.03, .86);
+    if (cat.rest.brush) {
+      const repeat = cat.rest.alternate;
+      this.roomSound.play('brush', [...cat.rest.pad], 0, 1.14 + .26 * repeat, .44 - .101 * repeat);
+    }
+    if (cat.rest.land) this.roomSound.play('settle', [-.061, .58, -2.64], 0, 1.09, .43);
+    if (cat.scent.sound) {
+      const first = cat.scent.sound === 1;
+      this.roomSound.play('sniff', [...cat.scent.nose], 0, first ? 1 : 1.15, first ? 1.32 : 1.08);
+    }
   }
   private cancelLoad() {
     this.compiling?.dispose();

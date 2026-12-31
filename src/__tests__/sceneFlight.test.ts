@@ -1,10 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { packField, unpackField } from '../world/sceneTransfer';
+import { compressVertices, packField, restoreVertices, unpackField } from '../world/sceneTransfer';
 import { MirrorMotion } from '../world/reflections';
 import { cameraBasis, WindowProjection } from '../world/visibility';
 import { random, type Vec } from '../world/space';
 
 describe('lossless worker payload', () => {
+  it('can mix raw positions, constant finishes and a small shared dictionary in the same patch', () => {
+    for (const n of [0, 1, 2, 3, 4, 5, 37, 254, 255, 256, 257, 512, 515]) {
+      const input = new Uint32Array(7 * n);
+      for (let i = 0; i < n; i++) {
+        input.set([i, 0x7fc0abcd, i & 1, 0x80000000, i % 191, i % 192, 0xffffffff - i], 7 * i);
+      }
+      const packet = compressVertices(input.buffer);
+      const expanded = new Uint32Array(restoreVertices(packet));
+      expect(expanded.length).toBe(input.length);
+      expect(expanded.every((word, i) => word === input[i])).toBe(true);
+      if (n >= 256) {
+        // With 64 code words left, 191 entries still save space. A
+        // dictionary with 192 entries breaks even and must use raw mode.
+        expect(Array.from(new Uint8Array(packet, 4, 7))).toEqual([255, 0, 1, 0, 190, 255, 255]);
+      }
+    }
+    const flat = new Uint32Array(7 * 256).fill(0x80000000);
+    expect(compressVertices(flat.buffer).byteLength).toBe((1 + 2 + 7) * 4);
+  });
+
   it('handles the ends of runs, flat air, independent channels and high entropy shading', () => {
     const rng = random(0x413);
     for (const n of [0, 1, 2, 3, 5, 6, 125, 127, 128, 129, 130, 131, 259, 260, 261, 2576]) {

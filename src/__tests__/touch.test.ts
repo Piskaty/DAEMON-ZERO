@@ -32,6 +32,7 @@ const free: Walk['touchState'] = {
   panel: null,
   seated: false,
   resting: false,
+  watchingCat: false,
   cupBusy: false,
   petting: false,
   atMonitor: false,
@@ -44,6 +45,25 @@ const free: Walk['touchState'] = {
 const keys = (d: Deck) => d.buttons.map((b) => b.action[1]);
 
 describe('canvas controls', () => {
+  it('keeps the sill lean stick clear of petting and Get up on both screen orientations', () => {
+    const g = play();
+    for (const [w, h] of [[320, 480], [844, 390]] as const) {
+      let restY: number | undefined;
+      for (const hit of ['Pet cat', 'Offer a finger', '', 'Another stroke', 'Put mug down']) {
+        const deck = apartmentDeck(w, h, g, { ...free, hit, resting: true, watchingCat: true, petting: !hit });
+        expect(deck.stick).toBeDefined();
+        const { x, radius } = deck.stick!;
+        const up = deck.buttons.find(b => b.action[1] === 'Escape')!;
+        restY ??= up.y;
+        expect(up.y).toBe(restY);
+        expect(up.x).toBeGreaterThan(x + radius * 1.35);
+        const use = deck.buttons.find(b => b.action[1] === 'e');
+        if (hit) expect(use!.x).toBeGreaterThan(x + radius * 1.35);
+        else expect(use).toBeUndefined();
+      }
+    }
+  });
+
   it('caches a device-pixel key strip and redraws with the room, theme and pressed keys', () => {
     const g = play();
     const ctx = {

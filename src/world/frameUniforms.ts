@@ -10,6 +10,7 @@ const quads = [
   'catPose', 'catTurn', 'catAim', 'catRig', 'catMuscle', 'catTouch', 'storm', 'blindPose',
   'windowTint', 'taskLight', 'paneSource', 'coffee', 'plumbing', 'finder', 'rollers',
   'paneHand', 'relayImage', 'projector', 'catReach', 'catOffer', 'ventilator',
+  'catPoise', 'catPinna', 'catWhisker', 'catMouth', 'catWash',
   'bodyBase', 'bodyGait', 'soleLeft', 'soleRight', 'spillStart', 'spillEnd', 'potTravel',
   'lanternTiltXY', 'lanternPitch', 'beamWrist', 'beamGesture', 'mugDrain', 'basinWash',
 ] as const;

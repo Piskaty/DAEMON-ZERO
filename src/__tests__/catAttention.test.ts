@@ -30,6 +30,29 @@ function fixture() {
 }
 
 describe('the cat at the window', () => {
+  it('recognises returning visitors once, stays quiet on first approach and guards against repeated calls', () => {
+    const { attention, storm } = fixture();
+    const data = new Float32Array(frameFloats);
+    const calls: number[] = [];
+    let throat = 0;
+    for (let frame = 0; frame < 430; frame++) {
+      const time = frame / 10;
+      const atSill = time % 6 < 3;
+      const visitor = attention.advance(time, atSill ? watch : away, storm, 1, false, undefined, time >= 1 ? 2 : 0);
+      catPoseInto(data, time, 9.6, 32, 1, false, visitor);
+      if (attention.chirp) {
+        calls.push(time);
+        expect(attention.voice[1]).toBeGreaterThan(.64);
+        expect(attention.voice[2]).toBeLessThan(-2.51);
+      }
+      if (time > 7 && time < 8) throat = Math.max(throat, data[offset.catMuscle + 2]!);
+    }
+    expect(calls).toEqual([7.3, 37.3]);
+    expect(throat).toBeGreaterThan(.7);
+    attention.advance(44, watch, storm, 1, true, undefined, 2);
+    expect(attention.chirp).toBe(false);
+  });
+
   it('orients its ears and eyes first, slow blinks once in greeting and settles', () => {
     const { frame } = fixture();
     const rest = frame(0);

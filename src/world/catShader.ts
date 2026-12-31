@@ -1,15 +1,34 @@
-import { catBed, catCentre as centre, catHead, collar, orbitCos, orbitRadius, orbitSin, orbitX, orbitZ } from './catMotion';
+import { catBed, catCentre as centre, catHead, collar } from './catMotion';
 import { petPad } from './catTouch';
-import { reachPaw, sole } from './catPaw';
+import { eyelidVertex } from './catEye';
+import { faceCoat, faceLight } from './catLeather';
+import { pinnaCoat, pinnaLight } from './catPinna';
+import { whiskerContact, whiskerOpaque, whiskerSpring } from './catWhisker';
+import { oralLight, poseJaw } from './catJawShader';
+import { combWashedFur, washedHighlight } from './catWet';
+import { bodyCoat, faceGrain } from './catCoat';
+import { reachPaw } from './catPaw';
+import { joint, tailSections } from './catRig';
 import { Fx } from './mesh';
-import { add, lantern } from './space';
+import { add } from './space';
+import { cornea, lidCoat, waterline } from './catGlass';
 
 const bed = `vec3(${catBed.join(',')})`;
 const skull = `vec3(${add(catBed, catHead).join(',')})`;
 
-// The contact bake resolves the immobile pressure under the limbs. This is
-// the moving near-field shadow from the jaw and chest on the same board.
+// The torso and the base of the tail are part of the contact bake.
+// Move the narrow shadows under the forelegs as each paw takes weight.
 export const sillShadow = `
+float legContact(vec2 at, vec2 a, vec2 b, float weight, float lift){
+ vec2 axis=b-a;
+ float s=sat(dot(at-a,axis)/dot(axis,axis));
+ float h=lift*mix(.037,.129,s)+.007*max(0.,-weight)*s;
+ float d=length(at-a-axis*s);
+ float radius=.019+.003*weight+.002*cos(6.283185*s);
+ float core=1.-smoothstep(radius-.012,radius+.005+.62*h,d);
+ float soft=1.-smoothstep(.013,.052+.7*h,d);
+ return .62*core/(1.+127.*h)+.305*soft/(1.+52.*h);
+}
 float catShadeOnSill(vec3 p){
  vec2 at=p.xz-${bed}.xz;
  if(abs(at.x)>.33||abs(at.y)>.19)return 0.;
@@ -22,10 +41,11 @@ float catShadeOnSill(vec3 p){
  float shade=.74*(1.-smoothstep(.028,blur,jaw))/(1.+73.*height);
  float under=length((at-vec2(-.037,-.009))*vec2(.46,1.));
  float chest=length((at-vec2(.091,.018))*vec2(.91,1.));
- float nearPaw=length((at-vec2(.151+.011*catMuscle.x,.068))*vec2(.9,1.));
- float farPaw=length(at-vec2(.183,.034)-.0077*catMuscle.y);
- float toe=min(nearPaw+.007*max(0.,-catMuscle.x)+.094*catReach.x,farPaw+.007*max(0.,-catMuscle.y));
- shade=max(shade,.86*(1.-smoothstep(.012,.036,toe)));
+ vec2 farShift=catPose.y*vec2(.007,-.004)+.0077*catMuscle.y;
+ vec2 toes=vec2(.149+.0108*catMuscle.x,.068)+catReach.x*vec2(-.063,.073);
+ float nearPaw=legContact(at,vec2(.060,.058),toes,catMuscle.x,catReach.x);
+ float farPaw=legContact(at,vec2(.145,-.015)+.42*farShift,vec2(.184,.034)+farShift,catMuscle.y,.0);
+ shade=max(shade,max(nearPaw,farPaw));
  return max(shade,max(.64*(1.-smoothstep(.051,.119,under)),
                        (.68-.32*catPose.y)*(1.-smoothstep(.02,.107,chest))));
 }
@@ -41,7 +61,10 @@ export function poseCat(depthOnly: boolean) {
     if(fx==${Fx.CatBody}||fx==${Fx.CatPaw}){
       bool limb=fx==${Fx.CatPaw};
       float back=limb?0.:smoothstep(.016,.14,p.y)*(1.-smoothstep(.0,.121,p.x));
-      vec3 rib=p+catPose.x*back*vec3(0.,.0048,.0023);
+      // The diaphragm expands the ribs sideways. The hips and the fur
+      // flattened against the sill stay nearly still.
+      float ribs=back*smoothstep(-.216,-.081,p.x);
+      vec3 rib=p+catPose.x*vec3(.0012*ribs,.0013*back+.0034*ribs,.031*ribs*(p.z+.013));
       vec3 hub=vec3(${collar.join(',')});
       mat2 scapula=mat2(catRig.zw,-catRig.w,catRig.z);
       vec3 shoulder=rib-hub;
@@ -79,6 +102,14 @@ export function poseCat(depthOnly: boolean) {
         float flank=2.*smoothstep(-.044,.031,p.z)-1.;
         float reach=flank*(catTurn.y*bank+.54*leanPaw*blade);
         posed.xy+=vec2(-.013*reach,.0065*bank-.007*reach);
+        float advance=catReach.x*blade*smoothstep(-.011,.037,p.z);
+        posed+=advance*vec3(-.006,.005,.009);
+        // Stretch the bib as the chin lifts. The chest stays between
+        // the planted elbows, with a slight cleft over the sternum.
+        float bib=lift*smoothstep(.078,.158,p.x)*(1.-smoothstep(.045,.127,p.y));
+        float part=1.-smoothstep(.002,.021,abs(p.z+.009-.18*(p.y-.093)));
+        posed.x-=(.013+.004*part)*bib;
+        posed.y-=.007*bib*smoothstep(.013,.072,p.y);
         posed.z+=.0032*leanPaw*w+.0115*bank*catTurn.y;
         posed.x+=.0019*catMuscle.z*stretch;
         posed.y-=.0016*abs(leanPaw)*w;
@@ -101,56 +132,65 @@ export function poseCat(depthOnly: boolean) {
         float spread=.0032*plant*toes*sin(6.283185*(uv.x-.5));
         posed.xz+=.0108*pressure*wrist*axis+spread*vec2(-axis.y,axis.x);
         posed.y+=wrist*(.008*flex*(1.-.53*toes)-.0047*plant*smoothstep(.001,.032,p.y));
+        if(!nearFoot){
+          float support=lift*wrist;
+          posed.xz+=vec2(.007,-.004)*support;
+          posed.y-=.0038*support*smoothstep(.001,.026,p.y);
+          // The other paw leaving the sill transfers weight onto this
+          // foot. Let the digits spread while keeping the sole planted.
+          float push=catReach.x*wrist;
+          float splay=.0024*toes*push*sin(6.283185*(uv.x-.5));
+          posed.xz+=splay*vec2(-.707,.707);
+          posed.y-=.0026*push*smoothstep(.0008,.022,p.y);
+        }
         ${reachPaw(depthOnly)}
       }
       P=posed+${bed};
     }else if(fx==${Fx.CatTail}){
-      float base=smoothstep(.49,.67,uv.y);
-      float tip=smoothstep(.64,.79,uv.y);
+      float base=smoothstep(.53,.67,uv.y);
+      float tip=smoothstep(.64,.82,uv.y);
       float spring=catPose.w;
-      float a=tip*(.28*spring-.048*lift);
-      float j=base*(.048*lift+.065*spring);
-      mat2 curl=mat2(1.-.5*a*a,a,-a,1.-.5*a*a);
-      mat2 swing=mat2(1.-.5*j*j,j,-j,1.-.5*j*j);
-      vec2 end=vec2(.051,-.049);
-      vec2 hinge=vec2(.027,.016);
+      float a=tip*(.423*catPinna.w-.069*lift);
+      float j=base*(.061*lift+.157*spring);
+      mat2 curl=mat2(cos(a),sin(a),-sin(a),cos(a));
+      mat2 swing=mat2(cos(j),sin(j),-sin(j),cos(j));
+      vec2 end=vec2(${joint(tailSections[10]).slice(0, 2).join(',')});
+      vec2 hinge=vec2(${joint(tailSections[8]).slice(0, 2).join(',')});
       p.xy=end+curl*(p.xy-end);
       p.xy=hinge+swing*(p.xy-hinge);
-      p.z+=base*(.008*lift+.011*spring)-tip*.019*spring+.004*base*(1.-tip);
+      p.z+=base*(.008*lift+.007*spring)-tip*.009*catPinna.w+.003*base*(1.-tip);
+      // Roll the loose loop along the edge out from under the elbow.
+      // The tip is free to flick independently below the board.
+      float nudge=smoothstep(.0,.389,catReach.x)*smoothstep(.381,.496,uv.y)*(1.-smoothstep(.558,.69,uv.y));
+      p.xz+=nudge*(1.256+.837*catWash.w)*vec2(-.005,.0032);
       P=${bed}+p;
       ${depthOnly ? '' : 'N.xy=swing*curl*N.xy;'}
     }else{
       P-=${skull};
       float side=sign(P.x);
+      ${poseJaw(depthOnly)}
       if(fx==${Fx.CatEye}&&color.r>.2){
-        float edge=2.*uv.x-1.;
-        float aperture=pow(max(.0,1.-edge*edge),color.r>.75?.66:.77);
-        float offset=aperture*catPose.z*(1.-uv.y)*(color.r>.75?.00859:-.00673);
-        // The inner row follows the sphere. The outer row remains
-        // attached to the skull through a blink and a rapid turn.
-        float z=P.z-${orbitZ/1000};
-        float delta=sqrt(max(.0,z*z-offset*(2.*P.y+offset)))-z;
-        P.y+=offset;
-        P.z+=delta*(1.-smoothstep(.0,.68,uv.y));
-        ${depthOnly ? '' : `
-        vec3 radial=normalize(P-vec3(side*${orbitX/1000},0.,${orbitZ/1000}));
-        N=mix(N,radial,(1.-smoothstep(.0,.48,uv.y))*(.44+.56*catPose.z));`}
-      }else if(fx==${Fx.CatHead}){
+        ${eyelidVertex(depthOnly)}
+      }
+      if(fx==${Fx.CatHead}||(fx==${Fx.CatEye}&&color.r>.2&&uv.y>.54)){
+        // Continue the cheek's deformation over the eyelid. Ramp it out
+        // short of the waterline so the globe stays rigid at contact.
+        float weight=fx==${Fx.CatHead}?1.:smoothstep(.54,.97,uv.y);
         float scruff=lift*smoothstep(.011,.063,-P.z);
         float throat=1.-smoothstep(-.027,.023,P.y);
         P.z-=scruff*(.005+.008*throat);
         P.y-=scruff*throat*.0104;
-        P.y-=.0012*catMuscle.z*throat*(1.-smoothstep(.018,.048,P.z));
-        if(catOffer.w>.0 && color.b<.98){
+        P.y-=.0012*catMuscle.z*throat*(1.-smoothstep(.018,.048,P.z))*weight;
+        if(catOffer.w>.0&&color.b<.98&&color.g>.91){
           vec3 brush=vec3(-.046,.021,.024);
           vec3 run=vec3(.011,.012,-.002);
           vec3 stroke=brush+run*clamp(dot(P-brush,run)/dot(run,run),.0,1.);
           float wake=(1.-smoothstep(.004,.024,length(P-stroke)))*catOffer.w;
-          P+=vec3(.0016,-.0012,-.0009)*wake;
+          P+=vec3(.0016,-.0012,-.0009)*wake*weight;
         }
         if(catTouch.y>0.){
           float push=catTouch.y*(1.-smoothstep(.003,.024,length(P-${petPad})));
-          P+=vec3(.0026,-.0029,-.0023)*push;
+          P+=vec3(.0026,-.0029,-.0023)*push*weight;
         }
         ${depthOnly ? '' : 'N.y+=.18*scruff*throat;'}
       }else if(fx==${Fx.CatEar}){
@@ -160,28 +200,45 @@ export function poseCat(depthOnly: boolean) {
           float blend=1.-smoothstep(.069,.081,length(temple));
           N=mix(N,normalize(temple),blend);
         }`}
-        float root=smoothstep(.014,.064,P.y);
+        // Turn about the canal first, then fold the upper helix away
+        // from contact. Left and right ears move independently.
+        float root=smoothstep(.009,.058,P.y);
         float steer=(side<0.?catAim.x:catAim.y)*root;
-        float a=side*steer;
-        mat2 swivel=mat2(1.-.5*a*a,a,-a,1.-.5*a*a);
+        float a=-side*steer;
+        mat2 swivel=mat2(cos(a),sin(a),-sin(a),cos(a));
         vec2 earBase=vec2(side*.042,.004);
         P.xz=earBase+swivel*(P.xz-earBase);
-        P.x+=side*root*(.006-.012*lift);
-        P.y-=root*(.004*(1.-lift)+.007*steer*steer);
-        P.z+=root*(.005*lift-.014*steer);
-        if(side<0.) P.z-=root*.014*catTouch.y;
-        ${depthOnly ? '' : 'N.xz=swivel*N.xz;'}
-      }else if(fx==${Fx.CatFace}&&color.g>.91){
+        float bank=-side*root*((side<0.?catPinna.x:catPinna.y)+.11*steer-.077*lift);
+        mat2 fold=mat2(cos(bank),sin(bank),-sin(bank),cos(bank));
+        vec2 base=vec2(earBase.x,.013);
+        P.xy=base+fold*(P.xy-base);
+        P.z+=root*(.004*lift-.009*steer);
+        if(side<0.) P.z-=root*(.011*catTouch.y+.012*catPoise.w*catReach.z);
+        ${depthOnly ? '' : 'N.xz=swivel*N.xz;N.xy=fold*N.xy;'}
+      }else if(fx==${Fx.CatFace}&&color.g<.91){
+        // The small lateral slit and its lining widen together. Keep
+        // the perimeter fixed where the leather meets the short coat.
+        float draw=color.r>.5?smoothstep(.706,.978,catPinna.z)*(1.-catReach.w):.0;
+        float rim=1.-smoothstep(.002,.005,length(vec2(abs(P.x)-.0052,P.y+.029)));
+        P.y+=.16*draw*rim*(P.y+.029);
+        P.x+=.00032*side*draw*rim;
+      }else if(fx==${Fx.CatFace}){
         // The lower fan rests against the board. The cheek nearest the
         // glass folds its whiskers forward as the cat follows the train.
         float tip=uv.y*uv.y;
         float fold=max(.0,-side*catTurn.y)*tip;
         float flex=catMuscle.z*(.42+.58*color.b);
-        P.x-=.011*side*fold;
+        float fan=tip*catPinna.z;
+        P.x-=side*(.011*fold+.008*fan);
         float soft=(1.-lift)*smoothstep(.043,.072,-P.y);
         P.y+=tip*(.0052+.003*catPose.x+.005*lift+.017*soft-.003*catPose.w+.003*flex);
-        P.z+=tip*(.019*lift+.023*soft+.004*catPose.w+.005*flex)+.004*fold;
-        if(side<0.)P.y-=.009*tip*catTouch.y;
+        P.z+=tip*(.017*lift+.023*soft+.004*catPose.w+.005*flex)+.004*fold+.019*fan;
+        if(side<0.){
+          float sweep=tip*catPoise.w*catReach.x;
+          P.y-=.009*tip*catTouch.y+.017*sweep;
+          P.z-=.023*sweep;
+        }
+        ${whiskerSpring}
       }
       mat2 roll=mat2(catRig.xy,-catRig.y,catRig.x);
       mat2 pitch=mat2(catTurn.zw,-catTurn.w,catTurn.z);
@@ -191,90 +248,10 @@ export function poseCat(depthOnly: boolean) {
       P.xz=yaw*P.xz;
       ${depthOnly ? '' : 'N.xy=roll*N.xy; N.yz=pitch*N.yz; N.xz=yaw*N.xz;'}
       P+=${centre};
+      ${whiskerContact}
+      ${whiskerOpaque}
     }`;
 }
-
-// Modelled corneal dome, recessed iris and independent, light-sensitive
-// pupils. Evaluate the iris in the frame of the posed head, so a change
-// of camera angle cannot rotate a pupil or detach a reflection.
-const cornea = `
-vec3 faceDirection(vec3 p){
- p.xz=mat2(catTurn.x,-catTurn.y,catTurn.y,catTurn.x)*p.xz;
- p.yz=mat2(catTurn.z,-catTurn.w,catTurn.w,catTurn.z)*p.yz;
- p.xy=mat2(catRig.x,-catRig.y,catRig.y,catRig.x)*p.xy;
- return p;
-}
-vec3 glassEye(vec3 rest,vec3 n,vec3 v,vec3 energy,float sky){
- float side=sign(rest.x);
- vec3 axis=vec3(side*${orbitSin},0.,${orbitCos});
- vec3 horiz=vec3(axis.z,0.,-axis.x);
- vec3 d=rest-vec3(side*${orbitX/1000},0.,${orbitZ/1000});
- vec3 normal=normalize(catForward(d));
- float nv=dot(normal,v);
- if(nv>.0)n=normal;
- vec3 ray=faceDirection(refract(-v,n,1./1.376));
- float reach=max(.0,dot(axis,d)-${(orbitRadius - 3.8) / 1000})/max(.35,-dot(axis,ray));
- d+=ray*reach;
- vec2 ir=vec2(dot(d,horiz),d.y)*83.8-catAim.zw;
- float rad=length(ir);
- float phi=atan(ir.y,ir.x+.00001);
- float exposure=sat(.21*sky+.24*roomLight+.69*dawn+.31*storm.y+.215*catMuscle.w);
- float w=.748-.595*exposure;
- vec2 pupilUV=ir/vec2(w,.889-.104*exposure);
- // As light reaches the pupil the two opposing arcs draw in from
- // the sides. The ends narrow gradually before it becomes a slit.
- float arc=length(pupilUV)+.46*exposure*abs(pupilUV.x)*pupilUV.y*pupilUV.y;
- float pupil=1.-smoothstep(.965,1.031,arc);
- // Dark ciliary edge and a lighter, irregular collar of pigment. Two
- // depths of radial fibres open up between the collar and the limbus.
- float swirl=phi*.15915494+.0057*sin(13.*phi+rad*3.);
- float stria=texture(groom,vec2(swirl+.21*side,rad*.059),-.34).g;
- float fleck=texture(groom,vec2(swirl*.33+.32*side,rad*.24),-.18).b;
- float limbus=1.-smoothstep(.71,.95,rad+.067*(fleck-.3));
- float collar=1.-smoothstep(1.13,1.57,arc+.21*(stria-.59));
- float ring=1.-smoothstep(.0,.13,abs(arc-1.17-.09*(fleck-.5)));
- vec3 gold=mix(vec3(.203,.284,.161),vec3(.427,.301,.104),.59*collar+.28*fleck);
- gold+=vec3(.093,.053,.019)*ring;
- vec3 iris=mix(vec3(.013,.009,.006),gold*(.11+1.74*stria*stria+.53*fleck),limbus);
- float cover=.5*(1.-catPose.z);
- float lower=smoothstep(.04+cover,.24+cover,uv.y);
- float upper=1.-smoothstep(.36-cover*.66,.852-cover,uv.y);
- float lidShadow=(.47+.53*lower)*(.155+.845*upper);
- // Light refracted through the upper cornea collects on the opposite
- // iris margin. The pupil and inner edge of the eyelid stay dark.
- vec3 incident=faceDirection(normalize(opal-P));
- float limbalLight=sat(-dot(ir,vec2(dot(incident,horiz),incident.y)))*
-    smoothstep(.34,.68,rad)*(1.-smoothstep(.77,1.08,rad));
- vec3 l=mix(iris,vec3(.0015,.002,.0031),pupil)*lidShadow*
-    (energy+vec3(.36,.43,.48)*sky+vec3(.237,.23,.186)*roomLight*(1.+3.4*limbalLight));
- // Project the curved tear film into the same box-corrected room probe
- // as the varnish. Restore the luminance of the small individual lamps
- // lost to the low resolution and limited range of the cube capture.
- vec3 optical=faceDirection(n);
- optical.xy=optical.xy*1.14-vec2(.325*side,.0)+.26*catAim.zw;
- vec3 cap=normalize(catForward(optical));
- vec3 r=reflect(-v,cap);
- float fresnel=.024+.976*fifth(1.-sat(dot(v,cap)));
- vec3 env=roomRadiance(P,r,.037);
- l=mix(l,env/(1.+env*.47),min(.29,fresnel+.092));
- vec3 toOpal=opal-P;
- vec3 diff=normalize(toOpal)-r;
- float dome=length(diff*vec3(1.,1.42,1.))*length(toOpal);
- float op=(1.-smoothstep(.027,.121,dome))*(.93+.07*cos(128.*diff.z));
- // Convolve the smallest source images with the pixel footprint. Preserve
- // their integrated energy as the two eyes occupy fewer and fewer pixels.
- float footprint=clamp(.24*length(fwidth(r)),.0,.172);
- float width=sqrt(.009604+footprint*footprint);
- float area=.009604/(width*width);
- float bed=glint(normalize(vec3(${lantern.join(',')})-P),r,width);
- float task=glint(normalize(lamp-P),r,width);
- float bulb=glint(normalize(nearestBulb(P.x+1.8*r.x)-P),r,width);
- vec3 sparkle=roomLight*(vec3(.83,.56,.385)*op+vec3(1.24,.84,.56)*(bed+bulb)*area);
- sparkle+=vec3(1.24,1.19,1.08)*taskLight.rgb*taskLight.a*task*area;
- l+=sparkle*(.28+.72*lidShadow);
- return l;
-}
-`;
 
 // Flow in the bind pose prevents groom motion over the skin. A longitudinal
 // chart follows each limb and the tail. On the trunk a second coordinate
@@ -286,113 +263,38 @@ vec3 catForward(vec3 h){
  h.xz=mat2(catTurn.xy,-catTurn.y,catTurn.x)*h.xz;
  return h;
 }
-${forReflection ? '' : cornea}
-vec3 coat(vec3 rest,vec3 p,out vec2 flow,out vec3 comb,out float density){
- vec3 ginger=vec3(.811,.573,.365);
- vec3 milk=vec3(.954,.883,.789);
+${cornea(forReflection)}
+${faceGrain}
+vec3 coat(vec3 rest,vec3 p,out vec2 flow,out vec3 comb,out float density,inout vec3 n,out float padSkin){
+ padSkin=.0;
+ vec3 ginger=vec3(.883,.593,.349);
+ vec3 milk=vec3(.979,.913,.827);
  float side=abs(uv.x-.5);
  float h=uv.y;
  density=1.;
- if(fx==${Fx.CatBody}){
-   float lay=smoothstep(.018,.138,p.x);
-   float fall=side*.51;
-   float x=.16-p.x;
-   float combArc=(.41+.22*lay)*x;
-   flow=vec2(fall-combArc,x+.41*fall)*6.8;
-   flow.x+=.12*sin(24.*x-13.*fall)+.027*sin(91.*x+41.*fall);
-   flow.y+=.031*sin(38.*x+13.*fall);
-   comb=vec3(-1.+.67*lay,-.38-1.11*lay,3.8*(p.z+.016));
-   // The base plate supplies pigment variation, the finer groom supplies
-   // tangent-aligned strands. Narrow markings split and fade at the belly.
-   vec3 plate=texture(tabby,vec2(.518+(.241+p.x)*1.08+.012*sin(16.*side+31.*x),
-     .04+side*1.72+.036*sin(48.*x+18.*side)),-.38).rgb;
-   float stripe=118.*x+1.6*sin(37.*fall+22.*x)+.69*sin(91.*x+2.7*fall);
-   stripe+=2.8*(plate.g-.45)+sin(56.*fall-16.*x)*.41;
-   float tabbyMark=smoothstep(.39,.89,cos(stripe))*(1.-smoothstep(.172,.405,side));
-   float ruff=smoothstep(.072,.148,p.x+.032*(plate.g-.53))*(1.-smoothstep(.108,.149,p.y));
-   vec3 tone=mix(ginger,plate,.84)*(1.-.26*tabbyMark);
-   float belly=smoothstep(.29,.44,side);
-   vec3 tint=mix(tone,milk,sat(.78*ruff+.68*belly));
-   if(C.g<.96)tint=mix(tint,milk,.53*lay);
-   return tint;
- }
- if(fx==${Fx.CatTail}){
-   flow=vec2(uv.x*1.1,h*3.1);
-   comb=vec3(.91-smoothstep(.58,.8,h),-smoothstep(.39,.76,h),.3);
-   float band=cos(59.4*h+.51*sin(6.283*uv.x)+.64*sin(22.*h)+.31*sin(31.42*uv.x+67.*h));
-   vec3 plate=texture(tabby,vec2(.534+.44*h,.39+.26*cos(6.283*uv.x)),-.31).rgb;
-   return mix(ginger,plate,.69)*(1.-.33*smoothstep(-.17,.82,band+.6*(plate.g-.55))-.21*smoothstep(.86,.95,h));
- }
- if(fx==${Fx.CatPaw}){
-   flow=vec2(uv.x*1.14,h*1.56);
-   comb=vec3(1.,-.51,.44);
-   float stripes=cos(46.*h+1.38*sin(6.283*uv.x));
-   vec3 root=texture(tabby,vec2(.633+.277*h,.35+.21*cos(6.283*uv.x)),-.41).rgb;
-   vec3 tint=mix(ginger,root,.62)*(1.-.24*smoothstep(-.17,.77,stripes));
-   tint=mix(tint,milk,.81*smoothstep(.46,.79,h+.036*cos(19.*uv.x)));
-   if(C.g<.96)tint=mix(tint,milk,.43*smoothstep(.33,.7,h));
-   float row=sin(6.283*(uv.x-.5))*2.13;
-   float toe=abs(row-clamp(round(row),-1.,1.));
-   if(C.r>.75&&p.y<.009&&p.x>.11){
-     ${sole}
-     float skin=(1.-smoothstep(.67,1.047,pad))*exposed;
-     density*=1.-.86*skin;
-     tint=mix(tint,vec3(.967,.637,.573)*(.81+.2*(1.-pad)),skin);
-   }
-   return tint*(1.-.143*(1.-smoothstep(.025,.27,toe))*smoothstep(.73,.89,h));
- }
+ ${bodyCoat}
  if(fx==${Fx.CatEar}){
-   float pinna=sign(rest.x)*sin(6.283*(uv.x-.5));
-   flow=vec2((h-.19*pinna)*.71,pinna*.76+.23*h);
-   comb=catForward(vec3(.38*sign(rest.x),1.,-.32));
-   if(C.g<.92){
-     density=.0;
-     return mix(vec3(.78,.622,.489),vec3(.972,.926,.858),(.51+.49*C.b)*smoothstep(.0,.67,h));
-   }
-   float cup=1.-smoothstep(.11,.215,side);
-   float x=155.+158.*h+pinna*(98.-84.*h);
-   float y=289.-270.*h+(48.*pinna+11.)*(1.-h);
-   vec3 inner=texture(tabby,vec2(354.+sign(rest.x)*x,y)/vec2(1408.,704.),-.4).rgb;
-   float depth=length(vec2((h-.49+.11*pinna)*6.8,(pinna-.15)*1.84));
-   float ridge=abs(h-.376-.074*pinna);
-   vec3 bowl=mix(vec3(.243,.095,.075),vec3(.86,.57,.49),smoothstep(.0,1.62,depth));
-   bowl=mix(bowl,milk,.42*(1.-smoothstep(.02,.069,ridge)));
-   vec3 rim=mix(ginger,vec3(.811,.478,.356),.58);
-   density=.73;
-   float join=1.-smoothstep(.069,.081,length(rest+vec3(0.,.019,.011)));
-   vec2 temple=vec2(361.,365.)+rest.xy*vec2(4496.,-4661.);
-   vec3 tint=mix(ginger,texture(tabby,temple/vec2(1408.,704.),-.32).rgb,.57);
-   return mix(mix(rim,mix(bowl,inner,.31),cup),tint,join);
+   ${pinnaCoat}
  }
  if(fx==${Fx.CatFace}){
-   flow=uv;
-   comb=vec3(1.,.1,.1);
-   density=.0;
-   if(C.g>.91||C.r<.5)return C;
-   vec2 nose=vec2(362.,365.)+rest.xy*vec2(4456.,-4701.);
-   float groove=(1.-smoothstep(.0003,.0013,abs(rest.x)))*smoothstep(.026,.034,-rest.y);
-   return mix(C,texture(tabby,nose/vec2(1408.,704.),-.43).rgb,.84)*(1.-.23*groove);
+   if(C.r<.5){
+     density=.0;
+     flow=uv;
+     comb=catForward(vec3(.0,-.27,.91));
+     return vec3(.52,.177,.175);
+   }
+   ${faceCoat}
  }
  // Narrow, radiating facial hairs and a longer fringe below the cheek.
- flow=vec2(uv.x*2.66+rest.y*2.1,-rest.y*7.23);
- comb=catForward(vec3(rest.x*24.,-.88,-.61));
+ float rostral=smoothstep(.005,.031,rest.z);
+ flow=rostral>.5?faceFlow(rest):vec2(uv.x*2.66+rest.y*2.1,-rest.y*7.23);
+ vec3 fringe=vec3(rest.x*24.,-.88,-.61);
+ vec3 fan=vec3(rest.x*38.,.89+rest.y*46.,-.57);
+ comb=catForward(mix(fringe,fan,rostral));
  vec2 faceUV=vec2(361.,365.)+rest.xy*vec2(4496.,-4661.);
  float dx=abs(rest.x);
- float seam=359.-1218.*(dx-.026);
  if(fx==${Fx.CatEye}){
-   ${forReflection ? 'if(C.r<.25)return vec3(.225,.216,.13);' : ''}
-   float lid=C.r>.74?-1.:1.;
-   float corner=1.-smoothstep(.29,.50,side);
-   faceUV.y=mix(faceUV.y,seam+lid*(.61+catPose.z*23.+uv.y*61.),corner*(1.-smoothstep(.04,.81,uv.y)));
-   density=.28+.38*smoothstep(.075,.67,uv.y);
-   vec3 lidSkin=texture(tabby,faceUV/vec2(1408.,704.),-.52).rgb;
-   float hem=1.-smoothstep(.022,.115,uv.y);
-   float pale=1.-smoothstep(.038,.19,abs(uv.y-.236));
-   lidSkin=mix(lidSkin,milk,catPose.z*corner*pale*.35);
-   float fold=catPose.z*(1.-smoothstep(.12,.49,uv.y))*(1.-corner);
-   vec3 margin=mix(vec3(.161,.091,.065),vec3(.39,.181,.126),1.-smoothstep(.01,.19,uv.x));
-   float line=hem*(lid<.0?.98:.81)*(.94+.06*sin(uv.x*19.));
-   return mix(lidSkin,margin,max(.39*fold,catPose.z*line));
+   ${lidCoat}
  }
  float faceWeight=smoothstep(-.011,.022,rest.z)*(1.-smoothstep(.043,.055,rest.y));
  vec3 plate=texture(tabby,faceUV/vec2(1408.,704.),-.55).rgb;
@@ -400,8 +302,8 @@ vec3 coat(vec3 rest,vec3 p,out vec2 flow,out vec3 comb,out float density){
  vec3 sideCoat=mix(ginger,nape,.54);
  float jaw=(1.-smoothstep(-.053,-.022,rest.y))*smoothstep(-.023,.05,rest.z);
  sideCoat=mix(sideCoat,milk,jaw);
- density=1.-.56*faceWeight;
- vec3 tint=mix(sideCoat,plate,faceWeight);
+ density=1.-.44*faceWeight;
+ vec3 tint=cheekPigment(rest,mix(sideCoat,plate,faceWeight));
  float lip=abs(rest.y+.040+.00388*exp(-square((dx-.011)*105.)));
  float crease=(1.-smoothstep(.00022,.00154,lip))*(1.-smoothstep(.013,.026,dx));
  float cleft=(1.-smoothstep(.00025,.00109,dx))*(1.-smoothstep(.003,.005,abs(rest.y+.038)));
@@ -414,13 +316,13 @@ export const shadeCat = (forReflection: boolean) => `
    // The coat's normals belong to the underlying hide, including the
    // guard hairs. Reversing them at a grazing angle creates a bright
    // crescent on the far shoulder when the cat turns towards the lens.
-   if(fx==${Fx.CatBody}||fx==${Fx.CatTail}||fx==${Fx.CatPaw})n=normalize(N);
+   if(fx<=${Fx.CatEye})n=normalize(N);
    vec3 p=restP-${bed};
    vec3 rest=restP-${skull};
    vec2 flow;
    vec3 comb;
-   float density;
-   vec3 tint=coat(rest,p,flow,comb,density);
+   float density,padSkin;
+   vec3 tint=coat(rest,p,flow,comb,density,n,padSkin);
    if(fx==${Fx.CatHead}&&catOffer.w>.0){
      vec3 start=vec3(-.046,.021,.024),run=vec3(.011,.012,-.002);
      float along=sat(dot(rest-start,run)/dot(run,run));
@@ -431,6 +333,7 @@ export const shadeCat = (forReflection: boolean) => `
      comb=mix(comb,catForward(vec3(part+.17,.86-part,-.47)),wake*.81);
      tint*=1.+(.136*part-.091)*wake;
    }
+   ${combWashedFur}
    vec3 toward=${centre}-P;
    // The short neck and the scruff share a coat. The crest folds under
    // the jaw when the animal looks back over its shoulder, so the two
@@ -461,18 +364,35 @@ export const shadeCat = (forReflection: boolean) => `
    }
    float elbow=0.;
    if(fx==${Fx.CatBody}||fx==${Fx.CatPaw}){
-     vec3 join=seat-vec3(.045,.048,.065);
-     elbow=(1.-smoothstep(.58,1.18,length(join.xy*vec2(21.,31.))))*smoothstep(.038,.071,seat.z);
-     n=normalize(mix(n,normalize(vec3(-.31,-.24,.75)+join*vec3(9.,11.,3.)),.75*elbow));
-     tint=mix(tint,vec3(.741,.446,.223),.63*elbow);
+     // A shared patch spans the insertion of the upper arm. Its rest
+     // coordinates keep the coat fixed through weight transfer. Release
+     // the distal end only when the paw swings free of the shoulder.
+     vec3 join=seat-vec3(.037,.053,.065);
+     float reach=catReach.x*smoothstep(.062,.111,seat.z);
+     elbow=(1.-smoothstep(.69,1.23,length(join.xy*vec2(16.1,18.3))))*
+       smoothstep(.024,.047,seat.z)*(1.-reach);
+     float sweep=join.x+.41*join.y;
+     vec3 bend=vec3(-.14,-.14,.91)+join*vec3(6.,13.,1.);
+     bend.x+=.26*smoothstep(.019,.046,sweep);
+     n=normalize(mix(n,normalize(bend),elbow));
+     float saddle=cos(113.*p.z-59.*p.x+84.*p.y);
+     float phase=152.*(p.x-.43*p.y)-.66*sin(117.*p.z)+.24*saddle;
+     float bracelet=smoothstep(.02,1.02,cos(phase)+.19*saddle);
+     vec3 tawny=mix(vec3(.919,.654,.418),vec3(.798,.474,.261),bracelet);
+     tint=mix(tint,tawny,elbow);
+     comb=mix(comb,vec3(.56,-.88,.18),elbow);
    }
-   if(fx<=${Fx.CatHead}&&C.b<.98)tint*=.87+.34*C.b;
+   if(fx<=${Fx.CatHead}&&C.b<.98)tint*=.89+.31*C.b;
    float fibre=.0;
    vec3 tangent=normalize(comb-n*dot(n,comb)+.0001);
    ${forReflection ? '' : `
    if(density>.0){
      vec3 groomed=texture(groom,flow,-.72).rgb;
-     fibre=clamp((groomed.g-.54)*2.04,-.54,.63)*density;
+     if(elbow>.0){
+       vec2 sharedCoat=vec2(p.x+.53*p.y+.004*sin(p.x*45.+p.y*41.),.53*p.x-p.y)*6.81;
+       groomed=mix(groomed,texture(groom,sharedCoat,-.72).rgb,elbow);
+     }
+     fibre=clamp((groomed.g-.54)*1.91,-.5,.58)*density;
      tint*=1.+fibre*.88;
      // Perturb the normal across the strands with a differential of
      // the same groom that drives pigment. No second normal-map asset.
@@ -509,8 +429,20 @@ export const shadeCat = (forReflection: boolean) => `
       float jaw=sat(-n.y)*smoothstep(.03,.055,-rest.y)*(1.-smoothstep(.014,.064,rest.z));
       contact*=1.-.38*jaw;
    }
-   contact=mix(contact,.79,scruff);
-   contact=mix(contact,.68,elbow);
+   contact=mix(contact,.77,scruff);
+   if(fx==${Fx.CatBody}){
+      vec3 chin=toward+catForward(vec3(0.,-.046,.036));
+      float throat=sat(-dot(normalize(chin+.0001),-n)+.28);
+      contact*=1.-.52*throat*(1.-smoothstep(.022,.095,length(chin)));
+   }
+   contact=mix(contact,.91*(.45+.55*smoothstep(.57,.615,P.y)),elbow);
+   if(catPoise.w>.0&&fx>=${Fx.CatHead}){
+      // Paw on the brow. The distal pad occludes the face as it moves.
+      vec3 pad=catOffer.xyz-P;
+      float shade=1.-smoothstep(.018,.056,length(pad));
+      contact*=1.-.62*catPoise.w*shade;
+      opalVis*=1.-.48*catPoise.w*shade;
+   }
    if(catTouch.w>.6){
      vec3 finger=P-mix(${centre}+catForward(${petPad}),catOffer.xyz,catReach.w);
      float occlusion=1.-smoothstep(.006,.041,length(finger));
@@ -520,42 +452,41 @@ export const shadeCat = (forReflection: boolean) => `
      contact*=1.-reachHand*min(.72,.58*occlusion*(catTouch.y+catReach.z)+.31*palmShade);
      opalVis*=1.-reachHand*.35*palmShade;
    }
-   opalVis=mix(opalVis,.58,scruff);
+   opalVis=mix(mix(opalVis,.58,scruff),.67,elbow);
    vec3 warm=roomLight*vec3(.81,.43,.182)*opalVis;
    vec3 direct=warm*sat(.28+.73*dot(n,key));
    float open=skyShadow(P+n*.006,railFacing);
-   vec3 pane=windowTint.rgb+vec3(.69,.814,1.)*(storm.x*3.48+storm.y*.46);
+   vec3 flashLight=vec3(.69,.814,1.)*(storm.x*3.48+storm.y*.46);
+   vec3 pane=windowTint.rgb+flashLight;
    ${forReflection ? '' : `
    float travel=max(.0,P.z+3.012);
    vec2 projected=P.xy+vec2(.425,.514)*travel;
    float caustics=caustic(projected,vec2(.5),travel)*paneSource.y;
    pane+=platformLight(projected,travel)*(1.+caustics*1.76);
    direct+=vec3(1.34,.634,.191)*carriageSweep(P,n);
+   if(storm.x+storm.y>.001){
+     // Multiple scattering in the undercoat widens the flash's shadow
+     // boundary. Integrate along the fibre bed as well as over its loft;
+     // leave the umbra of the body and the wet eye surface intact.
+     vec3 shell=P+n*.0121;
+     vec3 sweep=tangent*.013;
+     float through=.5*(skyShadow(shell+sweep,0.)+skyShadow(shell-sweep,0.));
+     float loft=.69*density*(1.-padSkin);
+     open=mix(open,through,loft);
+     float horizon=sat(.49+.33*n.y-.19*n.z+.17*railFacing);
+     vec3 reflected=vec3(.387,.341,.304)*(.19+.65*sat(n.y)+.11*sat(-n.y));
+     ambient+=flashLight*(.12*reflected+.113*horizon)*(.19+.81*field.g)*(1.-.91*slats);
+     pane-=flashLight*.246;
+   }
    `}
    open*=1.-.48*slats;
    direct+=pane*open*(.073+.95*railFacing);
    vec3 l=tint*tint*(ambient+direct)*contact;
-   ${forReflection ? '' : `
-   if(fx==${Fx.CatEye}&&C.r<.25)l=glassEye(rest,n,v,ambient+direct,sky);
-   else `}
-   if(fx==${Fx.CatFace}){
-      if(C.g>.91){
-        float shaft=smoothstep(.019,.22,uv.y)*(1.-.74*smoothstep(.58,.99,uv.y));
-        float pigment=.41+.59*C.b;
-        l=vec3(.8,.732,.617)*(.18*ambient+.65*direct+.29*sky+.13*roomLight)*(.46+.54*shaft)*pigment;
-        l+=vec3(.14,.11,.08)*glint(key,reflect(-v,n),.48)*roomLight*shaft;
-      }else{
-        float nose=C.r>.5?1.:.16;
-        ${forReflection ? '' : `
-        // Fine dimpling of the nasal planum. Break up both the rose
-        // pigment and the much narrower, moist surface reflection.
-        vec3 pores=texture(groom,rest.xy*vec2(8.7,10.3),-.33).rgb-.5;
-        l*=1.+pores.g*.24*nose;
-        n=normalize(n+catForward(pores)*.24*nose);
-        `}
-        l+=roomLight*vec3(.33,.216,.19)*glint(key,reflect(-v,n),.33)*nose;
-        l+=vec3(.22,.294,.34)*glint(rail,reflect(-v,n),.26)*nose*sky;
-      }
+   if(fx==${Fx.CatEye}&&C.r<.25)l=glassEye(rest,v,(ambient+direct)*contact,sky,opalVis);
+   else if(fx==${Fx.CatFace}&&C.r<.5){
+      ${oralLight}
+   }else if(fx==${Fx.CatFace}){
+      ${faceLight(forReflection)}
    }else{
       // The broad longitudinal lobe and the tight rim crossing both
       // respond to the same comb field. Lift the pale tips in backlight.
@@ -565,18 +496,16 @@ export const shadeCat = (forReflection: boolean) => `
       scatter+=pane*(.032+.32*rim)*open*(.25+.75*railFacing);
       scatter+=vec3(.068,.137,.205)*sky*rim*sat(.41+n.y*.55-n.z*.73);
       l+=scatter*contact*(.91+1.1*fibre)*(.51+.49*density);
+      ${washedHighlight}
+      if(padSkin>.0){
+        vec3 gloss=reflect(-v,n);
+        l+=padSkin*contact*(warm*.36*glint(key,gloss,.54)+pane*.089*glint(rail,gloss,.61)
+             +vec3(.019,.007,.006)*roomLight*(.3+.7*rim));
+      }
       if(fx==${Fx.CatEye}){
-        float waterline=1.-smoothstep(.004,.036,abs(uv.y-.024));
-        float gloss=glint(key,reflect(-v,n),.51);
-        float tear=(1.-smoothstep(.02,.19,uv.x))*(1.-smoothstep(.01,.14,uv.y));
-        l+=catPose.z*(waterline+.67*tear)*(warm*.56*gloss+vec3(.019,.028,.034)*sky*sat(-n.y+.41));
+        ${waterline}
       }else if(fx==${Fx.CatEar}){
-        float lining=smoothstep(.19,.42,abs(uv.x-.5));
-        float thin=smoothstep(.025,.083,rest.y)*(.63+.37*lining);
-        float through=square(sat(-dot(v,rail)))*(.074*sky+.6*open);
-        float back=square(sat(.48-.63*dot(v,key)));
-        if(C.g<.92)l+=vec3(.14,.11,.08)*(.72+uv.y*.37)*(roomLight*.39+sky*.31);
-        else l+=vec3(.49,.08,.046)*thin*(roomLight*back+.48*through);
+        ${pinnaLight(forReflection)}
       }
    }
    frag=vec4(curve(l),${forReflection ? 'coverage' : '.72'});return;`;

@@ -148,7 +148,8 @@ describe('frame data layout and reuse', () => {
       }
     }
     expect(seen).toEqual(Object.keys(offsets));
-    expect(bytes).toBe(1072);
+    // Five vec4s carry the cheek, ears, whiskers, mouth and wash.
+    expect(bytes).toBe(1152);
     expect(frameFloats * Float32Array.BYTES_PER_ELEMENT).toBe(bytes);
   });
 

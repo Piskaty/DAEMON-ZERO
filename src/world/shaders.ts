@@ -16,6 +16,7 @@ import { stormSky } from './stormSky';
 import { crossBilateral, horizonAO, indirectVisibility } from './occlusion';
 import { lampProjection, lampVisibility } from './softShadows';
 import { gradeSize } from './filmStock';
+import { strandRig } from './catStrandShader';
 import { catShading, poseCat, shadeCat } from './catShader';
 import { poseLinen } from './linenShader';
 import { lightning, platformRadiance, windowLight } from './windowLight';
@@ -438,7 +439,7 @@ void main(){
    ${dustPose}
  }
  vec3 q=P-eye;
- vec2 xy=vec2(dot(q,rightV),dot(q,upV))*(pass<0?vec2(1.):lens);
+ vec2 xy=vec2(dot(q,rightV),dot(q,upV))*(pass==-1?vec2(1.):lens);
  if(pass==4||pass==5)xy*=${mirrorScale};
  float z=dot(q,front);
  gl_Position=vec4(xy,1.00035*z-.069,z);
@@ -454,6 +455,7 @@ void main(){
  // Use the worktop itself as the oblique near plane of its reflection.
  // Clipping here keeps early depth rejection available in all views.
  if(pass==5)gl_Position.z=.64*(P.y-.801)-gl_Position.w;
+ if(pass==-2)gl_Position.z=.64*(P.y-.57)-gl_Position.w;
  if(pass==2)gl_Position=shadowPosition(P);
  if(pass==3)gl_Position=windowPosition(P);
  if(pass>=6){
@@ -506,6 +508,13 @@ vec3 curve(vec3 c){
  c=mix(c,vec3(light),.30*smoothstep(.78,4.6,light));
  return sqrt(c*(1.62*c+.115)/(c*(1.66*c+.91)+.162));
 }
+`;
+
+export const strandVertex = `#version 300 es
+${frameHeader}
+${constants}
+${hashFunctions}
+${strandRig}
 `;
 
 const powerInterior = `
@@ -629,6 +638,7 @@ uniform highp sampler2DShadow depthMap,sunMap;
 uniform highp sampler3D lightField,bounceField;
 uniform highp sampler2DArray materials;
 ${forReflection ? '' : 'uniform bool floorReflection,deskReflection;'}
+${kind === M.Wood ? 'uniform bool sillGloss;' : ''}
 ${constants}
 ${lightning}
 ${forReflection ? '' : windowLight + probeLighting}
@@ -651,7 +661,7 @@ void main(){
  float yard=windowTint.a;
  ${forReflection ? `
  float path=max(0.,P.y-(pass==5?.8:0.))/max(.02,abs(v.y));
- float coverage=path/(path+.5);` : 'const float coverage=1.;'}
+ float coverage=pass==-2?1.:path/(path+.5);` : 'const float coverage=1.;'}
  ${cat ? `if(mat==${M.Fur}){${shadeCat(forReflection)}}` : ''}
  ${kind === M.Fur ? '' : `
  if(mat==9){

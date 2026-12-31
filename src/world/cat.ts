@@ -1,5 +1,6 @@
 import { catBed, catHead } from './catMotion';
 import { bell, groom, skin, spline, tau, type Sections } from './catSculpt';
+import { forelegSections, tailSections } from './catRig';
 import { face } from './catFace';
 import { Fx, type Mesh } from './mesh';
 import { add, cross, range, scale, sub, unit, type Vec } from './space';
@@ -8,54 +9,69 @@ import { add, cross, range, scale, sub, unit, type Vec } from './space';
 // Each transverse loop gives x, the crest and belly heights, the side
 // towards the glass and the side towards the player in millimetres.
 const spine = [
-  [-246, 78, 76, -24, -23], [-241, 104, 45, -49, 5],
-  [-226, 136, 16, -69, 30], [-198, 155, -5, -88, 52],
-  [-163, 165, -11, -96, 59], [-124, 166, -13, -97, 60],
-  [-81, 162, -14, -94, 59], [-47, 158, -11, -89, 54],
-  [-15, 158, -9, -84, 54], [19, 161, -6, -78, 58],
-  [46, 158, -5, -75, 62], [69, 148, -4, -71, 62],
-  [92, 134, -3, -64, 59], [115, 124, -1, -59, 53],
-  [138, 118, 6, -49, 48], [158, 109, 23, -29, 34],
-  [168, 79, 75, 0, 1],
+  [-245, 73, 72, -20, -19], [-241, 97, 39, -43, 6],
+  [-228, 123, 17, -63, 26], [-207, 142, -3, -79, 45],
+  [-175, 155, -9, -92, 54], [-141, 161, -13, -96, 56],
+  [-99, 161, -14, -94, 55], [-66, 158, -12, -89, 49],
+  [-36, 155, -11, -85, 47], [-3, 153, -9, -84, 55],
+  [27, 154, -7, -81, 57], [54, 153, -5, -75, 58],
+  [79, 144, -3, -66, 54], [103, 134, 1, -60, 51],
+  [124, 125, 9, -51, 45], [146, 114, 28, -38, 36],
+  [162, 97, 52, -22, 23], [168, 79, 76, -1, 2],
 ] as const;
 
 function trunk(b: Mesh) {
   b.fx = Fx.CatBody;
-  const hide = skin(b, 48, 56, (s, t) => {
+  const hide = skin(b, 56, 76, (s, t) => {
     const row = t * (spine.length - 1);
     const x = spline(spine, row, 0), top = spline(spine, row, 1), low = spline(spine, row, 2);
     const far = spline(spine, row, 3), near = spline(spine, row, 4);
     const theta = tau * (s - 0.5), side = Math.sin(theta), up = Math.cos(theta);
-    const thigh = bell((x + 119 - 29 * up) / 66) * bell((up - 0.05) / 0.53);
-    const knee = bell((x + 73 + 32 * up) / 26) * bell((up + 0.23) / 0.27);
-    const fold = bell((x + 44 + 25 * up - 9 * up * up) / 13) * bell((up + 0.05) / 0.59);
-    const blade = bell((x - 48 + 27 * up) / 32);
-    const elbow = bell((x - 54 + 16 * up) / 27) * bell((up + 0.36) / 0.46);
-    const triceps = bell((x - 27 - 8 * up) / 29) * bell((up - .16) / .64);
-    const compression = range(x, -205, -161) * (1 - range(x, 58, 122));
-    const y = low + (top - low) * (0.5 + 0.5 * up) + 5.2 * blade * bell((side - 0.43) / 0.33);
-    // The compressed underside broadens at the contact patch. The stifle
-    // rolls over the flank and the far shoulder sits behind the near one.
-    const delta = 15.4 * thigh + 11.6 * knee - 12.7 * fold + 9.4 * elbow + 6.3 * triceps;
-    const z = far + (near - far) * (0.5 + 0.5 * side) + Math.max(0, side) * delta +
-      side * (0.9 + 3.9 * compression) * bell((y - 19) / 21);
-    return [x, Math.max(0.39, y), z];
+    // The leg is folded forward. The stifle sits just ahead of the
+    // femur and the hock doubles back under it, above the curled tail.
+    // Offset the far knee so the midline arcs around the weight-bearing hip.
+    const facing = range(side, -.62, .68);
+    const stifle = x + 61 + 38 * up - 22 * up * up + 22 * (1 - facing);
+    const thigh = bell((x + 123 + 35 * up) / 68) * bell((up - .06) / .62);
+    const knee = bell((stifle + 7) / 31) * bell((up + .17) / .35);
+    const fold = bell((stifle - 27) / 10.1) * bell(up / .52);
+    const hock = bell((x + 127 - 128 * (up + .5)) / 54) * bell((up + .49) / .24);
+    const flex = bell((x + 114) / 59) * bell((up + .30 + .16 * (x + 96) / 45) / .095);
+
+    // From high and behind the joint on the scapula to the elbow tucked
+    // against the ribs. Keep the low forearm clear of the brisket.
+    const blade = bell((x - 40 + 39 * up) / 29) * bell((Math.abs(side) - .48) / .41);
+    const arm = x - 38 + 18 * up + 34 * Math.abs(up - .22) - 13 * (1 - facing);
+    const triceps = bell(arm / 27) * bell((up - .09) / .64);
+    const axilla = bell((arm + 33) / 10.5) * bell((up + .11) / .41);
+    const sternum = bell((x - 93) / 38) * bell((up + .42) / .37);
+    const midline = bell((side + .083) / .23) * Math.max(up, 0);
+    const compression = range(x, -218, -162) * (1 - range(x, 6, 102));
+    const baseline = low + (top - low) * (.5 + .5 * up);
+    const y = baseline + 4.9 * blade * Math.max(0, up) + 2.2 * midline * compression
+      + 4.5 * thigh * up - 3.2 * sternum * facing;
+    const hind = 24 * thigh + 14 * knee + 14 * hock - 12.6 * fold - 5.3 * flex;
+    const muscles = (.13 + .87 * facing) * hind + 12.3 * triceps - 6.7 * axilla - 6.1 * sternum;
+    const z = far + (near - far) * (.5 + .5 * side) + side * muscles +
+      side * (1.4 + 8.6 * compression) * bell((baseline - 16) / 17) -
+      3 * bell((x + 23) / 74) * midline;
+    return [x, Math.max(.39, y), z];
   });
   groom(b, hide, 4610, 4386, ([x,y,z]) => {
     if (y < 6 || (x > 87 && y < 36)) return;
     const ruff = range(x, 13, 118);
     return [-1 + 0.81 * ruff, -0.5 - 1.1 * ruff, (z + 16) * 0.007];
-  }, 11.6, 5.1, .58);
+  }, 13.4, 5.7, .31);
   groom(b, hide, 2080, 7432, ([x,y,z]) => {
     if (y < 6 || y > 141 || x < 42) return;
     return [-0.19, -1.6, (z + 16) * 0.011];
-  }, 14.8, 7.8, .53, 0xffedde);
+  }, 13.4, 6.3, .29, 0xffedde);
   // The short fur changes direction over the scapula. Comb longer,
   // finer strands down the folds that meet the elbow and sleeping cheek.
   groom(b, hide, 12400, 12831, ([x,y,z]) => {
     if (y < 24 || y > 141 || x < 12 || x > 117 || z < 22) return;
-    return [.12 + .75 * range(y, 36, 112), -1.1, .25];
-  }, 13.8, 5.2, .38);
+    return [.37 - .008 * (x - 34), -1.1, .25];
+  }, 12.1, 4.65, .25);
 }
 
 // A parallel transported polar frame prevents 180° twists along the tail
@@ -78,7 +94,22 @@ function sweep(b: Mesh, knots: Sections, rings: number, sides: number, pads = 0)
     const { p, up, side, tangent, height, width } = frames[Math.round(t * rings)]!;
     if (t === 1 && !pads) return p;
     const theta = tau * (s - 0.5), a = Math.cos(theta), d = Math.sin(theta);
-    const v = add(add(p, scale(up, height * a)), scale(side, width * d));
+    // Half a rounded cap beyond the last tail vertebra. A straight
+    // interpolation to zero leaves a conical point under the guard hairs.
+    const tip = !pads ? Math.max(0, 1 - (1 - t) * end) : 0;
+    const cap = tip > 0 ? Math.sqrt(1 - tip * tip) : 0;
+    const radius = tip > 0 ? cap * knots[end - 1]![3]! : height;
+    const breadth = tip > 0 ? cap * knots[end - 1]![4]! : width;
+    const v = add(add(p, scale(up, radius * a)), scale(side, breadth * d));
+    if (pads && t <= .53) {
+      // The extensor runs down the upper edge of the radius. Leave a
+      // shallow furrow where it rolls under the foreshortened carpus.
+      const flexor = bell((t - .31) / .146);
+      const carpus = bell((t - .47) / .053);
+      const tendon = bell((d - .28) / .42);
+      v[1] += 3.1 * flexor * a * tendon - 1.65 * carpus * Math.max(0, a);
+      v[2] += d * (4.8 * flexor - 1.98 * carpus);
+    }
     if (pads && t > .53) {
       // Across the metacarpals the rings turn into a pair of opposed
       // arches. They close along the scalloped ends of all four toes.
@@ -96,54 +127,73 @@ function sweep(b: Mesh, knots: Sections, rings: number, sides: number, pads = 0)
       v[0] += tangent[0] * projection;
       v[2] += tangent[2] * projection;
       v[1] += height * (Math.sign(a) * Math.abs(a) ** .68 - a) * pressure;
-      v[1] += height * pressure * a * (.049 - .157 * groove + .049 * inside);
+      // Round the individual toes past the knuckle, with a shallower
+      // midline over the two weight-bearing digits. Their dorsal crowns
+      // remain fixed under touch. From the front the clefts now continue
+      // below the widest point and the underside spreads on the wood.
+      const end = range(t, .84, .99);
+      const gap = bell((finger - line) * 6.4);
+      const knuckle = bell((t - .72) / .115) * Math.max(0, a) * (1 - range(t, .73, .838));
+      const arc = Math.sin(Math.PI * Math.min(1, Math.abs(finger - line)));
+      const relief = gap * (1.21 + 1.26 * end) * range(t, .71, .86);
+      const short = 2.3 * range(Math.abs(inside), 1.03, 1.72) * toe;
+      v[0] -= tangent[0] * (relief + short);
+      v[2] -= tangent[2] * (relief + short);
+      v[1] += height * pressure * a * (.049 - .157 * groove + .049 * inside) +
+        1.1 * knuckle * arc - a * gap * pressure * .86 * (1 - end) + end * (1.35 * gap - .92 * arc);
+      v[2] += .99 * pressure * d * Math.max(0, -a) * (1 - end);
+      // Lower the two shorter outer digits to the same contact patch
+      // as the central pair. Preserve the dorsal knuckles and toe tips.
+      const bearing = bell((t - .76) / .096) * bell((Math.abs(finger) - 1.48) / .56);
+      const plant = bearing * range(-a, .12, .5) * (1 - end);
+      v[1] -= 4.86 * plant;
+      v[0] += .86 * side[0] * d * plant;
+      v[2] += .86 * side[2] * d * plant;
     }
     if (pads || v[2] < 95) v[1] = Math.max(0.41, v[1]);
     return v;
-  }, pads === 2 ? 0x80ffff : 0xffffff);
+  }, pads === 2 ? 0x80ffff : 0xffffff, true, { foldEnd: !!pads });
 }
 
 function forelegs(b: Mesh) {
   b.fx = Fx.CatPaw;
-  const wrists = [
-    [
-      [18, 87, 16, 22, 22], [28, 62, 33, 34, 32], [40, 43, 48, 34, 31],
-      [56, 29, 57, 29, 27], [78, 22, 61, 23.5, 24], [102, 20, 63, 19, 20],
-      [121, 18, 65, 17.6, 20], [136, 16, 67, 16.9, 22.8], [149, 14, 68, 15, 23.5],
-      [158, 13, 69, 12.1, 23], [163, 12.8, 69.5, 7.2, 22.3], [165, 12.8, 69.7, 0, 21],
-    ],
-    [
-      [99, 82, -19, 21, 21], [119, 54, -24, 32, 29], [133, 34, -22, 28, 27],
-      [146, 23, -16, 25, 24], [153, 20, -8, 21, 21], [159, 19, 2, 18, 19],
-      [165, 18, 13, 17.8, 20], [174, 16, 24, 16.9, 22.8], [183, 14, 33, 15, 23.5],
-      [189, 13, 39, 12.1, 23], [193, 12.8, 43, 7.2, 22.3], [195, 12.8, 45, 0, 21],
-    ],
-  ];
-  for (const [i, wrist] of wrists.entries()) {
+  for (const [i, wrist] of forelegSections.entries()) {
     // The effect is shared. The red channel selects the planted forefoot
     // so the guard hairs and skin follow the same weight transfer.
-    const skin = sweep(b, wrist, 31, 48, i + 1);
+    const skin = sweep(b, wrist, i ? 31 : 62, 72, i + 1);
     groom(b, skin, 1330, 327 + i, ([,y], _u,v) =>
-      y < 5 || v > .98 ? undefined : [1, -.53, i ? .8 : .16], 7.2, 2.68, .34, i ? 0x80f3cd : 0xfff3cd);
+      y < 5 || v > .98 ? undefined : [1, -.53, i ? .8 : .16], 4.92, 1.94, .194, i ? 0x80f3cd : 0xfff3cd);
+    if (!i) {
+      // The short inter-digital fur lies flat against the sill. The
+      // lower green channel marks it to recover its loft when unloaded.
+      groom(b, skin, 6600, 4637, ([x,y,z]) => {
+        if (x < 111 || y > 5.2 || x > 162) return;
+        const u = x - 151, v = z - 69;
+        const digit = Math.max(-2, Math.min(1, Math.floor(v * .106))) + .5;
+        const dx = u + 3.46 * digit ** 2 + .8 * digit;
+        const dz = v - 9.35 * digit + .16 * dx * digit;
+        if (Math.hypot(dx / 6.6, dz / 4.65) < .96) return;
+        if (Math.hypot((u + 21.3) / 11, (v + .81) / 13.3) < 1) return;
+        return [u > -12 ? .62 : .94, -.44, -.069 * v + .57 * Math.sin(.36 * v)];
+      }, 3.1, 1.12, .148, 0xffcdd9);
+    }
   }
 }
 
 function tail(b: Mesh) {
   b.fx = Fx.CatTail;
-  const skin = sweep(b, [
-    [-194, 89, -29, 12, 14], [-230, 57, 7, 23, 23],
-    [-222, 29, 44, 23, 22], [-186, 22, 61, 22, 22],
-    [-131, 18, 73, 19.9, 21], [-81, 17, 74, 19.5, 20],
-    [-38, 19, 66, 20, 20], [-1, 21, 76, 19, 19],
-    [24, 15, 104, 18.5, 18.5], [38, -15, 122, 17.3, 17.6],
-    [42, -49, 129, 16.4, 16.1], [51, -74, 132, 15.9, 15.3],
-    [71, -88, 129, 15.1, 14.5], [88, -89, 124, 11.6, 11.1], [101, -83, 121, 0.4, 0.4],
-  ], 56, 24);
-  groom(b, skin, 2210, 4567, ([,y], _u, t) => (y < 5 && t < 0.53) ? undefined :
-    [0.83 - range(t, 0.57, 0.7) * (1 - range(t, 0.82, 0.94)), -range(t, 0.4, 0.62), 0.07],
-  8.6, 4.18, 0.45);
-  groom(b, skin, 1460, 419, ([,y], _u, t) =>
-    y > -25 || t < .76 ? undefined : [1, -1.3 + 1.94 * range(t, .77, .98), -.19], 9.2, 4.55, .33);
+  const skin = sweep(b, tailSections, 64, 28);
+  // Lay hair in the transported direction of the tail itself. A fixed
+  // world vector produces a cowlick and a sharp spike at the last bend.
+  const path = (p: Vec, _u: number, t: number) => {
+    if ((p[1] < 5 && t < .53) || t > .96) return;
+    const along = t * (tailSections.length - 1);
+    const slope = (axis: number) => spline(tailSections, along + .19, axis) - spline(tailSections, Math.max(0, along - .19), axis);
+    return [slope(0), slope(1), slope(2)] as Vec;
+  };
+  groom(b, skin, 2910, 4567, path, 10.9, 3.93, .26);
+  groom(b, skin, 1520, 419, (p,u,t) =>
+    t < .71 || t > .94 ? undefined : path(p,u,t), 9.54, 4.06, .25);
 }
 
 export function sleepingCat(b: Mesh) {

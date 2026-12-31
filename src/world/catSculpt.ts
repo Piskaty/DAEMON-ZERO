@@ -18,7 +18,11 @@ export function spline(rows: Sections, at: number, k: number) {
 type Brush = (s: number, t: number) => Vec;
 type Corner = { p: Vec; n: Vec };
 export type Grid = Corner[][];
-type Seams = { cut?: (column: number, row: number) => boolean; border?: readonly Corner[] };
+type Seams = {
+  cut?: (column: number, row: number) => boolean;
+  border?: readonly Corner[];
+  foldEnd?: boolean;
+};
 export const ivory = 0xffffff;
 
 // The control loops are also the groom's roots. Interpolated loop normals
@@ -46,6 +50,12 @@ export function skin(b: Mesh, cols: number, rows: number, point: Brush, tint = i
       }
       const before = grid[Math.max(0, j - 1)]!, after = grid[Math.min(rows, j + 1)]!;
       let along = sub(after[i]!.p, before[i]!.p);
+      if (j === rows && seams?.foldEnd) {
+        // The last dorsal row meets the sole at the ends of the toes.
+        // Continue across the join for a common normal on both surfaces.
+        const opposite = (cols * 1.5 - i) % cols;
+        if (opposite !== i) along = sub(before[opposite]!.p, before[i]!.p);
+      }
       if (Math.abs(along[0]) + Math.abs(along[1]) + Math.abs(along[2]) < 0.0001) {
         const k = i ? i - 1 : 1;
         along = sub(after[k]!.p, before[k]!.p);

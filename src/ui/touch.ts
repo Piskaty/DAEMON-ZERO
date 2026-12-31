@@ -383,6 +383,7 @@ export class TouchController {
           state!.direction,
           state!.seated,
           state!.resting,
+          state!.watchingCat,
           state!.atMonitor,
           state!.loopback,
           g.modal,

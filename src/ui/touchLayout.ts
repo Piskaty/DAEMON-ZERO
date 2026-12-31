@@ -168,12 +168,14 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
     primary(['Stand', 'F3'], rise);
   } else {
     deck.look = true;
-    if (!state.seated && !state.resting) {
+    if (state.watchingCat || (!state.seated && !state.resting)) {
       const radius = Math.min(56, Math.round(w * 0.145), Math.round(h * 0.145));
       deck.stick = { x: pad + radius + 7, y: h - pad - radius - 7 - rise, radius };
     }
-    if (state.resting && ['Pet cat', 'Offer a finger', 'Another stroke'].includes(state.hit)) {
-      primary([state.hit, 'e', true], rise);
+    if (state.watchingCat || (state.resting && ['Pet cat', 'Offer a finger', 'Another stroke'].includes(state.hit))) {
+      // The left thumb can move around the sill throughout a stroke.
+      // Keep Get up fixed while the cat decides whether to reply.
+      if (state.hit) primary([state.hit, 'e', true], rise);
       primary(['Get up', 'Escape'], rise + 56);
     } else if (state.resting || state.seated) {
       // The stick is absent while at rest. Put the hand action there so

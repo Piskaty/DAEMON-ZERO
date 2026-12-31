@@ -66,15 +66,16 @@ function weld(vertices: ArrayBuffer, indices: Uint32Array, count: number) {
 // uncompressed mesh. Consume full-precision chunks before reusing them,
 // saving seven packed words per vertex and two visibility flags per quad.
 class Geometry {
-  // The cut with clothes, spill sheets and the entire city is ~196k
-  // quads. Growing from 180k copied 20 MB just before the final weld.
+  // The detailed groom takes the apartment past 215k quads. Allow for
+  // the full cut here and in the dressing worker to avoid doubling both
+  // buffers and copying the entire room just before the weld.
   private vertices: ArrayBuffer;
   private sides: Int8Array;
   private mirror: Uint8Array;
   private reflected = 0;
   private count = 0;
 
-  constructor(private capacity = 212_992) {
+  constructor(private capacity = 229_376) {
     this.vertices = new ArrayBuffer(this.capacity * 4 * 28);
     this.sides = new Int8Array(this.capacity);
     this.mirror = new Uint8Array(this.capacity);
@@ -225,7 +226,7 @@ function dress(b: Mesh) {
 export function dressRoom(labels: readonly string[]) {
   const atlas = new Atlas(false);
   for (const label of labels) atlas.tile(label);
-  const geometry = new Geometry(98_304);
+  const geometry = new Geometry(110_592);
   const b = new Mesh(atlas, 2_048, data => geometry.append(data, true));
   dress(b);
   b.flush();

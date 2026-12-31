@@ -1100,6 +1100,23 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    result+=ink*fresnel*flash*power.x*(1.14+6.84*sampleMap.b)*(1.-slats);
    float grazing=glint(vec3(0.,.04037,-.99918),r,.29);
    result+=vec3(.079,.213,.276)*power.x*grazing*sampleMap.b*(1.-slats);
+   ${kind === M.Wood ? `
+   if(sillGloss && N0.y>.97 && abs(P.y-.57)<.0026){
+     // Virtual camera below the sill. The reflection has the same
+     // perspective as the eye at the board and a transparent surround.
+     // Unpremultiply after filtering so pale toes never acquire a halo.
+     vec2 st=gl_FragCoord.xy/view-.5*sampleOffset;
+     vec2 warp=vec2(dot(bump,rightV),dot(bump,upV));
+     st+=clamp(warp,vec2(-.18),vec2(.18))*vec2(.019,.046);
+     float blur=clamp(.65+3.46*rough+1.6*nv,.9,4.);
+     vec4 layer=textureLod(lacquer,st,blur);
+     vec3 col=layer.rgb/max(.016,layer.a);
+     vec3 y=col*col;
+     vec3 light=y*(1.28-.49*y)/(1.31-1.27*y);
+     float reflectance=.04+.96*fifth(1.-nv);
+     float fraction=specAO*(1.-square(1.-reflectance))*(1.-rough*.72);
+     result=mix(result,light,fraction*layer.a);
+   }` : ''}
  }
  // Grazing light wraps around the enamel radiator fins. Above the
  // valve the steel unions catch the underside of the warm sill.
