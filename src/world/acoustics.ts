@@ -1,4 +1,6 @@
-import { blockers, clamp, deskAngle, origin, random, range, rayScalar, type Pose, type Vec } from './space';
+import { renderAmbience } from '../audio/renderAmbience';
+import type { DeckSpace } from '../audio/deskSpeakers';
+import { blockers, clamp, desk, deskAngle, origin, range, rayScalar, type Pose, type Vec } from './space';
 
 // Coordinates follow the rug in desk.ts and the woven mat in interior.ts.
 export function floorAt([x, , z]: Vec) {
@@ -9,53 +11,207 @@ export function floorAt([x, , z]: Vec) {
     ? 'rug' : 'wood';
 }
 
-function azimuth(x: number, z: number, yaw: number) {
-  return clamp((x * Math.cos(yaw) + z * Math.sin(yaw)) / (Math.hypot(x, z) + 0.27), -0.927, 0.927);
+// Express the incidence angle relative to the ear axis. A foot landing
+// almost directly below the head has very little left/right separation.
+function lateral(x: number, z: number, yaw: number, length: number) {
+  return clamp((x * Math.cos(yaw) + z * Math.sin(yaw)) / Math.max(.095, length), -1, 1);
+}
+
+// Most paths stay above the furniture or entirely on one side of it.
+// Cull against the outer bounds before testing a rotated silhouette.
+const shells = blockers.map(b => {
+  const c = Math.abs(Math.cos(b.angle)), s = Math.abs(Math.sin(b.angle));
+  const hx = .5 * (b.size[0] * c + b.size[2] * s);
+  const hz = .5 * (b.size[0] * s + b.size[2] * c);
+  return {
+    b, x0: b.center[0] - hx, x1: b.center[0] + hx,
+    y0: b.center[1] - .5 * b.size[1], y1: b.center[1] + .5 * b.size[1],
+    z0: b.center[2] - hz, z1: b.center[2] + hz,
+  };
+});
+
+// The ray has unit parameter at the emitter. Exclude both endpoint contacts
+// so a click on the face of a cabinet isn't masked by the cabinet itself.
+function shadow(eye: Vec, dx: number, dy: number, dz: number, distance: number) {
+  const x = eye[0], y = eye[1], z = eye[2];
+  const minX = Math.min(x, x + dx), maxX = Math.max(x, x + dx);
+  const minY = Math.min(y, y + dy), maxY = Math.max(y, y + dy);
+  const minZ = Math.min(z, z + dz), maxZ = Math.max(z, z + dz);
+  for (const box of shells) {
+    if (box.y1 < minY || box.y0 > maxY || box.x1 < minX || box.x0 > maxX || box.z1 < minZ || box.z0 > maxZ)
+      continue;
+    const hit = rayScalar(eye, dx, dy, dz, box.b);
+    if (hit * distance > .04 && (1 - hit) * distance > .22) return 1;
+  }
+  return 0;
 }
 
 export function soundPath(pose: Pose, source: Vec, blinds = 0) {
   const [x, y, z] = pose.eye;
-  const dx = source[0] - x, dy = source[1] - y, dz = source[2] - z;
-  const distance = Math.hypot(dx, dy, dz);
-  const rear = Math.max(0, dz * Math.cos(pose.yaw) - dx * Math.sin(pose.yaw)) / (distance || 1);
-  const pan = azimuth(dx, dz, pose.yaw);
-  const outside = source[2] < -3.08;
-  let blocked = false;
-  // An unnormalised ray parameter of 1 reaches the emitter. Exclude both
-  // endpoint contacts so the source cabinet doesn't muffle its own sound.
-  for (const b of blockers) {
-    const hit = rayScalar(pose.eye, dx, dy, dz, b);
-    if (hit * distance > 0.04 && (1 - hit) * distance > 0.22) {
-      blocked = true;
-      break;
-    }
+  let dx = source[0] - x, dy = source[1] - y, dz = source[2] - z;
+  let distance = Math.hypot(dx, dy, dz);
+  let length = distance, pane = 1, transmission = 14400;
+  if (source[2] < -3.08 && z > -3) {
+    // Listen through the nearest point of the bay. Below the sill, a cab
+    // should travel along the window instead of passing under the chair.
+    const ratio = (-3 - z) / dz;
+    dx = clamp(x + ratio * dx, -3.91, 3.91) - x;
+    dy = clamp(y + ratio * dy, .625, 2.865) - y;
+    dz = -3 - z;
+    length = Math.hypot(dx, dy, dz);
+    const viaGlass = length + Math.hypot(source[0] - x - dx, source[1] - y - dy, source[2] + 3);
+    const extra = Math.max(0, viaGlass - distance);
+    pane = (1 - .18 * blinds) / (1 + .26 * extra);
+    transmission = (2640 - 910 * blinds) / (1 + .72 * extra);
+    distance = viaGlass;
   }
-  const cutoff = outside ? 2430 - 720 * blinds : 14400;
-  const gain = (1 - 0.117 * rear) * (blocked ? 0.65 : 1) * (outside ? 1 - 0.14 * blinds : 1);
+  const ahead = dx * Math.sin(pose.yaw) - dz * Math.cos(pose.yaw);
+  const rear = Math.max(0, -ahead * Math.cos(pose.pitch) - dy * Math.sin(pose.pitch)) / (length || 1);
+  const pan = lateral(dx, dz, pose.yaw, length);
+  const blocked = shadow(pose.eye, dx, dy, dz, length);
+  // A small angular spread smooths the change in timbre as an emitter
+  // disappears behind a seat, worktop or bookcase.
+  let occlusion = blocked;
+  if (length > .36) {
+    const spread = .047 + .026 * Math.min(length, 4);
+    const factor = spread / (Math.hypot(dx, dz) || 1);
+    const sx = dz * factor, sz = -dx * factor;
+    occlusion = (2 * blocked +
+      shadow(pose.eye, dx + sx, dy, dz + sz, length) +
+      shadow(pose.eye, dx - sx, dy, dz - sz, length) +
+      shadow(pose.eye, dx, dy + spread, dz, length) +
+      shadow(pose.eye, dx, dy - spread, dz, length)) / 6;
+  }
+  const direct = (1 - .117 * rear) * (1 - .41 * occlusion);
+  const room = pane / (1 + distance * .18);
+  // Combine the glass and furniture as two independent low-pass paths.
+  // Multiplying their cutoffs would let the cabinet below the window
+  // remove nearly every detail of the train from the starting view.
+  const obstacle = 14400 / (1 + occlusion * (1.1 + 8.6 * occlusion));
+  const cutoff = transmission === 14400 ? obstacle : 1 / Math.hypot(1 / transmission, 1 / obstacle);
   return {
-    pan,
-    distance,
-    blocked,
-    cutoff: Math.min(blocked ? 1320 : 18300, cutoff * (1 - 0.71 * rear)),
-    gain: gain / (1 + distance * 0.18),
+    pan, distance, occlusion, blocked: !!blocked, room, transmission,
+    cutoff: cutoff * (1 - .63 * rear),
+    gain: room * direct,
   };
 }
 
-// Retain the identity of each reflecting plane for the voice's whole life.
-// Re-ranking mid-syllable would jump between two unrelated delay lengths.
+// A spherical head gives a straight path to the near ear and an arc to
+// the far ear. Use Woodworth's time difference and a separate high shelf
+// for the head shadow. The low end still reaches both ears.
+export function earDelay(pan: number) {
+  return .0875 / 343 * (Math.asin(pan) + pan);
+}
+
+// Positions of the two Valtec cabinets in desk.ts. Their distance and
+// shadow differ considerably when the listener is at either end of 4B.
+const leftCabinet = desk(-.482, .951, .099), rightCabinet = desk(1.085, .951, .099);
+function cabinet(pose: Pose, at: Vec, side: number) {
+  const direct = soundPath(pose, at);
+  const [x, y, z] = pose.eye;
+  const dx = side * 8 - at[0] - x, dy = at[1] - y, dz = at[2] - z;
+  const reflected = Math.hypot(dx, dy, dz);
+  return {
+    power: direct.gain ** 2, pan: direct.pan, cutoff: direct.cutoff,
+    returnPan: lateral(dx, dz, pose.yaw, reflected),
+    returnDelay: (reflected - direct.distance) / 343,
+    returnGain: .288 * (1 + .18 * direct.distance) / (1 + .18 * reflected),
+  };
+}
+
+export function deckSpace(pose: Pose, seal: number): DeckSpace {
+  const left = cabinet(pose, leftCabinet, -1), right = cabinet(pose, rightCabinet, 1);
+  const power = left.power + right.power;
+  const room = 1 - seal;
+  return {
+    pan: room * (left.pan * left.power + right.pan * right.power) / power,
+    gain: room * Math.sqrt(power * .5), room, speakers: [left, right],
+  };
+}
+
+function adjust(param: AudioParam, value: number, now?: number, time = .027) {
+  if (now === undefined) param.value = value;
+  else param.setTargetAtTime(value, now, time);
+}
+
+export class EarPair {
+  private output: ChannelMergerNode;
+  private lastPan = NaN;
+  private ears: { delay: DelayNode; shelf: BiquadFilterNode; level: GainNode; side: number }[] = [];
+
+  constructor(ctx: AudioContext, input: AudioNode, output: AudioNode) {
+    this.output = ctx.createChannelMerger(2);
+    for (let ear = 0; ear < 2; ear++) {
+      const delay = ctx.createDelay(.002), shelf = ctx.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.value = 1370;
+      const level = ctx.createGain();
+      level.gain.value = Math.SQRT1_2;
+      input.connect(delay).connect(shelf).connect(level).connect(this.output, 0, ear);
+      this.ears.push({ delay, shelf, level, side: ear ? 1 : -1 });
+    }
+    this.output.connect(output);
+  }
+
+  update(pan: number, now?: number) {
+    if (pan === this.lastPan) return;
+    this.lastPan = pan;
+    const dt = earDelay(pan);
+    for (const { delay, shelf, level, side } of this.ears) {
+      adjust(delay.delayTime, Math.max(0, -side * dt), now);
+      const near = side * pan;
+      adjust(level.gain, Math.sqrt(.5 + .166 * near), now);
+      adjust(shelf.gain, near * (near > 0 ? 1.21 : 9.91), now);
+    }
+  }
+
+  dispose() {
+    this.output.disconnect();
+    for (const { delay, shelf, level } of this.ears) {
+      delay.disconnect();
+      shelf.disconnect();
+      level.disconnect();
+    }
+  }
+}
+
+// Retain each reflecting plane for the voice's whole life. Re-ranking
+// mid-syllable would jump between two unrelated delay lengths.
 class ImageSource {
   pan = 0;
   delay = 0;
   gain = 0;
+  cutoff = 0;
+  private bounce: Vec = [0, 0, 0];
 
-  constructor(private x: number, private y: number, private z: number, private pressure: number) {}
+  constructor(private point: Vec, private axis: 0 | 1 | 2, private plane: number) {}
 
-  follow(pose: Pose, direct: number) {
-    const dx = this.x - pose.eye[0], dy = this.y - pose.eye[1], dz = this.z - pose.eye[2];
+  follow(pose: Pose, direct: number, blinds = 0) {
+    const axis = this.axis, p = this.point, b = this.bounce;
+    const [x, y, z] = pose.eye;
+    const mirrored = 2 * (this.plane - p[axis]);
+    const dx = p[0] - x + (axis === 0 ? mirrored : 0);
+    const dy = p[1] - y + (axis === 1 ? mirrored : 0);
+    const dz = p[2] - z + (axis === 2 ? mirrored : 0);
     const length = Math.hypot(dx, dy, dz);
+    const r = (this.plane - pose.eye[axis]) / (p[axis] + mirrored - pose.eye[axis] || 1);
+    b[0] = x + r * dx;
+    b[1] = y + r * dy;
+    b[2] = z + r * dz;
+    // The footprint of the reflection determines which surface takes
+    // the treble out. The listener and the source can both be off the rug.
+    const glass = axis === 2 && this.plane < 0 || axis === 0 && this.plane > 0 && b[2] < -1.1;
+    const floor = axis === 1 && this.plane === 0;
+    const tile = axis === 0 && this.plane < 0 && Math.abs(b[2]) < 1.14 && b[1] < 1.86;
+    const soft = floor && floorAt(b) !== 'wood' || axis === 2 && this.plane > 0 && b[0] < -1.5;
+    const pressure = glass ? .34 - .14 * blinds : tile ? .32 : soft ? .134 : floor ? .305 : .244;
+    const blocked = shadow(pose.eye, b[0] - x, b[1] - y, b[2] - z, length * r) ||
+      shadow(b, p[0] - b[0], p[1] - b[1], p[2] - b[2], length * (1 - r));
+    this.cutoff = blocked ? 1580 : soft ? 2120 : tile ? 11600 : glass ? 10300 - 6400 * blinds : 6870;
     this.delay = Math.max(0, (length - direct) / 343);
-    this.pan = azimuth(dx, dz, pose.yaw);
-    this.gain = this.pressure * (0.89 + direct) / (0.89 + length) * range(this.delay, .0001, .00055);
+    this.pan = lateral(dx, dz, pose.yaw, length);
+    this.gain = pressure * (.89 + direct) / (.89 + length) * range(this.delay, .0001, .00055) *
+      (blocked ? .54 : 1);
   }
 }
 
@@ -65,96 +221,96 @@ export function reflections(pose: Pose, source: Vec) {
   const [ex, ey, ez] = pose.eye;
   const direct = Math.hypot(x - ex, y - ey, z - ez);
   const candidates: ImageSource[] = [];
-  function image(px: number, py: number, pz: number, reflection: number) {
-    const echo = new ImageSource(px, py, pz, reflection);
+  function image(axis: 0 | 1 | 2, plane: number) {
+    const echo = new ImageSource(source, axis, plane);
     echo.follow(pose, direct);
     if (echo.delay >= .00055) candidates.push(echo);
   }
-  image(-8 - x, y, z, 0.235);
-  image(8 - x, y, z, 0.213);
-  image(x, y, -6 - z, 0.35);
-  image(x, y, 6 - z, 0.237);
-  image(x, -y, z, floorAt(source) === 'wood' ? 0.31 : 0.14);
-  image(x, 6.65 - y, z, 0.266);
+  image(0, -4);
+  image(0, 4);
+  image(2, -3);
+  image(2, 3);
+  image(1, 0);
+  image(1, 3.325);
   return candidates.sort((a, b) => b.gain - a.gain).slice(0, 2);
 }
 
 export function roomTail(ctx: AudioContext) {
-  const impulse = ctx.createBuffer(2, Math.ceil(ctx.sampleRate * 0.44), ctx.sampleRate);
-  const rand = random(407);
-  for (let ear = 0; ear < 2; ear++) {
-    const data = impulse.getChannelData(ear);
-    let low = 0, power = 0;
-    // Soft furnishings attenuate the top earlier than the body of the sound.
-    for (let i = Math.floor(ctx.sampleRate * (0.018 + ear * 0.00081)); i < data.length; i++) {
-      const t = i / ctx.sampleRate;
-      const noise = rand() * 2 - 1;
-      low += (noise - low) * 0.22;
-      const value = low * Math.exp(-16.1 * t) + 0.36 * (noise - low) * Math.exp(-31.5 * t);
-      data[i] = value;
-      power += value * value;
-    }
-    const scale = 0.107 / Math.sqrt(power);
-    for (let i = 0; i < data.length; i++) data[i]! *= scale;
-  }
   const tail = ctx.createConvolver();
   tail.normalize = false;
-  tail.buffer = impulse;
+  // Direct sound and wall returns are already live. The late field can
+  // open as soon as the worker finishes, without blocking the first key.
+  void renderAmbience(ctx, 'room').then(impulse => {
+    if (ctx.state !== 'closed') tail.buffer = impulse;
+  });
   return tail;
 }
 
 export class SoundSource {
   private filter: BiquadFilterNode;
   private level: GainNode;
-  private pan: StereoPannerNode;
-  private echoes: { image: ImageSource; delay: DelayNode; bounce: GainNode; pan: StereoPannerNode }[] = [];
+  private room: GainNode;
+  private ears: EarPair;
+  private located: Vec = [NaN, NaN, NaN];
+  private echoes: {
+    image: ImageSource; delay: DelayNode; bounce: GainNode; pan: StereoPannerNode; surface: BiquadFilterNode;
+  }[] = [];
 
   constructor(
     ctx: AudioContext, input: AudioNode, output: AudioNode, tail: AudioNode,
-    pose: Pose, private point: Vec, private dialogue = false,
+    pose: Pose, private point: Vec, private dialogue: boolean | 'phone' = false,
   ) {
     this.filter = ctx.createBiquadFilter();
     this.filter.type = 'lowpass';
     this.filter.Q.value = -3;
     this.level = ctx.createGain();
-    this.pan = ctx.createStereoPanner();
-    input.connect(this.filter).connect(this.level).connect(this.pan).connect(output);
-    this.level.connect(tail);
-    if (point[2] >= -3.08) for (const echo of reflections(pose, point)) {
-      const delay = ctx.createDelay(0.08), bounce = ctx.createGain(), pan = ctx.createStereoPanner();
-      delay.delayTime.value = echo.delay;
-      bounce.gain.value = echo.gain;
-      pan.pan.value = echo.pan;
-      this.level.connect(delay).connect(bounce).connect(pan).connect(output);
-      this.echoes.push({ image: echo, delay, bounce, pan });
+    input.connect(this.filter).connect(this.level);
+    this.ears = new EarPair(ctx, this.level, output);
+    this.room = ctx.createGain();
+    // Occlusion and the direction of the face apply to the direct sound,
+    // not to a reflection which arrives from a different direction.
+    const inside = point[2] >= -3.08;
+    (inside ? input : this.filter).connect(this.room).connect(tail);
+    if (inside) for (const image of reflections(pose, point)) {
+      const delay = ctx.createDelay(.08), bounce = ctx.createGain(), pan = ctx.createStereoPanner();
+      const surface = ctx.createBiquadFilter();
+      surface.Q.value = -3;
+      this.room.connect(delay).connect(surface).connect(bounce).connect(pan).connect(output);
+      this.echoes.push({ image, delay, bounce, pan, surface });
     }
   }
 
-  update(pose: Pose, blinds: number, now?: number) {
+  update(pose: Pose, blinds: number, now?: number, moved = true) {
+    const p = this.point, last = this.located;
+    if (!moved && p[0] === last[0] && p[1] === last[1] && p[2] === last[2]) return;
+    last[0] = p[0];
+    last[1] = p[1];
+    last[2] = p[2];
     const path = soundPath(pose, this.point, blinds);
-    const adjust = (param: AudioParam, value: number) => {
-      if (now === undefined) param.value = value;
-      else param.setTargetAtTime(value, now, 0.047);
-    };
-    adjust(this.filter.frequency, this.dialogue ? Math.max(3100, path.cutoff) : path.cutoff);
-    adjust(this.level.gain, this.dialogue ? 1.04 + 0.26 * path.gain : path.gain);
-    adjust(this.pan.pan, path.pan * (this.dialogue ? 0.71 : 1));
-    if (now !== undefined) for (const { image, delay, bounce, pan } of this.echoes) {
-      image.follow(pose, path.distance);
-      adjust(delay.delayTime, image.delay);
-      adjust(bounce.gain, image.gain);
-      adjust(pan.pan, image.pan);
+    const direct = this.dialogue ? 1.04 + .26 * path.gain : path.gain;
+    adjust(this.filter.frequency, this.dialogue ? Math.max(3100, path.cutoff) : path.cutoff, now);
+    adjust(this.level.gain, direct, now);
+    adjust(this.room.gain, this.dialogue ? direct * .87 : path.room, now);
+    this.ears.update(path.pan * (this.dialogue === 'phone' ? .388 : this.dialogue ? .71 : 1), now);
+    for (const { image, delay, bounce, pan, surface } of this.echoes) {
+      image.follow(pose, path.distance, blinds);
+      adjust(delay.delayTime, image.delay, now);
+      adjust(bounce.gain, image.gain, now);
+      adjust(pan.pan, image.pan, now);
+      adjust(surface.frequency, image.cutoff, now);
     }
   }
 
   dispose() {
     this.filter.disconnect();
     this.level.disconnect();
-    this.pan.disconnect();
-    for (const { delay, bounce, pan } of this.echoes) {
+    this.ears.dispose();
+    this.room.disconnect();
+    for (const { delay, bounce, pan, surface } of this.echoes) {
       delay.disconnect();
       bounce.disconnect();
       pan.disconnect();
+      surface.disconnect();
     }
   }
 }

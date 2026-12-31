@@ -1,5 +1,6 @@
+import { dye, horizon } from './fabric';
 import { type Mesh, Fx, M } from './mesh';
-import { type Vec, cross, lerp, random, range, sub, unit } from './space';
+import { type Vec, add, cross, lerp, random, range, scale, sub, unit } from './space';
 
 const welt = 0x965833, rubber = 0x282321, lining = 0x2a211e, lace = 0x96815e;
 const tau = Math.PI * 2;
@@ -127,24 +128,33 @@ function boot(b: Mesh, side: number) {
 }
 
 export function workBoots(b: Mesh) {
-  b.at([.5, 0, 2.691], -.368);
+  umbrella(b);
+  satchel(b);
+  b.at([.267, 0, 2.59], -.792);
   boot(b, -1);
-  b.at([.728, 0, 2.615], .105);
+  b.at([.521, 0, 2.716], -.132);
   boot(b, 1);
   b.at([0, 0, 0]);
   // Specks of old ballast on the walk back from the station.
   const rand = random(1884);
   for (let i = 0; i < 26; i++) {
     const r = .001 + .0021 * rand();
-    const x = .38 + .47 * rand(), z = 2.318 + rand() * .329;
+    const x = .166 + .531 * rand(), z = 2.318 + rand() * .329;
     b.rod([x, r, z], [x + r * rand(), r * 1.15, z + r * 1.27], r, 0x4c3a2e, M.Plaster, 4);
   }
 }
 
-// A surface swept from hem to hanger. Use shared tangents across folds,
-// but keep separate edge normals where lighter piping catches the lamp.
+type Cut = {
+  around: number;
+  height: number;
+  island: number;
+  contact?: (p: Vec, a: number, t: number) => number;
+};
+
+// A circular pattern swept from hem to hanger. Fold both sides about the
+// back seam. The grain follows the sewn piece rather than the wall axes.
 function drape(b: Mesh, count: number, rows: number, point: (angle: number, u: number) => Vec,
-  color: (row: number, slice: number) => number) {
+  color: (row: number, slice: number) => number, cut?: Cut) {
   const shape = Array.from({ length: rows + 1 }, (_, j) =>
     Array.from({ length: count }, (_, i) => point(i * tau / count, j / rows)));
   const normals = shape.map((row, j) => row.map((p, i) => {
@@ -152,37 +162,122 @@ function drape(b: Mesh, count: number, rows: number, point: (angle: number, u: n
     const tangent = sub(row[(i + 1) % count]!, row[(i + count - 1) % count]!);
     return unit(cross(axis, tangent));
   }));
+  // Crease occlusion in the stitched fabric is smaller than the room's
+  // indirect-light voxels. Integrate the visible arc at each fold once.
+  const exposure = shape.map((row, j) => row.map((p, i) => {
+    const n = normals[j]![i]!;
+    let blocked = 0;
+    for (const sign of [-1, 1]) {
+      blocked += Math.max(horizon(p, n, row[(i + count + sign) % count]!),
+        horizon(p, n, row[(i + count + 3 * sign) % count]!));
+      blocked += Math.max(horizon(p, n, shape[j + sign]?.[i] ?? p),
+        horizon(p, n, shape[j + 3 * sign]?.[i] ?? p));
+    }
+    return (1 - .36 * blocked) * (cut?.contact?.(p, i * tau / count, j / rows) ?? 1);
+  }));
   for (let j = 0; j < rows; j++) for (let i = 0; i < count; i++) {
     const k = (i + 1) % count;
     const r = shape[j]!, e = shape[j + 1]!, n = normals[j]!, m = normals[j + 1]!;
-    b.quad(r[i]!, e[i]!, e[k]!, r[k]!, color(j, i), M.Cloth, Fx.None, undefined, [n[i]!, m[i]!, m[k]!, n[k]!]);
+    const tint = color(j, i), lo = exposure[j]!, hi = exposure[j + 1]!;
+    let uv: number[] | undefined;
+    if (cut) {
+      const u = (i < count / 2 ? i : i - count) * cut.around / count;
+      const w = u + cut.around / count;
+      const v = cut.island + j * cut.height / rows, h = v + cut.height / rows;
+      uv = [u, v, u, h, w, h, w, v];
+    }
+    b.quad(r[i]!, e[i]!, e[k]!, r[k]!, tint, M.Cloth, cut ? Fx.Coat : Fx.None, uv, [n[i]!, m[i]!, m[k]!, n[k]!],
+      [dye(tint, lo[i]!), dye(tint, hi[i]!), dye(tint, hi[k]!), dye(tint, lo[k]!)]);
   }
+  // Barycentric attachment keeps pocket flaps, shoulder tape and snaps
+  // on the exact rendered triangles, including the inside of a crease.
+  return (angle: number, u: number, clearance = 0): Vec => {
+    const s = ((angle / tau) % 1 + 1) % 1 * count;
+    const t = Math.max(0, Math.min(1, u)) * rows;
+    const i = Math.floor(s), k = (i + 1) % count, j = Math.min(rows - 1, Math.floor(t));
+    const a = s - i, d = t - j;
+    const interpolate = (data: Vec[][]): Vec => {
+      const row = data[j]!, hi = data[j + 1]!;
+      return d > a
+        ? add(add(scale(row[i]!, 1 - d), scale(hi[i]!, d - a)), scale(hi[k]!, a))
+        : add(add(scale(row[i]!, 1 - a), scale(row[k]!, a - d)), scale(hi[k]!, d));
+    };
+    const p = interpolate(shape);
+    return clearance === 0 ? p : add(p, scale(unit(interpolate(normals)), clearance));
+  };
 }
+
+const bell = (v: number) => Math.exp(-v * v);
 
 function tailor(b: Mesh, x: number, index: number) {
   const canvas = index === 1, slicker = index === 0;
-  const c = slicker ? 0xb15b30 : canvas ? 0x455b53 : 0x373c4a;
-  const band = slicker ? 0x7d3822 : canvas ? 0x273b30 : 0x212933;
-  const thread = slicker ? 0xc27d4c : canvas ? 0x698075 : 0x525360;
-  const hem = canvas ? 1.109 : slicker ? .88 : .676;
-  const chest = canvas ? .133 : slicker ? .154 : .149;
+  const c = slicker ? 0xbf7332 : canvas ? 0x69816f : 0x505973;
+  const band = slicker ? 0x864127 : canvas ? 0x32473b : 0x293342;
+  const thread = slicker ? 0xc9844b : canvas ? 0x86977e : 0x717384;
+  const hem = canvas ? 1.191 : slicker ? .937 : .628;
+  const chest = canvas ? .163 : slicker ? .18 : .188;
   const top = 1.956;
-  const hang = canvas ? -.023 : slicker ? .009 : -.014;
+  const hang = canvas ? .049 : slicker ? -.071 : .026;
+  const cuffs = (s: number) => canvas ? 1.116 + s * .081 : slicker ? 1.042 - s * .054 : 1.05 + .029 * s;
+  const centre = (s: number, t: number): Vec => {
+    const cuff = cuffs(s);
+    const elbow = bell((t - .411 + .057 * s) * 5.2);
+    const d = (canvas ? .15 : slicker ? .174 : .183) - .102 * range(t, .643, 1) + .014 * elbow;
+    const pull = index === 3 && s < 0 ? .247 : canvas && s === 1 ? .131 : slicker && s < 0 ? -.021 : .027;
+    const loose = 1 - range(t, 0, .61);
+    return [x + s * (d - pull * loose) + .017 * Math.sin(6.7 * t + s) + hang * (1 - t),
+      cuff + t * (1.856 - cuff),
+      2.611 + .103 * t - (.029 + .32 * pull) * loose - .041 * elbow
+        + (canvas ? .013 : slicker ? -.021 : 0) * (1 - range(t, .7, 1))];
+  };
+  // The sleeve blocks part of the room hemisphere on the cloth below,
+  // tightening to a shallow dark seam where it joins at the armhole.
+  const contact = (p: Vec, a: number, u: number) => {
+    const s = p[0] > x ? 1 : -1;
+    const t = (p[1] - cuffs(s)) / (1.856 - cuffs(s));
+    if (t <= -.04 || t >= 1.08) return 1;
+    const arm = centre(s, t);
+    const d = (p[0] - arm[0]) ** 2 + (p[2] - arm[2]) ** 2;
+    const above = range(t, -.04, .09) * (1 - range(t, .9, 1.08));
+    const pocket = (canvas ? .28 : .13) * bell((u - .635) * 23) * bell((Math.sin(a) - .33) * 3);
+    return 1 - above * (.59 * (1 - range(d, .0028, .019)) + pocket);
+  };
   const front = (a: number, u: number): Vec => {
-    const s = Math.sin(a), t = Math.cos(a);
-    const shoulder = 1 - .676 * range(u, .841, 1.016);
-    const twist = .133 * Math.sin(u * 3.2 + index) + .032 * Math.cos(u * 14 + index);
-    const wrinkle = .017 * Math.cos(7 * a + u * 2.4 + index) + .008 * Math.cos(13 * a - u * 4.1 + .26 * Math.sin(u * 17));
-    const sag = Math.sin(a * 2 + u * .59) * .028 + .016 * Math.sin(a * 5 + index);
-    const cap = .017 * Math.sin(u * 14 + a * 2.41 + index) * Math.sin(u * Math.PI);
-    const waist = 1 - (canvas ? .08 : .21) * Math.sin(u * Math.PI);
-    const radius = (chest * waist + wrinkle + cap) * shoulder;
-    const fold = .008 * Math.sin(u * 27 + a * 8) * (1 - u);
+    const s = Math.sin(a);
+    const shoulder = 1 - .712 * range(u, .824, 1.009);
+    const twist = .18 * Math.sin(u * 3.2 + index) + .032 * Math.cos(u * 14 + index)
+      + (1 - u) * (canvas ? -.42 : slicker ? .21 : .53);
+    const wrinkle = .017 * Math.cos(7 * a + u * 2.4 + index)
+      + .009 * Math.cos(13 * a - u * 4.1 + .26 * Math.sin(u * 17));
+    const sag = Math.sin(a * 2 + u * .59) * .028 + .016 * Math.sin(a * 5 + index)
+      + (canvas ? -.071 : slicker ? .04 : .024) * s;
+    const cap = .017 * Math.sin(u * 14 + a * 2 + index) * Math.sin(u * Math.PI);
+    const waist = 1 - (canvas ? .026 : .084) * Math.sin(u * Math.PI);
+    const flare = (1 - range(u, .027, .76)) * (canvas ? -.023 : slicker ? .026 : .041);
+    const drag = u - .47 - .208 * Math.sin(a + index) - .047 * Math.sin(3 * a + index);
+    const reserve = .023 * bell(16 * drag) - .017 * bell(22 * (drag + .053));
+    const collar = .025 * bell((u - .81 + .033 * s) * 10) * Math.sin(9 * a + 8.3 * u);
+    const radius = (chest * waist + wrinkle + cap + flare + reserve + collar) * shoulder;
+    const fold = .011 * Math.sin(u * 27 + a * 8) * (1 - u);
     return [x + Math.sin(a + twist) * radius + hang * (1 - u) + .013 * Math.sin(u * 4.1 + index),
       hem + (top - hem) * u + sag * (1 - u) + .017 * (1 - u) * s + fold,
-      2.749 - t * radius * (canvas ? .69 : .741) + .022 * Math.sin(u * 6.4 + index) - .036 * range(u, .847, 1)];
+      2.744 - Math.cos(a + .66 * twist) * radius * (canvas ? .63 : .658)
+        + .022 * Math.sin(u * 6.4 + index) - .036 * range(u, .847, 1)];
   };
-  drape(b, 36, 22, front, j => j === 0 && canvas ? band : c);
+  const width = 42, rows = 28;
+  const body = drape(b, width, rows, front, j => j === 0 && canvas ? band : c,
+    { around: chest * 5.31, height: top - hem, island: 0, contact });
+  if (slicker) {
+    // The railway coat's safety yoke follows the actual shoulder folds.
+    for (const [v, width, tint] of [[.626, .035, 0xd1bb85], [.605, .009, 0x6a4830]] as const) {
+      const patch = (k: number, h: number): Vec => {
+        const a = k * tau / width;
+        return body(a, v + h + .037 * Math.sin(a), .0045);
+      };
+      for (let i = 1; i < width - 1; i++)
+        b.quad(patch(i, 0), patch(i, width), patch(i + 1, width), patch(i + 1, 0), tint, M.Cloth);
+    }
+  }
   const piece = (begin: number, end: number, a: number, w: number, tilt: number,
     raise: number, width: number, pigment: number, material = M.Cloth) => {
     const edge = (s: number, u: number) => {
@@ -211,21 +306,21 @@ function tailor(b: Mesh, x: number, index: number) {
       const edge = Array.from({ length: 12 }, (_, j) => lapel(s, j / 11));
       b.wire(edge, .00232, band, M.Cloth, 4);
     }
-    const cuff = canvas ? 1.096 + s * .052 : slicker ? 1.079 - s * .019 : 1.095 + .038 * s;
+    const cuff = canvas ? 1.116 + s * .088 : slicker ? 1.042 - s * .054 : 1.05 + .029 * s;
     const sleeve = (a: number, t: number): Vec => {
-      const elbow = Math.exp(-((t - .47) ** 2) * 16);
-      const curl = .0071 * Math.cos(9 * a + 3 * t + index);
-      const crease = .011 * Math.cos(33 * t + s + 2.71 * Math.sin(a + .57 * index)) * elbow;
-      const w = (.048 + .008 * t + curl + crease) * (1 - .74 * range(t, .887, 1));
-      const d = (canvas ? .146 : .166) - .096 * range(t, .637, 1) - .045 * (1 - range(t, .0, .315));
-      const pull = index === 3 && s < 0 ? .09 : canvas && s === 1 ? .074 : 0;
+      const elbow = Math.exp(-((t - .41 + .046 * s) ** 2) * 27);
+      const curl = .0052 * Math.cos(5 * a + 3 * t + index);
+      const crease = .013 * Math.cos(42 * t + s + 2.71 * Math.sin(a + .57 * index)) * elbow;
+      const w = (.042 + .024 * t + curl + crease) * (1 - .74 * range(t, .887, 1));
+      const d = (canvas ? .116 : .129) - .074 * range(t, .672, 1) + .014 * elbow;
+      const pull = index === 3 && s < 0 ? .164 : canvas && s === 1 ? .094 : slicker && s < 0 ? -.021 : .031;
       const draped = 1 - range(t, 0, .58);
-      return [x + s * (d - pull * draped) + Math.sin(a) * w + .014 * Math.sin(6.7 * t + s),
-        cuff + t * (1.856 - cuff) + .016 * Math.sin(2 * a + index) * (1 - t) + .68 * crease,
-        2.614 + .108 * t - (.032 + pull) * draped - .018 * elbow - Math.cos(a) * w * .91
-          + (canvas ? .038 : slicker ? -.035 : 0) * (1 - range(t, .7, 1))];
+      return [x + s * (d - pull * draped) + Math.sin(a) * w + .017 * Math.sin(6.7 * t + s) + hang * (1 - t),
+        cuff + t * (1.856 - cuff) + .016 * Math.sin(2 * a + index) * (1 - t) + .91 * crease,
+        2.621 + .105 * t - (.027 + .31 * pull) * draped - .038 * elbow - Math.cos(a) * w * .77
+          + (canvas ? .014 : slicker ? -.035 : 0) * (1 - range(t, .7, 1))];
     };
-    drape(b, 16, 20, sleeve, j => j < 2 && canvas ? band : c);
+    drape(b, 20, 24, sleeve, j => j < 2 && canvas ? band : slicker && j === 5 ? 0xd8bc80 : c);
     const stitch = Array.from({ length: 21 }, (_, j) => sleeve(-.241 * s, j / 20));
     b.wire(stitch, .0014, thread, M.Cloth, 4);
     const cuffEdge = Array.from({ length: 25 }, (_, j) => sleeve(tau * j / 24, .081));
@@ -256,9 +351,9 @@ function tailor(b: Mesh, x: number, index: number) {
   if (slicker) {
     const hood = (a: number, u: number): Vec => {
       const fold = 1 + .169 * Math.sin(6 * a + u * 8);
-      const spread = .118 * Math.pow(Math.sin(Math.PI * u), .54) * fold;
-      return [x + Math.sin(a) * spread - .037 * (1 - u), 1.616 + .338 * u,
-        2.58 + u * .109 - .068 * Math.sin(u * Math.PI) - .622 * Math.cos(a) * spread];
+      const spread = .002 + .118 * Math.pow(Math.sin(Math.PI * u), .54) * fold;
+      return [x + Math.sin(a) * spread - .091 * (1 - u), 1.633 + .321 * u + .023 * Math.sin(3 * a) * spread * 6.,
+        2.557 + u * .129 - .024 * Math.sin(u * Math.PI) - .412 * Math.cos(a) * spread];
     };
     drape(b, 24, 14, hood, j => j === 0 ? band : c);
     b.wire(Array.from({ length: 16 }, (_, j) => hood(.28, j / 15)), .0018, thread, M.Cloth, 5);
@@ -277,4 +372,119 @@ export function hangingCoats(b: Mesh) {
     b.rod([x, 1.991, 2.685], [x, 2.013, 2.684], .017, 0xb48b51, M.Steel, 10);
     if (i !== 2) tailor(b, x, i);
   }
+}
+
+// A collapsed umbrella rests against the wardrobe. All rings use the
+// same tilted axis, so the ribs meet the ferrule below the loose canopy.
+function umbrella(b: Mesh) {
+  const brass = 0xb18a54, lacquer = 0x39211b;
+  const axis = (h: number, x = 0, z = 0): Vec => [.908 + .317 * h + x, h - .317 * x, 2.541 - .065 * h + z];
+  b.rod(axis(.002), axis(.906), .0057, brass, M.Steel, 8);
+  b.rod(axis(.044), axis(.069), .013, lacquer, M.Wood, 8);
+  const canopy = (a: number, u: number): Vec => {
+    const pleat = a + .52 * u * u + .08 * Math.cos(7 * u);
+    const ribs = Math.cos(8 * pleat);
+    const tie = 1 - .41 * Math.exp(-((u - .704) ** 2) * 157);
+    const h = .062 + .724 * u + u ** 6 * (.034 * ribs + .013 * Math.sin(a * 3));
+    const r = (.01 + .052 * u + .018 * Math.sin(u * 3.14)) * tie *
+      (1 + .235 * ribs + .128 * Math.sin(3 * pleat) + .11 * Math.sin(21 * u + a));
+    return axis(h, r * Math.sin(a), -r * Math.cos(a));
+  };
+  drape(b, 32, 13, canopy, (j, i) => j === 9 ? 0x612520 : i % 4 === 2 ? 0x722527 : 0xb93628);
+  for (let k = 0; k < 8; k++) {
+    const p = canopy(k * tau / 8 - .58, 1);
+    b.rod(p, [p[0] + .003, p[1] + .017, p[2]], .0024, brass, M.Steel, 6);
+  }
+  const hook: Vec[] = [axis(.891)];
+  b.rod(axis(.879), axis(.909), .012, brass, M.Steel, 8);
+  for (let i = 0; i <= 16; i++) {
+    const a = i * .204;
+    hook.push(axis(.962 + .053 * Math.sin(a), .047 * (1 - Math.cos(a))));
+  }
+  hook.push(axis(.908, .087));
+  b.wire(hook, .0117, lacquer, M.Wood, 8);
+  const strap = Array.from({ length: 14 }, (_, i) =>
+    axis(.856 - .022 * i / 13 + .009 * Math.sin(i), .031 * Math.sin(i * .49), -.015 - .052 * Math.sin(i * .24)));
+  b.wire(strap, .0028, lining, M.Leather, 4);
+}
+
+// A used canvas shoulder bag, still carrying the return ticket. The
+// shoulder strap has slipped behind it and lies in a loose loop on the floor.
+function satchel(b: Mesh) {
+  const canvas = 0x8e7047, trim = 0x5d3925, pin = 0xc18a46;
+  b.at([-.429, 0, 2.641], Math.PI - .155);
+  const bag = (a: number, t: number): Vec => {
+    const wrinkle = Math.sin(8 * a + t * 5) * .007 + Math.sin(t * 18 + a * 4) * .004;
+    const edge = (v: number) => Math.sign(v) * Math.pow(Math.abs(v), .39);
+    const w = .21 - .013 * t + wrinkle, depth = .093 - .041 * t + wrinkle;
+    return [edge(Math.sin(a)) * w - .017 * t,
+      .32 * t - .034 * Math.cos(a) ** 4 * (t * t) + wrinkle * range(t, 0, .16), -edge(Math.cos(a)) * depth - .053 * t];
+  };
+  drape(b, 22, 9, bag, j => j === 0 ? trim : canvas);
+  b.box(-.011, .297, -.059, .38, .022, .107, trim, M.Leather, .011);
+  const flap = (j: number, t: number): Vec => {
+    const u = j / 8 - 1;
+    const turn = range(t, .0, .48) * 1.57;
+    const over = Math.max(0, t - .48);
+    return [.193 * u - .019 * (1 - t), .269 + .029 * u * u + .058 * Math.cos(turn) - .286 * over,
+      -.062 + .09 * Math.sin(turn) + .142 * over + .007 * Math.cos(14 * u + t * 3)];
+  };
+  for (let j = 0; j < 16; j++) for (let i = 0; i < 7; i++)
+    b.quad(flap(j, i / 7), flap(j, (i + 1) / 7), flap(j + 1, (i + 1) / 7), flap(j + 1, i / 7),
+      i === 6 ? trim : 0xa18455, M.Cloth);
+  const binding: Vec[] = [];
+  for (let k = 1; k < 7; k++) binding.push(flap(0, k / 7));
+  for (let j = 0; j <= 16; j++) binding.push(flap(j, 1));
+  for (let k = 6; k > 0; k--) binding.push(flap(16, k / 7));
+  b.wire(binding, .0039, 0x84472c, M.Leather, 5);
+  for (let i = 0; i < 55; i++) {
+    const stitch = (index: number) => {
+      const p = flap(.42 + 15.16 * index / 55, .914);
+      p[2] += .0031;
+      return p;
+    };
+    b.rod(stitch(i), stitch(i + .58), .00073, 0xd8ae6d, M.Cloth, 4);
+  }
+  for (const j of [3, 13]) {
+    const point = flap(j, 1);
+    b.box(point[0], .109, point[2] + .002, .033, .156, .011, 0x674331, M.Leather, .004);
+    b.box(point[0], .094, point[2] + .008, .041, .023, .004, pin, M.Steel);
+    b.box(point[0], .094, point[2] + .011, .032, .014, .004, trim, M.Leather);
+    b.rod([point[0], .149, point[2]], [point[0], .149, point[2] + .01], .0054, pin, M.Steel, 6);
+  }
+  const handle: Vec[] = [[-.062, .32, -.039]];
+  arc(handle, [[-.059, .401, -.061], [.047, .383, -.074], [.05, .32, -.058]], 10);
+  b.wire(handle, .011, trim, M.Leather, 6);
+  const loop: Vec[] = [[.191, .246, -.081]];
+  arc(loop, [[.261, .258, -.051], [.258, .011, .069], [.252, .006, .157]], 10);
+  arc(loop, [[.229, .004, .289], [-.165, .004, .104], [-.227, .004, .212]], 13);
+  arc(loop, [[-.312, .004, .36], [-.282, .296, .033], [-.208, .272, -.06]], 11);
+  const inner = loop.map(([x, y, z], i): Vec => [x - .018 * Math.sin(i * .21), y + .002, z - .026]);
+  for (let j = 1; j < loop.length; j++)
+    b.quad(loop[j - 1]!, loop[j]!, inner[j]!, inner[j - 1]!, 0x865b30, M.Leather);
+  // A stiff transit-pass sleeve bridges the soft folds in the flap.
+  // Its top is open, with the three other sides stitched into the canvas.
+  const tag = (x: number, y: number, depth: number): Vec => {
+    const h = .203 + .89 * y - .064 * x;
+    return [x + .016, h, .028 + (.269 - h) * .497 + .014 + depth];
+  };
+  const hide = 0x633520, back = 0x3f261b;
+  const face = (x: number, y: number, w: number, h: number, depth: number, dye: number) => {
+    b.quad(tag(x, y, depth), tag(x + w, y, depth), tag(x + w, y + h, depth),
+      tag(x, y + h, depth), dye, M.Leather);
+  };
+  face(-.082, -.043, .164, .086, 0, back);
+  b.plate(tag(0, .003, .0011), .119, .052, 0xe9ca96, M.Print, Fx.None,
+    b.atlas.tile('EAST|SINGLE    RIDE'), [1, -.064, .032], [.0, .89, -.442]);
+  face(-.082, -.043, .164, .022, .0028, hide);
+  for (const side of [-1, 1]) {
+    const x = .082 * side;
+    face(side > 0 ? .057 : x, -.021, .025, .064, .0028, hide);
+    b.quad(tag(x, -.043, .0028), tag(x, -.043, -.023), tag(x, .043, -.023), tag(x, .043, .0028), back, M.Leather);
+    for (const top of [-1, 1])
+      b.rod(tag(.07 * side, top * .032, .002), tag(.07 * side, top * .032, .0045), .0037, pin, M.Steel, 7);
+  }
+  b.quad(tag(-.082, -.043, -.023), tag(.082, -.043, -.023), tag(.082, -.043, .0028),
+    tag(-.082, -.043, .0028), back, M.Leather);
+  b.at([0, 0, 0]);
 }

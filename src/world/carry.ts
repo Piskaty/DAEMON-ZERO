@@ -39,11 +39,36 @@ export function sipAngle(tip: number, servings: number) {
   return tip * Math.atan2(0.108 - 0.022 * servings, 0.048);
 }
 
-// Time from the grab command in seconds. From the 1.214 m lip the jet
-// takes 160 ms to reach the empty mug and 120 ms to reach the full one.
-export const coffeeTiming = {
-  grab: 0.244, start: 0.716, first: 0.876, stop: 1.421, last: 1.541, seat: 1.919, release: 2.11,
+// The lip clears the full cup by 168 mm. Use the same launch speed,
+// contraction and flight time in the mesh, shader, sound and fill curve.
+// Integrated smoothstep(t)^2 over the shaped ends of the jet is 13/35.
+const span = 1.24, launch = 1.2, onset = .058, tail = .098;
+const flowTime = span - (onset + tail) * 22 / 35;
+const fallTime = (height: number) => (Math.sqrt(launch * launch + 19.62 * height) - launch) / 9.81;
+export const pourJet = {
+  span, launch, onset, tail,
+  radius: Math.sqrt(.000532 / (Math.PI * launch * flowTime)),
 } as const;
+const start = .768;
+export const coffeeTiming = {
+  grab: .284, start, first: start + fallTime(.256), stop: start + span,
+  last: start + span + fallTime(.168), seat: 2.511, release: 2.803,
+} as const;
+
+// Integrate the jet cross-section. The rising surface shortens the
+// flight of each successive drop, so arrival and emission differ.
+function rampVolume(t: number) {
+  return t ** 5 * (1.8 + t * (-2 + t * 4 / 7));
+}
+export function transferred(elapsed: number, arrival = false) {
+  const { first, last } = coffeeTiming;
+  const t = arrival ? (elapsed - first) * span / (last - first) : elapsed - start;
+  if (t <= 0) return 0;
+  if (t >= span) return 1;
+  if (t < onset) return onset * rampVolume(t / onset) / flowTime;
+  if (t > span - tail) return 1 - tail * rampVolume((span - t) / tail) / flowTime;
+  return (t - onset * 22 / 35) / flowTime;
+}
 
 // The vertex path eases the individual grasp, horizontal travel and
 // hinge rotation. Reserve time at each end for the fingers alone.
@@ -57,12 +82,25 @@ export function carafePose(t: number) {
   return 0.13 * (release - t) / (release - seat);
 }
 
+// Draw the carafe forward until the back edge clears the filter housing.
+// The final lift takes the broad glass heel over the cup before tipping.
+// The caster, liquid and hand all follow this one spout trajectory.
+export function carafeTravel(data: Float32Array, i: number, pose: number) {
+  const across = range(pose, .31, .91);
+  const clearFilter = range(pose, .23, .433) * (1 - range(pose, .606, .847));
+  const clearRim = range(pose, .618, .827) * (1 - range(pose, .833, .982));
+  data[i] = .236 * range(pose, .12, .45) - .099 * across + .069 * clearFilter;
+  data[i + 1] = .034 * across + .218 * Math.sin(across * Math.PI) + .041 * clearRim;
+  data[i + 2] = -.56 * across;
+  data[i + 3] = range(pose, 0, .13);
+}
+
 // The carafe turns farther as it drains. At these angles the horizontal
 // plane crosses the spout inlet (84 mm from the axis, 1.161 m up). Fit
 // the surface height to the tapered vessel's cross sections through the
 // approach and recovery. The 532 ml in four servings lowers it by 12 mm.
-export function potInto(data: Float32Array, i: number, pose: number, elapsed: number, brewed: number) {
-  const transfer = range(elapsed, coffeeTiming.start, coffeeTiming.stop);
+export function potInto(data: Float32Array, i: number, pose: number, elapsed: number, brewed: number, drawn = 1) {
+  const transfer = Math.min(drawn, transferred(elapsed));
   const tipped = range(pose, 0.72, 1);
   const angle = tipped * (0.756 + 0.087 * transfer);
   const upright = 1.059 + 0.012 * (brewed - transfer);
@@ -88,6 +126,14 @@ export class LiquidMotion {
   private dz = 0;
   private drift = 0;
 
+  // The animation is limited at the ceramic rim. Retain the unrestricted
+  // first-mode wave and velocity for sound and the overflow threshold.
+  get wave() { return Math.hypot(this.sx, this.sz); }
+  get waveX() { return this.sx; }
+  get waveZ() { return this.sz; }
+  get speedX() { return this.vx; }
+  get speedZ() { return this.vz; }
+
   advance(out: Vec, mug: Vec, turn: number, servings: number, dt: number, moving: boolean) {
     const mx = mug[0] - this.x, mz = mug[2] - this.z;
     this.x = mug[0]; this.z = mug[2];
@@ -105,8 +151,8 @@ export class LiquidMotion {
       for (let i = 0; i < count; i++) {
         this.dx -= h * (omega2 * (this.sx + ax / 9.81) + 8.3 * this.dx);
         this.dz -= h * (omega2 * (this.sz + az / 9.81) + 8.3 * this.dz);
-        this.sx = clamp(this.sx + this.dx * h, -0.36, 0.36);
-        this.sz = clamp(this.sz + this.dz * h, -0.36, 0.36);
+        this.sx = clamp(this.sx + this.dx * h, -.79, .79);
+        this.sz = clamp(this.sz + this.dz * h, -.79, .79);
       }
       const wake = -0.135 * (vx * Math.cos(turn) + vz * Math.sin(turn));
       this.drift += (clamp(wake, -0.144, 0.144) - this.drift) * -Math.expm1(-dt / 0.11);
@@ -180,16 +226,21 @@ export function carryInto(
   const strength = still ? 0 : (1 - tip) * lift;
   for (let i = 0; i < 3; i++) lag[i] = inertia[i]! * strength;
   const sway = still ? 0 : (1 - tip) * 0.0042 * Math.sin(s.time * 1.94);
-  const sn = Math.sin(pose.yaw), cs = Math.cos(pose.yaw);
-  elbow[0] = pose.eye[0] + 0.337 * cs - 0.04 * sn;
-  elbow[1] = pose.eye[1] - 0.44;
-  elbow[2] = pose.eye[2] + 0.04 * cs + 0.337 * sn;
   const lap = range(chairTime, 0.32, 1.08);
+  // The head can turn independently of a mug resting in the lap. Bring
+  // the cup round to the mouth only for the last part of the sip.
+  const delta = pose.yaw - deskAngle;
+  const twist = Math.atan2(Math.sin(delta), Math.cos(delta));
+  const heading = pose.yaw - lap * (1 - tip) * (twist - .28 * clamp(twist, -1.1, 1.1));
+  const sn = Math.sin(heading), cs = Math.cos(heading);
+  elbow[0] = pose.eye[0] + .316 * cs - .071 * sn;
+  elbow[1] = pose.eye[1] - .427;
+  elbow[2] = pose.eye[2] + .071 * cs + .316 * sn;
   const pitch = sipAngle(tip, servings);
-  const forward = 0.489 - 0.229 * lap - lag[2];
-  const right = 0.142 - 0.13 * tip + sway + lag[0];
-  const up = -0.221 + sway + lag[1] - 0.47 * lap - 0.46 * lower;
-  const gaze = clamp(pose.pitch, -0.66, 0.52);
+  const forward = .465 - .337 * lap - lag[2];
+  const right = .142 - .13 * tip - .098 * lap * (1 - tip) + sway + lag[0];
+  const up = mix(-.24, .752 - pose.eye[1], lap) + sway + lag[1] - .391 * lower;
+  const gaze = clamp(pose.pitch, -.66, .52) * (1 - lap);
   const mouth = clamp(pose.pitch, -0.34, 0.37);
   const lip = 0.126 * Math.sin(pitch) + 0.048 * Math.cos(pitch);
   const rim = 0.126 * Math.cos(pitch) - 0.048 * Math.sin(pitch);
@@ -206,15 +257,29 @@ export function carryInto(
   mug[0] = mix(start[0], pose.eye[0] + distance * sn + right * cs, lift);
   mug[1] = mix(start[1], pose.eye[1] + height, lift) + 0.119 * Math.sin(Math.PI * lift);
   mug[2] = mix(start[2], pose.eye[2] - distance * cs + right * sn, lift);
-  if (!lower && chairTime < 0.32) {
-    // Avoid burying the mug in the counter or the desk while looking down.
-    if (mug[0] < -3.18 && mug[2] > -0.89 && mug[2] < 1.32) mug[1] = Math.max(0.943, mug[1]);
+  if (!lower && lift > 0) {
+    // Reserve room for the foot of the cup. Lift *before* crossing an edge
+    // so a sharp turn at low eye height never punches through the surface.
+    const [mx, , mz] = mug;
+    if (mx < -3.07 && mz > -.89 && mz < 1.32) {
+      const top = .943 + .012 * lift;
+      mug[1] = Math.max(mug[1], top - Math.max(0, mx + 3.18) * 1.87);
+    }
+    if (mx < -1.26 && mz > 1.364) {
+      const edge = Math.max(0, mx + 1.4, 1.464 - mz);
+      const pillow = range(-mx, 3.09, 3.26);
+      const chest = Math.exp(-((mx + 2.87) ** 2 * 2.19 + (mz - 2.036) ** 2 * 8.3));
+      const knee = Math.exp(-((mx + 2.047) ** 2 * 5.8 + (mz - 2.112) ** 2 * 12.8));
+      mug[1] = Math.max(mug[1], .773 + .058 * pillow + .168 * chest + .135 * knee - edge * 1.44);
+    }
     const x = mug[0] - origin[0], z = mug[2] - origin[2];
     const u = x * Math.cos(deskAngle) + z * Math.sin(deskAngle);
     const v = z * Math.cos(deskAngle) - x * Math.sin(deskAngle);
-    if (u > -1.19 && u < 1.46 && Math.abs(v) < 0.52) mug[1] = Math.max(0.803, mug[1]);
+    if (u > -1.28 && u < 1.52 && Math.abs(v) < .658)
+      mug[1] = Math.max(mug[1], .803 + .028 * lift - Math.max(0, Math.abs(v) - .568) * 1.45);
+    if (mz < -2.467) mug[1] = Math.max(mug[1], .573 + .021 * lift);
   }
-  const angle = pose.yaw + 0.092 + lag[0] * 1.8 - rest;
+  const angle = heading + 0.092 + lag[0] * 1.8 - rest;
   out.turn = rest + Math.atan2(Math.sin(angle), Math.cos(angle)) * lift;
   if (lift > 0) {
     clearance(mug, elbow, out.turn, pitch, slats);

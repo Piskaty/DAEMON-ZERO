@@ -15,8 +15,19 @@ export function snapshots(b: Mesh) {
   for (const [i, direction] of [1, -1].entries()) {
     const y = 1.366 - 0.234 * i;
     const s = direction * (0.117 + i * 0.041), c = Math.sqrt(1 - s * s);
-    b.plate([direction * 0.031, y, 0.006], 0.164, 0.183, 0xffffff, M.Print, Fx.None, photoUV(i),
-      [c, s, 0], [-s, c, 0]);
+    // Let the lower edge curl independently of the brass clip. Each strip
+    // picks up its own part of the continuous photographic emulsion.
+    const uv = photoUV(i);
+    const v = (t: number) => uv[1]! + t * (uv[3]! - uv[1]!);
+    const edge = (t: number, x: number): Vec => {
+      const dy = .183 * (t - .5);
+      return [direction * .031 + x * c - dy * s, y + dy * c + x * s, .006];
+    };
+    for (let j = 0; j < 6; j++) {
+      const from = j / 6, to = (j + 1) / 6;
+      b.quad(edge(from, -.082), edge(from, .082), edge(to, .082), edge(to, -.082),
+        0xffffff, M.Print, Fx.FanPrint, [uv[0]!, v(from), uv[2]!, v(to)]);
+    }
     b.box(0, y + 0.089, 0.006, 0.023, 0.032, 0.016, brass, M.Steel, 0.003);
     b.rod([0, y + 0.102, 0.006], [0, y + 0.117, 0.006], 0.006, ink, M.Steel, 6);
   }

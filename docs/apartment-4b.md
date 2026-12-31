@@ -43,6 +43,9 @@ Touch controls appear automatically on touchscreens. Add `?touch=1` to try them 
 | F | Raise or put away the camera. The camera also sits next to the valve radio. |
 | E, + or − | Release the shutter or change lenses while aiming. E frames the next shot once the rollers stop. |
 | T, ← or →, Y | Review the six latest photographs, browse, save the selected print as a JPEG. |
+| O | Run the projector. With a print in hand, load the print. Press again to eject it and again to shut down. |
+| Y with the projector on | Move the image with the mouse or arrows. Change the size with + and −. Press R to reset or Y to finish. |
+| Hold Space with the projector on | Raise your free hand. Hold E to make cat ears. Release Space to lower your hand. |
 | C | Sip coffee. E puts the mug back on the counter, sill or desk. |
 | Q, L, R, B | Adjust blinds, change the desk light, tune the radio, lie down |
 | Z / X | Dim or brighten the room in 10% steps |
@@ -60,13 +63,25 @@ On **F7**, start a bounded rule such as `watch trace >= 30 every 2s`. Use **Rout
 
 ## Life in 4B
 
-At the sink, aim at a tap handle and press **E** to adjust the hot and cold water separately. Aim at the spout or basin to start or stop the flow. Listen for water still in flight when you shut it off. At the machine, wait for the coffee to finish pouring before lifting the mug. Leave it on the counter, desk or sill to free your hands for the camera.
+At the sink, aim at a tap handle and press **E** to adjust the hot and cold water separately. Aim at the spout or the empty basin to start or stop the flow. Listen for water still in flight when you shut it off. At the machine, wait for the coffee to finish pouring before lifting the mug. Leave it on the counter, desk or sill to free your hands for the camera. To empty a cup, aim down into the basin and press **E**. Try walking away mid-pour, then run the tap over the stain.
 
-Look at the cat and press **E** to kneel. Press **E** again to offer a hand, or tap **Pet cat** on a touchscreen. Watch the ear turn and the paws shift as the cat leans into the stroke. Press again during contact to keep petting, look away to draw back, or use **F10** to stand. The cat remembers successful greetings and comes forward sooner on later visits. Reduced motion keeps the sound and a short text response.
+Try walking with a full mug, then running and stopping short. Look down at the lip and the floor. If you have time for a second cup, leave it by the window. Switch the fan on with **E** and watch the thread on its guard as the motor gains speed. Steam in the draft trails away from the cup.
+
+Look at the cat and press **E** to kneel. Press **E** again to offer a hand, or tap **Pet cat** on a touchscreen. Watch the ear turn and the paws shift as the cat leans into the stroke. When **Offer a finger** appears, press **E** and let the cat decide when to reach back. Look away to draw back or use **F10** to stand. The cat remembers successful greetings and comes forward sooner on later visits. Reduced motion keeps the sound and a short text response.
 
 Headphones make it easier to follow the movement of sound in the apartment. Turn during a knock or a message on tape and listen for the first reflections from the walls. Your breathing and sleeve stay close while each footstep sounds from the spot where it landed. The breath and fur cues combine original Sound-generated recordings with synthesized airflow and friction. If those clips are still loading, the synthesized layer plays on its own.
 
 The instant camera uses the actual view through its 5∶4 gate. The finder marks and game controls stay off the exposure. The rollers feed the sheet into your left hand and the image develops over several seconds. The wall holds six prints. The seventh replaces the oldest, so use **Y** to keep a favourite. On a touchscreen use **Menu → Camera** and **JPG**. The shots stay in this browser’s IndexedDB on this origin. The save carries only the album key. Exported campaign saves therefore omit the pictures. If browser storage is blocked, prints remain available during play.
+
+### Turn the bedroom into a cinema
+
+The little green machine on the windowsill has two lenses. Press **O** in the 3D apartment, use **E** at the machine or choose **Projector** on the touch menu. Turn toward the bed. The departure board and passing train now light the far wall. Walk through the beam, lower the blinds with **Q**, then open them again.
+
+Press **Y** and drag the image across the wall. Use **+** and **−** to fit the picture around the clock or spread it over the ceiling. Press **Y** again to lock the lens. With a free hand, stand where the sign lights the wall and hold **Space**. Add **E** and watch the shadow change. On a touchscreen use **Aim** to frame the picture and **Done** to return. Press and slide up from **Hold for shadows** for the second gesture.
+
+For a different show, hold **E** at a clear pane and draw a shape. Look across the tracks as you lift your finger. Press **F**, frame the reply and press **E** to take the shot. Once the rollers stop, press **O** to put that print in the projector. You can also load a picture from **T**. The first press of **O** with a print loaded takes you back to the live platform. The second restores the room lights.
+
+Listen as the board writes back. The height, speed and direction of each stroke shape a short phrase. Photographs labelled **RETURN SIGNAL** keep their own music. Select an older print and project it to hear that drawing again. The music stays with the print in the local album. A JPEG export contains only the picture.
 
 ## In-game gallery
 

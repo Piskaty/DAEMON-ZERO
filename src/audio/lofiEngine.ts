@@ -6,6 +6,8 @@ import {
   type LofiStyleId,
   type ScheduledStepEvent,
 } from './lofiComposer';
+import { DeskSpeakers, type DeckSpace } from './deskSpeakers';
+import { renderAmbience } from './renderAmbience';
 
 export interface LofiMusicSettings {
   enabled: boolean;
@@ -28,11 +30,15 @@ export const DEFAULT_LOFI_SETTINGS: LofiMusicSettings = {
  */
 class LofiMusicEngine {
   private ctx: AudioContext | null = null;
-  private position?: StereoPannerNode;
+  private speakers?: DeskSpeakers;
+  private space?: DeckSpace;
   private roomGain = 1;
-  place(pan: number, level: number) {
-    if (this.position && this.ctx) this.position.pan.setTargetAtTime(pan, this.ctx.currentTime, 0.11);
-    if (Math.abs(this.roomGain - level) > 0.01) {
+  place(level: number, space?: DeckSpace) {
+    if (this.space !== space) {
+      this.space = space;
+      this.speakers?.place(space);
+    }
+    if (Math.abs(this.roomGain - level) > 0.01 || (level === 0 && this.roomGain !== 0)) {
       this.roomGain = level;
       this.applyGainAndFilter();
     }
@@ -47,7 +53,8 @@ class LofiMusicEngine {
 
   private ambienceSource: AudioBufferSourceNode | null = null;
   private ambienceGain: GainNode | null = null;
-  private ambienceBuffers = new Map<string, AudioBuffer>();
+  private ambienceBuffers = new Map<string, Promise<AudioBuffer>>();
+  private ambienceVersion = 0;
   private noiseBuffer: AudioBuffer | null = null;
 
   private settings: LofiMusicSettings = { ...DEFAULT_LOFI_SETTINGS };
@@ -254,8 +261,8 @@ class LofiMusicEngine {
       masterFilter.connect(shaper);
       shaper.connect(masterGain);
       masterGain.connect(analyser);
-      this.position = ctx.createStereoPanner();
-      analyser.connect(this.position).connect(ctx.destination);
+      this.speakers = new DeskSpeakers(ctx, analyser);
+      this.speakers.place(this.space);
 
       this.masterFilter = masterFilter;
       this.masterGain = masterGain;
@@ -264,7 +271,9 @@ class LofiMusicEngine {
       this.delayWet = delayWet;
       this.analyser = analyser;
 
-      this.noiseBuffer = this.buildWhiteNoiseBuffer(ctx, 1.5);
+      // The longest hat starts up to .8 s into this buffer and lasts
+      // .11 s. Leave headroom for the final decay.
+      this.noiseBuffer = this.buildWhiteNoiseBuffer(ctx, .96);
       this.updateStyleNodes();
       this.applyGainAndFilter();
       return ctx;
@@ -292,68 +301,7 @@ class LofiMusicEngine {
     return buf;
   }
 
-  private getOrBuildAmbienceBuffer(ctx: AudioContext, kind: 'rain' | 'tape' | 'drone'): AudioBuffer {
-    const existing = this.ambienceBuffers.get(kind);
-    if (existing) return existing;
-
-    const seconds = 6;
-    const sr = ctx.sampleRate;
-    const len = Math.floor(sr * seconds);
-    const buf = ctx.createBuffer(2, len, sr);
-
-    for (let ch = 0; ch < 2; ch++) {
-      const data = buf.getChannelData(ch);
-      // Pink-ish noise filter state
-      let b0 = 0;
-      let b1 = 0;
-      let b2 = 0;
-      let prev = 0;
-
-      for (let i = 0; i < len; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.997 * b0 + white * 0.029;
-        b1 = 0.985 * b1 + white * 0.032;
-        b2 = 0.950 * b2 + white * 0.048;
-        const pink = b0 + b1 + b2 + white * 0.015;
-
-        let sample = 0;
-        if (kind === 'rain') {
-          // Soft rain bed + sparse gentle vinyl crackle pops
-          const rainSoft = prev * 0.62 + pink * 0.38;
-          prev = rainSoft;
-          const pop = Math.random() < 0.00028 ? (Math.random() * 2 - 1) * 0.42 : 0;
-          sample = rainSoft * 0.24 + pop;
-        } else if (kind === 'tape') {
-          // Warm VHS cassette hiss + rare dust ticks
-          const hiss = prev * 0.45 + pink * 0.55;
-          prev = hiss;
-          const tick = Math.random() < 0.00018 ? (Math.random() * 2 - 1) * 0.28 : 0;
-          sample = hiss * 0.16 + tick;
-        } else {
-          // Deep dark server-room / noir harmonic hum + faint static
-          const t = i / sr;
-          const hum =
-            0.09 * Math.sin(2 * Math.PI * 65.41 * t + ch * 0.4) +
-            0.05 * Math.sin(2 * Math.PI * 98.0 * t);
-          const air = prev * 0.78 + pink * 0.22;
-          prev = air;
-          sample = hum + air * 0.12;
-        }
-
-        // Seamless loop edge crossfade (first/last 200ms)
-        const fadeSamples = Math.floor(sr * 0.2);
-        let env = 1;
-        if (i < fadeSamples) env = i / fadeSamples;
-        else if (i > len - fadeSamples) env = (len - i) / fadeSamples;
-        data[i] = sample * env;
-      }
-    }
-
-    this.ambienceBuffers.set(kind, buf);
-    return buf;
-  }
-
-  private restartAmbience(): void {
+  private async restartAmbience() {
     const ctx = this.ctx;
     if (!ctx || !this.masterFilter) return;
 
@@ -368,7 +316,14 @@ class LofiMusicEngine {
     }
 
     const meta = getLofiStyleById(this.settings.style);
-    const buf = this.getOrBuildAmbienceBuffer(ctx, meta.ambience);
+    const version = ++this.ambienceVersion;
+    let pending = this.ambienceBuffers.get(meta.ambience);
+    if (!pending) {
+      pending = renderAmbience(ctx, meta.ambience);
+      this.ambienceBuffers.set(meta.ambience, pending);
+    }
+    const buf = await pending;
+    if (version !== this.ambienceVersion || !this.running || ctx !== this.ctx || ctx.state === 'closed') return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.loop = true;
@@ -406,7 +361,7 @@ class LofiMusicEngine {
       this.delayWet.gain.setTargetAtTime(wet, now, 0.08);
     }
     if (this.running) {
-      this.restartAmbience();
+      void this.restartAmbience();
     }
   }
 
@@ -443,7 +398,7 @@ class LofiMusicEngine {
 
     this.running = true;
     this.nextStepTime = ctx.currentTime + 0.08;
-    this.restartAmbience();
+    void this.restartAmbience();
     this.applyGainAndFilter();
 
     this.timerId = window.setInterval(() => {
@@ -452,6 +407,7 @@ class LofiMusicEngine {
   }
 
   private stopScheduler(): void {
+    this.ambienceVersion++;
     this.running = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
@@ -796,6 +752,10 @@ class LofiMusicEngine {
 
   dispose(): void {
     this.stopScheduler();
+    this.ambienceBuffers.clear();
+    this.ambienceGain = null;
+    this.noiseBuffer = null;
+    this.speakers = undefined;
     if (this.ctx) {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;

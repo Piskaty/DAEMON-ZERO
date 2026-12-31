@@ -49,6 +49,7 @@ export class Preparation {
         e.preventDefault();
         if (this.worker === worker) void this.fallback();
       };
+      worker.postMessage('world');
     } catch {
       void this.fallback();
     }
@@ -78,4 +79,21 @@ export class Preparation {
     this.worker = undefined;
     this.scene = undefined;
   }
+}
+
+// The production page can start the same small module while the larger
+// game and shader chunks are still on the wire. Take ownership once.
+// The elapsed label includes this lead time, even on a slow connection.
+let early = import.meta.env?.PROD && typeof Worker !== 'undefined' && typeof WebGL2RenderingContext !== 'undefined'
+  ? new Preparation() : undefined;
+
+export function claimPreparation() {
+  const scene = early ?? new Preparation();
+  early = undefined;
+  return scene;
+}
+
+export function discardPreparation() {
+  early?.dispose();
+  early = undefined;
 }

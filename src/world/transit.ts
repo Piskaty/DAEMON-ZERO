@@ -2,6 +2,8 @@ import { Mesh, M, Fx } from './mesh';
 import { type Vec, random, trackHeight } from './space';
 import { collectorOffset, platformEdge, platformHeight, railArcPoint } from './railEvents';
 import { commuters } from './commuters';
+import { benchRider } from './benchRider';
+import { ticketMachine, waitingDeck, waitingSeat } from './stationFurniture';
 
 const steel = 0x284753,
   coal = 0x141d2a,
@@ -168,22 +170,27 @@ export function eastLine(b: Mesh) {
   }
   // Soffits, runs of fluorescent tubes, route boards and the empty seats
   // on the platform. Thin shadow lines keep the canopy readable in fog.
-  for (let i = 0; i < 7; i++) {
+  for (const h of [.223, .671, 1.125])
+    b.box(0, platformHeight + h, -16.632, waitingDeck.span, .035, .044, silver, M.Steel);
+  for (let x = -16; x <= 16; x += 2)
+    b.box(x, platformHeight + .565, -16.632, .058, 1.13, .057, steel, M.Steel);
+  for (let i = -1; i < 7; i++) {
     const x = i * 4 - 10;
     b.box(x, 1.715, -13.216, 3.72, 0.083, 0.452, silver, M.Steel);
     b.box(x, 1.443, -13.063, 3.52, 0.234, 0.204, coal, M.Steel);
     b.box(x, 1.36, -12.95, 2.62, 0.079, 0.061, 0x74f4f4, M.Light);
-    b.box(x, -1.778, -13.24, 4, 0.037, 0.24, brass, M.Enamel);
+    b.box(x, platformHeight + .008, waitingDeck.front - .12, 4, .037, .24, brass, M.Enamel);
     b.box(x, -0.048, -14.85, 0.337, 3.1, 0.307, steel, M.Steel);
     for (const d of [-1, 1]) {
-      b.rod([x, 1.389, -14.85], [x + d * 0.903, 1.009, -14.85], 0.042, silver, M.Steel, 6);
+      b.rod([x, .932, -14.85], [x + d * 0.903, 1.493, -14.85], 0.042, silver, M.Steel, 6);
       b.box(x + d * 1.72, 1.6, -13.14, 0.074, 0.447, 0.174, brass, M.Steel);
+      b.box(x + d * .144, -.039, -14.685, .058, 2.832, .038, silver, M.Steel);
     }
     // Anchor the pillars in the platform, with a ceramic plinth and
     // anti-slip edging. Feed the light from the conduit over each bay.
     b.box(x, -1.69, -14.85, 0.428, 0.442, 0.404, steel, M.Steel);
     b.box(x, -1.48, -14.85, 0.452, 0.057, 0.434, brass, M.Enamel);
-    b.box(x, -1.842, -13.278, 4, 0.119, 0.205, coal, M.Steel);
+    b.box(x, -1.842, waitingDeck.front - .089, 4, .119, .205, coal, M.Steel);
     b.box(x, 1.19, -14.011, 0.125, 0.129, 1.961, steel, M.Steel);
     b.box(x, 1.274, -13.025, 0.155, 0.132, 0.148, steel, M.Steel);
     for (const dir of [-1, 1]) {
@@ -206,13 +213,12 @@ export function eastLine(b: Mesh) {
       );
       continue;
     }
-    b.box(x + 0.96, -1.405, -14.361, 1.711, 0.115, 0.412, 0x964328, M.Enamel);
-    b.box(x + 0.96, -1.164, -14.594, 1.711, 0.413, 0.094, 0x964328, M.Enamel);
-    for (const d of [0.41, 1, 1.54]) b.box(x + d, -1.659, -14.373, 0.062, 0.486, 0.362, steel, M.Steel);
+    if (i !== 4 && i !== 6) waitingSeat(b, x + .96, i === 1);
     if (i % 2 !== 0) {
-      b.box(x, 0.11, -14.161, 0.744, 1.92, 0.38, coal, M.Steel);
-      b.label([x, 0.32, -13.96], 0.666, 0.759, 'E|04', 0xfed48c, M.Sign);
-      for (let j = 0; j < 4; j++) b.box(x, -0.212 - j * 0.101, -13.96, 0.594, 0.04, 0.05, silver);
+      // Route plate and speaker grille bolted to the pillar.
+      b.box(x, .203, -14.631, .564, 1.306, .172, coal, M.Steel);
+      b.label([x, .36, -14.536], .516, .869, 'E|04', 0xfed48c, M.Sign);
+      for (let j = 0; j < 5; j++) b.box(x, -.149 - j * .055, -14.539, .414, .018, .029, silver, M.Steel);
     }
   }
   // Louvered housings, the dead perimeter of the LED board and the two
@@ -228,12 +234,8 @@ export function eastLine(b: Mesh) {
     b.box(x, -0.42, -13.719, 0.398, 0.76, 0.147, coal, M.Steel);
     b.label([x, -0.42, -13.637], 0.342, 0.631, '04|↓', 0xfab350, M.Sign);
   }
-  b.box(6.874, -0.674, -14.551, 1.101, 2.442, 0.651, 0x77352d, M.Enamel);
-  b.box(6.874, -0.413, -14.202, 0.944, 1.456, 0.061, coal, M.Steel);
-  b.label([6.874, 0.198, -14.16], 0.803, 0.169, 'TICKETS   /   24', 0xffc991, M.Sign);
-  for (let i = 0; i < 3; i++)
-    b.box(6.87, -0.307 - i * 0.083, -14.152, 0.627, 0.019, 0.015, 0x97e4dd, M.Light);
-  b.box(6.87, -0.981, -14.134, 0.571, 0.116, 0.13, silver, M.Steel);
+  ticketMachine(b);
+  benchRider(b);
   // Condenser boxes, vertical risers and patched balconies on the tenements.
   b.fx = Fx.Home;
   for (const [x, z, height] of [
@@ -283,7 +285,7 @@ export function carriage(b: Mesh, x: number, i: number) {
   for (const y of [-2.143, -2.032, -1.53, -0.351]) {
     b.box(x, y, -10.37, 7.53, 0.042, 0.03, silver, M.Steel);
   }
-  b.label([x, -1.52, -10.321], 0.613, 0.199, '04   /   E', 0xededcf);
+  if (i === 0 || i === 3) b.label([x, -1.482, -10.321], 0.486, 0.148, '04   /   E', 0xededcf);
   for (const j of [-3, -1, 0, 1, 3]) {
     b.box(x + j, -0.622, -10.316, 0.806, 0.026, 0.043, coal);
     b.box(x + j + 0.28, -0.85, -10.314, 0.024, 0.748, 0.038, steel);

@@ -4,6 +4,7 @@ import { Preparation } from '../world/prepare';
 class MockWorker {
   static current: MockWorker;
   onmessage?: (event: { data: null }) => void;
+  postMessage = vi.fn();
   terminate = vi.fn();
   constructor() { MockWorker.current = this; }
 }
@@ -22,6 +23,7 @@ describe('4B scene startup', () => {
   it('lets the shader queue start on acknowledgement, independently of mesh completion', () => {
     const prep = new Preparation();
     const worker = MockWorker.current;
+    expect(worker.postMessage).toHaveBeenCalledWith('world');
     expect(prep.mayCompile).toBe(false);
     worker.onmessage!({ data: null });
     expect(prep.mayCompile).toBe(true);

@@ -265,6 +265,9 @@ export function coffee(s: Flat, at: Place, stamp: string) {
     if (s.cup !== 'counter') return 'The mug is on the ' + s.cup + '.';
     s.poured = s.time;
     s.sips = 4;
+    s.drawn = 1;
+    s.shortfall = 0;
+    s.windChill = 0;
     s.cold = false;
     return 'Coffee   /   ' + s.stamp;
   }
@@ -282,7 +285,7 @@ export function sip(s: Flat) {
   if (s.cup !== 'hand') return 'Pick up the mug first.';
   if (!s.sips) return 'Just grounds.';
   s.sips--;
-  return s.cold || s.time - s.poured > 110
+  return s.cold || s.time - s.poured + s.windChill > 110
     ? 'Stone cold.'
     : s.sips
       ? 'Hot coffee. The rain gets louder between trains.'

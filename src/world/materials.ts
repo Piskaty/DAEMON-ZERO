@@ -3,6 +3,7 @@ import { random, clamp } from './space';
 import { detailMaps, tileBytes } from './detailMaps';
 import { tileSize, layers, Tile } from './mesh';
 import { bakePlatformBeam } from './platformBeam';
+import { patina } from './patina';
 
 // Make periodic height fields once, then store the two slopes, colour
 // variation and roughness in one mipmapped RGBA layer per material.
@@ -123,7 +124,8 @@ export function makeMaterials(contacts?: Uint8Array) {
   // Red is a bilinear field in the fog and part of the unfiltered RGB
   // cell parameters in the rain. Alpha carries the canopy irradiance.
   const storm = random(0x71a1);
-  for (let i = Tile.Weather * tileBytes; i < bytes.length; i++) bytes[i] = storm() * 255;
+  for (let i = Tile.Weather * tileBytes; i < (Tile.Weather + 1) * tileBytes; i++) bytes[i] = storm() * 255;
   bakePlatformBeam(bytes);
+  patina(bytes.subarray(Tile.Patina * tileBytes, (Tile.Patina + 1) * tileBytes));
   return new Uint8Array(bytes.buffer);
 }

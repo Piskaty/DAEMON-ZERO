@@ -14,6 +14,7 @@ export type TerminalSoundCue =
 class TerminalSoundEngine {
   readonly dialogue = new Dialogue(() => this.muted ? null : this.ensureContext());
   roomKnock?: () => boolean;
+  roomPing?: (voice: GainNode) => (() => void) | undefined;
   private ctx: AudioContext | null = null;
   private buffers = new Map<TerminalSoundCue, AudioBuffer>();
   private muted = false;
@@ -251,7 +252,9 @@ class TerminalSoundEngine {
       }
 
       src.connect(gain);
-      gain.connect(ctx.destination);
+      const detach = cue === 'comms_ping' && this.roomPing?.(gain);
+      if (detach) src.onended = () => { detach(); gain.disconnect(); };
+      else gain.connect(ctx.destination);
       src.start();
     } catch {
       // Ignore audio autoplay/scheduler blocks safely

@@ -1,4 +1,5 @@
 import { Walk } from '../world/walk';
+import { discardPreparation } from '../world/prepare';
 import { tubeSize } from '../world/space';
 import { NightCanvas } from './nightCanvas';
 import { sharedTsEngine } from '../langs/tsEngine';
@@ -165,6 +166,7 @@ export class TuiCompositor {
     this.renderer.attach(this.stageEl, this.metrics, this.game.activeTheme, this.game.renderMode);
 
     if (this.renderer.gridGL) this.world.prepare();
+    else discardPreparation();
     this.detachInput = this.input.attach();
     this.touch.attach();
     this.detachPointer = this.attachPointerListeners();

@@ -3,12 +3,15 @@ import { blinds, nextRandomSeed, range, type Vec4 } from './space';
 
 // One source of truth for the shader declarations and float offsets. vec3
 // members are followed by 16-byte aligned members, never by scalar tails.
-const vectors = ['cameraEye', 'cameraLook', 'cameraRight', 'cameraUp', 'lamp', 'tube', 'mug', 'clearSpot', 'ringPos', 'otherRing', 'elbow', 'lag'] as const;
+const vectors = ['cameraEye', 'cameraLook', 'cameraRight', 'cameraUp', 'lamp', 'tube', 'mug', 'clearSpot', 'ringPos', 'otherRing', 'elbow'] as const;
 const quads = [
+  'lag', // xyz travel of the drink and steam, w free-surface intercept when tipping
   'mechanism', 'power', 'weather', 'displayTime', 'headsetPose', 'tubeInk',
   'catPose', 'catTurn', 'catAim', 'catRig', 'catMuscle', 'catTouch', 'storm', 'blindPose',
   'windowTint', 'taskLight', 'paneSource', 'coffee', 'plumbing', 'finder', 'rollers',
-  'paneHand', 'relayImage',
+  'paneHand', 'relayImage', 'projector', 'catReach', 'catOffer', 'ventilator',
+  'bodyBase', 'bodyGait', 'soleLeft', 'soleRight', 'spillStart', 'spillEnd', 'potTravel',
+  'lanternTiltXY', 'lanternPitch', 'beamWrist', 'beamGesture', 'mugDrain', 'basinWash',
 ] as const;
 const pairs = ['lens', 'view', 'tubeRect', 'tubeRaster'] as const;
 const scalars = [

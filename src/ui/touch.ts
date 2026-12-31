@@ -38,7 +38,7 @@ type Contact = {
 export class TouchContacts {
   private contacts = new Map<number, Contact>();
   get pressed() {
-    return Array.from(this.contacts.values()).flatMap((c) => (c.key && !c.moved ? [c.key] : []));
+    return Array.from(this.contacts.values()).flatMap((c) => (c.key && (!c.moved || c.key === '@shadow') ? [c.key] : []));
   }
   begin(id: number, x: number, y: number, deck: Deck, world: boolean) {
     const key = buttonAt(deck, x, y);
@@ -49,7 +49,10 @@ export class TouchContacts {
     else if (stick && Math.hypot(x - stick.x, y - stick.y) < stick.radius * 1.35) role = 'stick';
     else if (deck.look) role = 'look';
     else role = world ? 'ignore' : 'screen';
-    if ([...this.contacts.values()].some((t) => t.role === role)) role = 'ignore';
+    const owners = [...this.contacts.values()];
+    // One exception to single-button ownership. While a finger sets the
+    // shape of a shadow, a second finger can raise the instant camera.
+    if (owners.some(t => t.role === role && !(t.key === '@shadow' && key === 'f'))) role = 'ignore';
     const contact: Contact = {
       role,
       key: role === 'button' ? key : undefined,
@@ -173,6 +176,7 @@ export class TouchController {
   }
   private reset = () => {
     this.world.touchPane(false);
+    this.world.touchShadow();
     this.contacts.clear();
     this.stick();
     this.scroll = 0;
@@ -195,6 +199,7 @@ export class TouchController {
       y = e.clientY - this.top;
     const t = this.contacts.begin(e.pointerId, x, y, this.deck, this.world.active);
     if (t.key === 'e') t.drawing = this.world.touchPane(true);
+    if (t.key === '@shadow') this.world.touchShadow(0);
     if (t.role === 'screen') this.scroll = 0;
     if (t.role === 'stick') this.updateStick(x, y);
   };
@@ -209,7 +214,8 @@ export class TouchController {
     const delta = this.contacts.move(e.pointerId, x, y);
     if (!delta) return;
     const { t, dx, dy } = delta;
-    if (t.role === 'stick') this.updateStick(x, y);
+    if (t.key === '@shadow') this.world.touchShadow(t.startY - y);
+    else if (t.role === 'stick') this.updateStick(x, y);
     else if (t.moved && (t.role === 'look' || t.drawing)) {
       const m = this.metrics();
       this.world.swipe(dx, dy, Math.min(m.viewportW, m.viewportH));
@@ -244,11 +250,13 @@ export class TouchController {
   private cancel = (e: PointerEvent) => {
     const t = this.contacts.end(e.pointerId);
     if (t?.drawing) this.world.touchPane(false);
+    if (t?.key === '@shadow') this.world.touchShadow();
     if (t?.role === 'stick') this.stick();
   };
   private up = (e: PointerEvent) => {
     const t = this.contacts.end(e.pointerId);
     if (!t) return;
+    if (t.key === '@shadow') return this.world.touchShadow();
     if (t.drawing) {
       this.world.touchPane(false);
       return;
@@ -370,6 +378,7 @@ export class TouchController {
       ? [
           state!.paused,
           state!.camera,
+          state!.projecting,
           state!.panel,
           state!.direction,
           state!.seated,

@@ -349,23 +349,28 @@ function rail(b: Mesh) {
     b.rod([x, 1.568, 0.098], [x, 1.568, 0.109], 0.018, 0x484138, M.Steel, 7);
   }
   b.rod([-0.633, 1.568, 0.089], [0.694, 1.568, 0.089], 0.011, brass, M.Steel, 12);
-  for (const [j, x] of [-0.493, -0.348, -0.234, 0.077, 0.502].entries()) {
+  for (const [j, x] of [-0.514, -0.351, -0.248, 0.109, 0.502].entries()) {
     b.wire([[x, 1.553, 0.075], [x, 1.577, 0.074], [x, 1.585, 0.087],
       [x, 1.581, 0.101], [x, 1.531, 0.107], [x, 1.519, 0.119],
       [x, 1.525, 0.134], [x, 1.54, 0.135]], 0.0032, steel, M.Steel, 6);
     if (j === 3) continue;
-    const y = [1.291, 1.258, 1.298, 0, 1.289][j]!;
+    // The thin hooks leave a little yaw free around the pin. Keep the
+    // pivot fixed in galley coordinates as the utensil turns.
+    const turn = [.283, -.391, .382, 0, -.307][j]!;
+    const sn = Math.sin(turn), cs = Math.cos(turn);
+    b.at([-4 + .121 * (1 - cs) - x * sn, 0, x * (cs - 1) - .121 * sn], -Math.PI / 2 + turn);
+    const y = [1.288, 1.242, 1.313, 0, 1.289][j]!;
     b.lathe([x, 1.399, 0.121], [x, 1.537, 0.121],
       [[0, 0.009], [0.12, 0.013], [0.64, 0.011], [0.85, 0.014], [1, 0.009], [1, 0]],
-      j === 4 ? 0x37534b : walnut, j === 4 ? M.Enamel : M.Wood, 10);
+      [0x653519, walnut, 0x5a3822, 0, 0x37534b][j]!, j === 4 ? M.Enamel : M.Wood, 14);
     b.rod([x, 1.398, 0.121], [x, 1.417, 0.121], 0.013, brass, M.Steel, 10);
     b.rod([x, 1.522, 0.134], [x, 1.522, 0.136], 0.005, brass, M.Steel, 8);
-    b.rod([x, y + 0.027, 0.121], [x, 1.404, 0.121], 0.005, steel, M.Steel, 7);
+    b.rod([x, y + (j === 0 ? .054 : .027), 0.121], [x, 1.404, 0.121], 0.005, steel, M.Steel, 8);
     if (j === 0) {
       // Rolled rim and polished inside of the soup ladle.
       b.lathe([x, y, 0.072], [x, y, 0.148],
         [[0, 0], [0.16, 0.028], [0.37, 0.043], [0.82, 0.055], [1, 0.056],
-          [1, 0.052], [0.76, 0.051], [0.4, 0.039], [0.09, 0]], steel, M.Steel, 24);
+          [1, 0.052], [0.76, 0.051], [0.4, 0.039], [0.09, 0]], steel, M.Steel, 40);
     } else if (j === 1) {
       for (const dir of [-1, 1]) b.box(x, y + dir * 0.044, 0.121, 0.078, 0.018, 0.008, walnut, M.Wood, 0.002);
       for (let k = 0; k < 4; k++)
@@ -389,6 +394,7 @@ function rail(b: Mesh) {
         b.wire(loop, 0.0016, steel, M.Steel, 4);
       }
     }
+    b.at([-4, 0, 0], -Math.PI / 2);
   }
 }
 

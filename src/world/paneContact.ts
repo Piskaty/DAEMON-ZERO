@@ -51,6 +51,7 @@ export class PaneContact {
   get active() { return this.began >= 0; }
   get drawing() { return this.traced && this.active && this.lift === Infinity; }
   get responding() { return this.signal[0] > .1; }
+  get replySeconds() { return this.duration; }
   get travelLength() { return this.travel; }
 
   reset() {
@@ -96,13 +97,13 @@ export class PaneContact {
     this.answerSound = false;
     if (!Number.isFinite(this.reply)) return;
     const age = now - this.reply, settle = age - this.duration;
-    if (!powered || settle >= 6.05) {
+    if (!powered || settle >= 8.5) {
       this.reply = Infinity;
       this.signal.fill(0);
       return;
     }
     this.answerSound = age >= 0 && this.elapsed < this.reply;
-    this.signal[0] = range(age, 0, still ? .49 : .19) * (1 - range(settle, 5.26, 6.05));
+    this.signal[0] = range(age, 0, still ? .49 : .19) * (1 - range(settle, 7.98, 8.5));
     this.signal[1] = still ? 1 : clamp((age - .25) / this.duration);
     this.signal[2] = Math.max(0, age);
     this.signal[3] = range(settle, .48, .98);

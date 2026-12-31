@@ -79,6 +79,7 @@ export function bakeVolume(data: ArrayLike<number>, end: number, bounce?: Uint8A
       fx === Fx.Blanket ||
       (fx >= Fx.InstantCamera && fx <= Fx.TapCold) ||
       (fx >= Fx.InstantPrint && fx <= Fx.PrintCuff) ||
+      (fx >= Fx.TrouserLeft && fx <= Fx.RestCuff) ||
       material === M.Shadow ||
       material === M.Steam ||
       material === M.Glass ||

@@ -11,6 +11,8 @@ const subjects: Record<string, string> = {
   maker: 'LAST POT', window: 'METRO EAST', blinds: 'EAST LINE', rest: 'AFTER HOURS',
   service: '04   /   UNSCHEDULED', station: 'METRO EAST', train: 'EAST LINE   /   04',
   reply: '4B   /   RETURN SIGNAL',
+  projector: 'THE LIGHT HOUSE',
+  shadow: '4B   /   SHADOW PLAY',
   phone: 'ON HOLD', drawer: 'THE ARCHIVE', feed: 'LIVE FEED', lamp: 'WORK LIGHT',
 };
 export type CameraMode = 'away' | 'aim' | 'develop' | 'album';
@@ -29,6 +31,7 @@ export class Photography {
   private settled = false;
   private request = false;
   private calm = false;
+  private withdrawal = -1;
   failed = false;
   get active() { return this.mode !== 'away'; }
   get aiming() { return this.mode === 'aim' && this.raise === 1; }
@@ -36,6 +39,7 @@ export class Photography {
   get gallery() { return this.mode === 'album'; }
   get shutter() { return this.request && this.aiming; }
   get winding() { return this.mode === 'develop' && this.age < 1.94; }
+  get sending() { return this.withdrawal >= 0; }
   get image() { return this.mode === 'develop' || this.gallery ? this.album.frames[this.selected]?.image : undefined; }
   get mm() { return lenses[this.lens]!; }
   get sensitivity() { return this.composing ? Math.min(1, 38 / this.focal) : 1; }
@@ -45,11 +49,18 @@ export class Photography {
     void this.album.restore(s.album);
   }
   stow() {
+    this.withdrawal = -1;
     this.mode = 'away';
     this.filed = false;
     this.raise = 0;
     this.age = 0;
     this.returning = this.request = this.failed = this.settled = false;
+  }
+  // Keep the original in hand while the projector picks up a copy.
+  // Lower it into the album on the same beat as the gate latching.
+  send() {
+    if (this.calm || !this.image || this.winding) return this.stow();
+    this.withdrawal = 0;
   }
   aim() {
     this.filed = false;
@@ -87,11 +98,11 @@ export class Photography {
 
   // Draw only the scene on the shutter frame. The camera never reads a
   // pixel from the desktop, the microphone or a DOM overlay.
-  expose(source: HTMLCanvasElement, s: Flat, stamp: string, hit: string) {
+  expose(source: HTMLCanvasElement, s: Flat, stamp: string, hit: string, chime?: string) {
     if (!this.shutter) return;
     this.request = false;
     try {
-      this.album.expose(s, source, stamp, subjects[hit] ?? 'APARTMENT 4B');
+      this.album.expose(s, source, stamp, subjects[hit] ?? 'APARTMENT 4B', hit === 'service', hit === 'reply' ? chime : undefined);
       this.selected = this.album.count - 1;
       this.mode = 'develop';
       this.age = 0;
@@ -100,6 +111,7 @@ export class Photography {
 
   advance(dt: number, calm: boolean) {
     if (!this.active) return;
+    if (this.sending && ((this.withdrawal += dt) >= .374 || calm)) return this.stow();
     this.calm = calm;
     this.age += dt;
     this.focal = mix(this.focal, this.mm, calm ? 1 : 1 - Math.exp(-dt * 22));
@@ -121,7 +133,8 @@ export class Photography {
     // Off the table, at the eye (inside the finder), or looking at a loose print.
     data[k] = !this.active || gallery && !this.returning ? 0 : this.raise > .88 ? 2 : 1;
     data[k + 1] = this.raise;
-    data[k + 2] = this.composing && !this.calm && !this.settled ? 1 - range(age, 0, .224) : 0;
+    data[k + 2] = this.sending ? -range(this.withdrawal, .016, .374) :
+      this.composing && !this.calm && !this.settled ? 1 - range(age, 0, .224) : 0;
     data[k + 3] = ejecting || gallery ? this.selected + 1 : 0;
     data[r] = gallery || ejecting && this.calm ? 1 : ejecting ? clamp((age - .29) / 1.58) : 0;
     data[r + 1] = this.calm || gallery ? 1 : ejecting ? range(age, 1.86, 2.67) : 0;
@@ -130,6 +143,7 @@ export class Photography {
   }
 
   get title() {
+    if (this.sending) return 'IRIS   /   Receiving print';
     if (this.failed) return 'Exposure failed. Try another frame.';
     if (this.filed && this.mode === 'develop' && !this.winding) return 'Metro East   /   Photo filed on F6';
     if (this.album.temporary) return 'Prints available in this tab only';
@@ -138,11 +152,12 @@ export class Photography {
     return '';
   }
   get hint() {
+    if (this.sending) return '';
     if (this.composing)
       return 'E   Shutter     + / −   Lens' + (this.album.count ? '     T   Prints' : '') + '     F   Put away';
     if (this.winding) return 'F   Put away';
-    if (this.gallery) return (this.album.count > 1 ? '← / →   Browse     ' : '') + 'Y   Save JPG     E   Back';
-    return 'E   Next shot     Y   Save JPG     F   Put away';
+    if (this.gallery) return (this.album.count > 1 ? '← / →   Browse     ' : '') + 'O   Project     Y   Save JPG     E   Back';
+    return 'E   Next shot     O   Project     Y   Save JPG     F   Put away';
   }
   get hudKey() {
     return this.active ? this.mode + this.aiming + this.mm + this.album.revision + this.selected +

@@ -1,9 +1,10 @@
 import { frameBlock } from './frameUniforms';
 import { Fx } from './mesh';
+import { basinJet } from './mugDrain';
 import { probeLighting } from './probe';
 import { basin, dripSpeed, dripTime, exitSpeed, gravity, litresPerMinute, outlet, parcels, strike, travelTime, waste } from './sink';
 import { clamp, type Vec } from './space';
-import type { Rect, WindowProjection } from './visibility';
+import type { Rect, Sector, WindowProjection } from './visibility';
 
 // Rotate about the two physical cartridges in the main, reflected and
 // shadow cameras. Off points outboard, open points towards the player.
@@ -20,13 +21,16 @@ export const tapPose = (depthOnly: boolean) => `
 // Only the water needs transmission. Bound the entire wet patch including
 // the air above it and pad for the displacement at the rim of the stream.
 export const sinkBox = [-3.759, .775, -.514, -3.461, 1.215, -.163] as const;
-export function sinkRect(out: Rect, basis: WindowProjection, eye: Vec, focal: number, w: number, h: number) {
+export const potBox: Sector = [-3.698, .967, .713, -3.406, 1.195, 1.025];
+export const raisedPotBox: Sector = [-3.71, .941, .194, -3.09, 1.653, 1.052];
+export function sinkRect(out: Rect, basis: WindowProjection, eye: Vec, focal: number, w: number, h: number,
+  box: Sector = sinkBox) {
   const { look, right, up } = basis;
   let left = w, bottom = h, end = 0, top = 0;
   for (let i = 0; i < 8; i++) {
-    const x = sinkBox[i & 1 ? 3 : 0] - eye[0];
-    const y = sinkBox[i & 2 ? 4 : 1] - eye[1];
-    const z = sinkBox[i & 4 ? 5 : 2] - eye[2];
+    const x = box[i & 1 ? 3 : 0] - eye[0];
+    const y = box[i & 2 ? 4 : 1] - eye[1];
+    const z = box[i & 4 ? 5 : 2] - eye[2];
     const k = .5 * focal * h / Math.max(.03, x * look[0] + y * look[1] + z * look[2]);
     const u = w * .5 + k * (x * right[0] + z * right[2]);
     const v = h * .5 + k * (x * up[0] + y * up[1] + z * up[2]);
@@ -46,6 +50,8 @@ const sides = 10, spray = 61;
 const jet = (parcels - 1) * sides;
 // Floor, three steam wisps, column, pendulous drop, secondary beads.
 export const sinkVertices = (4 + jet + 1 + spray) * 6;
+const ribbons = 25, around = 12, flecks = 34;
+export const basinVertices = sinkVertices + 6 * (ribbons * around + flecks);
 const common = `
 precision highp float;
 precision highp int;
@@ -78,18 +84,68 @@ void main(){
  gl_Position=vec4(0.,0.,2.,1.);
  N=vec3(0.,1.,0.);opacity=1.;
  float t=time*(1.-calm);
- if(i==0){
-   if(plumbing.z<=0.)return;
+ if(i>=${sinkVertices / 6}){
+   int k=i-${sinkVertices / 6};
+   if(k<${ribbons * around}){
+     // Ballistic parcels retain their launch time. On a sudden stop the
+     // trailing lip of the stream separates and lands after the wrist turns.
+     if(mugDrain.y<0.)return;
+     surface=4;
+     const vec3 lip=vec3(${basinJet.lip.join(',')});
+     const float duration=${basinJet.flight},vy=${basinJet.launch},vx=${basinJet.horizontal};
+     float end=min(mugDrain.y,duration);
+     float start=max(0.,mugDrain.y-mugDrain.z);
+     float v=(float(k/${around})+corner.y)/${ribbons}.;
+     float age=mix(start,end,v);
+     float emitted=mugDrain.y-age;
+     float tail=mugDrain.z<basinWash.w-.001?.023:${basinJet.tail};
+     float flow=smoothstep(.0,${basinJet.rise},emitted)*
+       (1.-smoothstep(mugDrain.z-tail,mugDrain.z,emitted));
+     vec2 travel=normalize(hit.xz-lip.xz);
+     vec3 axis=vec3(travel.x*vx,-vy-g*age,travel.y*vx);
+     float speed=length(axis);
+     vec3 side=vec3(travel.y,0.,-travel.x);
+     vec3 up=cross(axis/speed,side);
+     float a=6.2831853*(float(k%${around})+corner.x)/${around}.;
+     float ripple=sin(79.*emitted-2.1*age)*cos(3.*a);
+     float r=sqrt(max(0.,flow*mugDrain.w)/(3.141593*speed))*(1.+.037*ripple);
+     float breadth=1.+.63*exp(-17.*age);
+     vec3 center=lip+vec3(travel.x*vx*age,-age*(vy+.5*g*age),travel.y*vx*age);
+     center+=side*(.014*age*sin(emitted*62.));
+     P=center+r*(cos(a)*side*breadth+sin(a)*up/breadth);
+     N=normalize(cos(a)*side/breadth+sin(a)*up*breadth);
+     uv=vec2(a,emitted);
+     opacity=smoothstep(.001,.12,flow);
+   }else{
+     if(calm>.5||basinWash.z<=.003)return;
+     surface=5;
+     float f=float(k-${ribbons * around});
+     float cycle=t*(3.92+1.84*hash(vec2(f,14.)))+hash(vec2(31.,f));
+     vec2 key=vec2(f,floor(cycle));
+     float a=6.2831853*hash(key);
+     float height=hash(key+18.);
+     float age=fract(cycle)*.183;
+     float vy=.23+.58*height+.19*plumbing.w;
+     float h=age*(vy-.5*g*age);
+     if(h<0.||age>basinWash.y)return;
+     vec3 d=vec3(cos(a),0.,sin(a));
+     vec3 center=hit+d*(.006+age*(.13+.39*hash(key+21.)))+vec3(0.,h+.002,0.);
+     vec2 radius=vec2(.0016,.0023)+.0018*hash(key+35.);
+     P=center+(cameraRight*uv.x*radius.x+cameraUp*uv.y*radius.y)*sqrt(basinWash.z);
+     opacity=basinWash.z;
+   }
+ }else if(i==0){
+   if(max(plumbing.z,basinWash.x)<=0.)return;
    surface=0;
    P=hit+vec3(uv.x*.128,0.,uv.y*.161);
    P.y+=.0013-uv.y*.161*${basin.slope};
  }else if(i<=3){
-   if(calm>.5||runoffState.z<.47||plumbing.w<.04)return;
+   if(calm>.5||((runoffState.z<.47||plumbing.w<.04)&&heat*basinWash.z<.08))return;
    surface=1;
    float s=float(i),h=corner.y;
    float side=sin(s*4.37+t*1.14+h*.71)*(.028+h*.041);
    P=hit+cameraRight*(side+uv.x*(.038+h*.063))+vec3(.01,.024+h*.32,0.);
-   opacity=smoothstep(.47,1.,runoffState.z)*plumbing.w;
+   opacity=max(smoothstep(.47,1.,runoffState.z)*plumbing.w,.81*heat*basinWash.z);
    N.x=s;
  }else if(i<${4 + jet}){
    surface=2;
@@ -189,11 +245,13 @@ void main(){
  }
  vec3 n;
  float alpha,spread,scatter,glint=0.,body=1.;
+ float coffeeInk=0.,dry=0.;
  if(surface==0){
    vec2 p=P.xz-hit.xz;
    float r=length(p),w=length(P.xz-drain.xz);
-   float load=plumbing.w;
-   float film=plumbing.z;
+   float load=max(plumbing.w,basinWash.z);
+   float wetCoffee=basinWash.x*(1.-smoothstep(.4,4.2,basinWash.y));
+   float film=max(plumbing.z,wetCoffee);
    vec2 radial=p/max(.0001,r);
    float width=max(.0006,fwidth(r));
    float downhill=smoothstep(.04,.98,dot(radial,normalize(drain.xz-hit.xz)));
@@ -201,7 +259,7 @@ void main(){
    float thickness=smoothstep(-width-.003,width+.003,edge-r);
    float path=abs(p.x-${(basin.drainZ - basin.z) / (basin.x - basin.drainX)}*p.y+.004*sin(p.y*70.+t*7.)*load);
    float channel=(1.-smoothstep(.013,.034,path))*smoothstep(.021,.071,p.y)*(1.-smoothstep(.11,.14,p.y));
-   channel*=smoothstep(.04,.51,runoffState.w);
+   channel*=max(smoothstep(.04,.51,runoffState.w),wetCoffee*smoothstep(.06,.28,basinWash.y));
    thickness=max(thickness,channel);
    // Isolated beads beyond the advancing front retain a small lens.
    vec2 cells=p*74.;
@@ -211,6 +269,40 @@ void main(){
    float bead=(1.-smoothstep(size,size+.072,length(delta)))*smoothstep(.58,.93,hash(tile+11.));
    bead*=1.-thickness;
    float cover=max(thickness,bead)*smoothstep(.036,.041,w)*smoothstep(.002,.16,film);
+   float froth=0.,draw=0.,bank=0.;
+   if(basinWash.x>.001){
+     float age=basinWash.y;
+     dry=smoothstep(1.24,5.8,age)*(1.-plumbing.z);
+     // Carry the coloured front downhill. Its inertia draws the sheet
+     // into a narrower stream at the strainer, leaving a broken tide mark.
+     vec2 axis=normalize(drain.xz-hit.xz);
+     float along=dot(axis,p),across=dot(vec2(axis.y,-axis.x),p);
+     float front=smoothstep(.0,.183,age);
+     float swirl=noise(p*49.-axis*t*7.);
+     float stone=noise(p*117.);
+     float drift=.005*sin(77.*along-9.*t)*load+.009*(stone-.5);
+     float flowLine=abs(across+drift);
+     float extent=.047-.021*smoothstep(.045,.127,along)+.005*swirl*load;
+     float stream=smoothstep(.012,.065,along)*(1.-smoothstep(.123,.14,along))*
+       smoothstep(along-.018,along+.014,age*.39);
+     draw=(1.-smoothstep(extent-.013,extent,flowLine))*stream;
+     bank=stream*exp(-sq((flowLine-extent+.004)/(.003+width)));
+     float radius=(.058+.016*noise(p*44.)+.009*stone+.018*downhill+.01*(swirl-.5)*load)*front;
+     float tide=exp(-sq((r-radius)/(.0017+width)))*(1.-draw);
+     float inner=1.-smoothstep(radius-.008,radius+.003,r);
+     // Clear the middle first when the tap is running. Air entrained
+     // over the drop collects along the downstream edge of the jump.
+     float wash=smoothstep(.015,.72,plumbing.w);
+     float washed=wash*(1.-smoothstep(.015,.077,r+drift));
+     float pigment=max(inner*(.46+.47*swirl),draw*(.78+.22*swirl));
+     float residue=max(tide*(.28+stone),max(inner*.13,draw*.31+bank*.26));
+     float tint=mix(max(pigment,tide),residue,dry);
+     coffeeInk=clamp(basinWash.x*(1.29*tint+bead)*(1.-washed*.83),0.,1.);
+     froth=draw*load*smoothstep(.51,.89,noise(p*281.-axis*t*37.))*(.48+.38*wash);
+     cover=max(cover,coffeeInk*smoothstep(.034,.039,w));
+     draw*=1.-dry;
+     bank*=(1.-dry)*basinWash.x;
+   }
    if(cover<.002)discard;
    // A narrow jump surrounds the thin fast sheet. Capillary waves
    // propagate outwards beyond it, interrupted by the waste channel.
@@ -223,18 +315,19 @@ void main(){
    float ring=r-.25*pulse;
    float ripple=sin(ring*590.)*exp(-sq(ring/.016)-pulse*5.)*smoothstep(.0,.027,pulse);
    float lip=exp(-sq((r-edge)/(.0014+width)))*(1.-channel);
-   float slope=(ridge*.41+waves*.123+jitter*.23+flow*.14)*load+.52*ripple-.33*lip;
+   float slope=(ridge*.41+waves*.123+jitter*.23+flow*.14)*load*(1.-.77*draw)+.52*ripple-.33*lip+.23*bank;
    vec2 bend=radial*slope+vec2(-.049,0.)*channel+delta*bead*3.4;
    n=normalize(vec3(bend.x,1.,bend.y));
    float bubbles=noise(p*278.+t*7.);
    float foam=(1.-smoothstep(.009,.024+.012*jitter,r))*load*(.27+.78*bubbles);
    foam+=ridge*load*(.14+.24*max(0.,flow))*bubbles;
+   foam+=froth;
    alpha=cover*(.48+.38*abs(slope)+foam*.36+.19*bead);
    body=.782+.067*waves*load-.091*lip;
    glint=.14*bead+.29*lip+.26*ridge*load+.076*abs(waves)*load+.39*abs(ripple);
    scatter=foam;
    spread=3.;
- }else if(surface==2){
+ }else if(surface==2||surface==4){
    if(dot(N,v)<=0.||opacity<.005)discard;
    vec2 grain=vec2(uv.x*3.5,(uv.y-t)*147.);
    float bubbles=noise(grain);
@@ -245,6 +338,11 @@ void main(){
    alpha=opacity*(.71+.19*scatter);
    glint=.22*smoothstep(.62,.95,fleck)+.17*edge;
    spread=clamp(.0043*view.y/length(cameraEye-P),1.,12.);
+   if(surface==4){
+     coffeeInk=.96-.46*plumbing.w*(1.-smoothstep(.0,.037,P.y-hit.y));
+     alpha=opacity*.99;
+     glint*=.54;
+   }
  }else{
    float r=dot(uv,uv);
    if(r>1.)discard;
@@ -254,6 +352,7 @@ void main(){
    glint=.68*smoothstep(.04,.67,uv.y)+.41*r;
    alpha=.97*(1.-smoothstep(.7,1.,r));
    spread=3.6;
+   if(surface==5)coffeeInk=.92-.37*plumbing.w;
  }
  vec3 refl=reflect(-v,n);
  float fresnel=.021+.979*pow(1.-clamp(dot(v,n),0.,1.),5.);
@@ -265,6 +364,13 @@ void main(){
  vec3 base=transmit?textureLod(backdrop,(gl_FragCoord.xy-offset*spread)/view,0.).rgb:image;
  vec3 milk=lampOn*vec3(.872,.812,.719)+ambient*.78+vec3(.032);
  vec3 color=mix(base*body,milk,clamp(scatter,0.,1.));
+ if(coffeeInk>0.){
+   vec3 roast=vec3(.183,.066,.028)*(.37+lampOn)+ambient*.31;
+   vec3 foam=vec3(.83,.58,.326)*(.27+.67*lampOn)+.39*ambient;
+   float froth=surface==0?scatter*.64:.082*scatter;
+   color=mix(color,mix(roast,foam,clamp(froth,0.,1.)),coffeeInk);
+   if(surface==0)alpha=max(alpha*(1.-.52*dry),coffeeInk*(.93-.54*dry));
+ }
  color=mix(color,image,.22+.74*fresnel)+strip*key*.76;
  vec3 rimLight=key*.65+ambient;
  color+=rimLight*glint;

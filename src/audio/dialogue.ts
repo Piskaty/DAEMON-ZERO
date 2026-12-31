@@ -15,7 +15,7 @@ export class Dialogue {
   private generation = 0;
   private queue: { channel: Channel; key: string }[] = [];
   private busy = false;
-  private current?: { source: AudioBufferSourceNode; gain: GainNode; since: number };
+  private current?: { source: AudioBufferSourceNode; gain: GainNode; since: number; channel: Channel };
   private foreground = '';
   // The apartment can attach a moving spatial voice to the same context.
   // Desktop and the illustrated fallback continue to use dry masters.
@@ -30,6 +30,22 @@ export class Dialogue {
   get playing() {
     const live = this.current;
     return live && live.source.context.currentTime >= live.since ? this.foreground : '';
+  }
+
+  // Meter the take itself so the telephone display follows pauses and
+  // alternate lines, even when the spatial mix or the listener moves.
+  level(channel?: Channel) {
+    const live = this.current, buffer = live?.source.buffer;
+    if (!live || !buffer?.getChannelData || (channel && channel !== live.channel)) return 0;
+    const rate = buffer.sampleRate;
+    const end = Math.floor((live.source.context.currentTime - live.since) * rate);
+    if (end <= 0 || end > buffer.length) return 0;
+    const samples = buffer.getChannelData(0);
+    const window = Math.ceil(rate * .044), stride = Math.max(1, Math.floor(rate / 10000));
+    let sum = 0;
+    for (let i = Math.max(0, end - window); i < end; i += stride) sum += samples[i]! ** 2;
+    const rms = Math.sqrt(sum * stride / window);
+    return Math.max(0, Math.min(1, (rms - .007) * 3.94));
   }
 
   pending(key: string) {
@@ -166,7 +182,7 @@ export class Dialogue {
         };
         const since = ctx.currentTime + after;
         source.start(since);
-        this.current = { source, gain, since };
+        this.current = { source, gain, since, channel };
         const upcoming = this.queue[0]?.key;
         if (upcoming) void this.load(ctx, this.alternates.has(upcoming) ? upcoming + '_b' : upcoming);
       } catch {

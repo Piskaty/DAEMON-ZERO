@@ -1,3 +1,4 @@
+import { boarding, benchRig, boardVertex } from './boardingShader';
 import { Fx, M } from './mesh';
 import { platformHeight, railArcPoint, railArcSpeeds, railArcTimes } from './railEvents';
 
@@ -15,6 +16,7 @@ mat2 yawRail(float a){
   float c=cos(a),s=sin(a);
   return mat2(c,s,-s,c);
 }
+${boarding}
 float distanceWalked(bool coat){
   float t=max(.0,railTime-(coat?7.54:8.39));
   float f=min(.52,t);
@@ -50,11 +52,7 @@ export const railRig = `
 ${railMotion}
 // A two-link knee solve keeps both calves at a consistent length on
 // the turn. Smooth only in the seam of the trousers over the kneecap.
-void stepLeg(inout vec3 p,inout vec3 n,vec3 root,vec3 hips,float d,bool coat,float side){
-  vec4 plant=anklePose(d,coat,side);
-  vec3 heel=vec3(.0,.084+.117*plant.z,.0);
-  heel.xz=transpose(yawRail(root.z))*(plant.xy-root.xy);
-  vec3 hip=hips+vec3(.092*side,.893,.0);
+void fitLeg(inout vec3 p,inout vec3 n,vec3 hip,vec3 heel,float side,float angle,float yaw,float lining){
   vec3 delta=heel-hip;
   vec3 axis=normalize(delta);
   vec3 forward=normalize(vec3(.0,axis.z,-axis.y));
@@ -69,18 +67,26 @@ void stepLeg(inout vec3 p,inout vec3 n,vec3 root,vec3 hips,float d,bool coat,flo
   float cuff=1.-smoothstep(.102,.183,p.y);
   vec3 leg=axisPoint+basis*vec3(p.x-.092*side,.0,p.z);
   // Compress the hidden upper folds into the lining of the raincoat.
-  leg.z*=1.-.39*smoothstep(.668,.762,p.y);
+  leg.z*=1.-lining*smoothstep(.668,.762,p.y);
   vec3 boot=p-vec3(.092*side,.084,.0);
-  mat2 pitch=yawRail(plant.z*.36);
+  mat2 pitch=yawRail(angle);
   boot.yz=pitch*boot.yz;
   vec3 toe=n;
   toe.yz=pitch*toe.yz;
-  mat2 sole=yawRail(plant.w-root.z);
+  mat2 sole=yawRail(yaw);
   boot.xz=sole*boot.xz;
   toe.xz=sole*toe.xz;
   p=mix(leg,heel+boot,cuff);
   n=normalize(mix(basis*n,toe,cuff));
 }
+void stepLeg(inout vec3 p,inout vec3 n,vec3 root,vec3 hips,float d,bool coat,float side){
+  vec4 plant=anklePose(d,coat,side);
+  vec3 heel=vec3(.0,.084+.117*plant.z,.0);
+  heel.xz=transpose(yawRail(root.z))*(plant.xy-root.xy);
+  vec3 hip=hips+vec3(.092*side,.893,.0);
+  fitLeg(p,n,hip,heel,side,plant.z*.36,plant.w-root.z,.39);
+}
+${benchRig}
 void leaveTrain(inout vec3 p,inout vec3 n,float bone,bool coat){
   float d=distanceWalked(coat);
   vec3 root=footpath(d,coat);
@@ -101,8 +107,19 @@ void leaveTrain(inout vec3 p,inout vec3 n,float bone,bool coat){
     vec3 hand=vec3(.208,1.134+raise,.297);
     if(bone>=4.){
       if(bone==4.){
-        p.xz*=mix(.081,1.,open);
-        p.y=mix(-.781*coord.y,p.y,open)+pole;
+        // The spring carries the fabric slightly beyond its final
+        // tension. Motion dies out at the ferrule and at each rib.
+        float recoil=max(.0,d-2.147);
+        float flutter=small*open*sin(28.*recoil)*exp(-9.7*recoil);
+        float hem=smoothstep(.219,.573,coord.y);
+        float pull=sin(p.x*14.+p.z*8.6+railTime*3.1)*small*weather.z;
+        float billow=hem*open*(.046*flutter+.039*pull);
+        p.y=mix(-.781*coord.y,p.y,open)+pole+billow;
+        if(int(kind)==${M.Cloth}){
+          vec3 fold=normalize(vec3(p.x,.011,p.z));
+          n=normalize(mix(fold,n,open));
+        }
+        p.xz*=mix(.081,1.,open)+.024*flutter;
       }else if(p.y>0.)p.y*=pole/.926;
       float tilt=open*(.20+small*(.024*weight+.09*weather.z));
       mat2 lean=yawRail(tilt);
@@ -131,7 +148,9 @@ void leaveTrain(inout vec3 p,inout vec3 n,float bone,bool coat){
     }else if(bone==3.){
       // The commuters glance towards one another as their paths cross.
       float glance=small*smoothstep(9.84,10.64,railTime)*(1.-smoothstep(11.02,11.38,railTime));
-      mat2 turn=yawRail((coat?.38:-.42)*glance+.19*small*sin(root.z*2.));
+      // Positive in both local frames. They face opposite directions,
+      // so each glances over the same shoulder towards the other.
+      mat2 turn=yawRail((coat?.39:.49)*glance+.19*small*sin(root.z*2.));
       p.xz=turn*p.xz;
       n.xz=turn*n.xz;
       mat2 duck=yawRail(coat?.029+.17*reach:.19-.16*glance);
@@ -197,6 +216,7 @@ export const railVertex = (depthOnly: boolean) => `
     vec3 tint=color;
     if(!sparkTrail(P,tint)){gl_Position=vec4(0.,0.,2.,1.);return;}
     ${depthOnly ? '' : 'C=tint;'}
+  ${boardVertex(depthOnly)}
   }else if(fx==${Fx.Courier}||fx==${Fx.Traveller}){
     bool coat=fx==${Fx.Courier};
     if(railTime<7.21||railTime>21.91){gl_Position=vec4(0.,0.,2.,1.);return;}
@@ -204,9 +224,11 @@ export const railVertex = (depthOnly: boolean) => `
     leaveTrain(P,faceNormal,coord.x,coat);
     ${depthOnly ? '' : `
     N=faceNormal;
-    if(mat==${M.Cloth}){
-      float service=floor((time-railTime+31.5)/63.);
-      if(mod(service,3.)==1.)C=C.bgr;
-      if(mod(service,3.)==2.)C=C.gbr;
+    if(mat==${M.Cloth} && (coord.x==4. || (coord.x!=3. && max(C.r,C.b)>.31))){
+      // Change the coats on passing services, leaving skin, hair and
+      // hardware alone. Dye variants share the material's own value.
+      float service=mod(floor((time-railTime+31.5)/63.),3.);
+      if(service==1.)C=mix(C,C.bgr,.77);
+      if(service==2.)C=mix(C,C.gbr,.59);
     }`}
 `;

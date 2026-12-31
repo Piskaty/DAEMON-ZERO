@@ -90,10 +90,38 @@ try {
       // sleeve stretched all the way across the apartment.
       const sin=Math.sin(pose.yaw),cos=Math.cos(pose.yaw);
       const elbow=[pose.eye[0]+.337*cos-.04*sin,pose.eye[1]-.44,pose.eye[2]+.04*cos+.337*sin];
+      // Plant both feet at the new camera and start the fan at the
+      // requested world time. Shots must agree in any capture order.
+      f.body?.advance(pose,.25,0,0,1,false);
+      if(f.fan) {
+        f.fan.on=opt.fan??true;
+        f.fan.speed=f.fan.button=Number(f.fan.on);
+        f.fan.travel=f.fan.angle=0;
+        f.fan.advance(Math.max(0,time-warm/60),true);
+      }
+      if(f.projector) {
+        const lens=f.projector.lens;
+        if(lens){
+          lens.reset();
+          if(opt.framing){
+            lens.move(opt.framing[0],opt.framing[1]);
+            lens.setting[2]=opt.framing[2];
+          }
+          lens.update(time,true);
+        }
+        f.projector.advance(time,false,false);
+        if(opt.project)f.projector.toggle(time-(opt.lanternAge??3));
+      }
       for(let i=1-warm;i<=0;i++) {
         Object.assign(s,{seed,time:time+i/60,rail:rail+i/60,antialias:aa,blinds,
-          lamp:!!lamp,cup:'counter',poured:pour?time-.9:-300,brew:pour?time-7.5:-1,sips:pour?4:0});
+          lamp:!!lamp,cup:'counter',spill:opt.spill??null,poured:pour?time-(opt.pourAge??.9):-300,
+          brew:pour?time-7-(opt.pourAge??.9):opt.brewed?time-8:-1,sips:pour?4:0});
         f.storm.advance(seed,s.time,false);
+        if(opt.project) f.projector.advance(s.time,true,false);
+        f.fan?.advance(1/60,true);
+        f.body?.advance(pose,1/60,0,0,1,false);
+        f.beamHand?.advance(pose,s.time,1/60,gl.drawingBufferWidth/gl.drawingBufferHeight,
+          true,!!opt.hand,!!opt.project,!!opt.hand,opt.hand==='ears');
         Object.assign(f,{pose,scale,slats:blinds,peek:0,visitor:opt.visitor||0,elbow,since:4,slide:0,swivel:0,focus:0,
           roomLight:light,lamp,dawn,wipe:opt.wipe||0,patch:opt.patch||[0,0,0]});
         gpu.draw(n,s,f,hud);

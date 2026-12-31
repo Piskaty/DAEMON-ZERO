@@ -25,7 +25,7 @@ float address(vec2 p){
 vec3 departureBoard(vec2 p){
  vec2 diode=floor(p*26.)+.5;
  vec2 pos=diode/26.;
- float answer=returnInk(pos/.846+.5,.0);
+ float answer=returnInk(pos/.915+.5,.0);
  float left=address(vec2((pos.x+1.822)*13.,pos.y*13.+3.5));
  // The second set of chevrons clocks toward the centre as the line
  // arrives and stops once the entire path has been received.
@@ -35,7 +35,7 @@ vec3 departureBoard(vec2 p){
    float waiting=.39+.61*smoothstep(float(2-i),float(3-i),relayImage.y*3.);
    marks+=step(dx,.049)*step(abs(pos.y),.236)*waiting;
  }
- return vec3(1.,.276,.044)*(answer*7.9+left*4.68+marks*2.7)+vec3(.014,.007,.002);
+ return vec3(1.,.304,.058)*(answer*10.4+left*4.36+marks*2.54)+vec3(.014,.007,.002);
 }
 float exchangeInk(){
  vec2 q=floor((P.xy-vec2(3.04,9.57))/.35)+.5;

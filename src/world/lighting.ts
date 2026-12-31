@@ -6,11 +6,15 @@ import { indirectLighting } from './indirect';
 import { sillShadow } from './catShader';
 import { planarLight } from './reflections';
 import { areaLighting } from './brdf';
+import { galleyShadow, shadowMap } from './areaShadows';
+import { galleyLights } from './emitters';
 import { indirectVisibility } from './occlusion';
 import { reflectedLights, paneProjection } from './windowLight';
 import { finishes } from './finishes';
 import { skinFinish } from './skinFinish';
-import { linenFinish } from './linenShader';
+import { spillReflection, spillSurface } from './spillShader';
+import { thumbSlide } from './gripMotion';
+import { fibreLight, linenFinish } from './linenShader';
 import { chairAngle, deskAngle, lantern, pilot, speakerJack, speakerTravel } from './space';
 import { surfaceKinds } from './surfaces';
 import { Fx, M, receivers, Tile } from './mesh';
@@ -169,8 +173,16 @@ vec3 reflectedRoom(vec3 r,float rough,vec2 pane,float paneLight,float frame,floa
  vec3 room=mix(vec3(.031,.039,.043)*yard,vec3(.154,.091,.053)*roomLight,ceiling);
  return room+bay;
 }
+${galleyShadow}
 float receiverWeight=0.;
 vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
+ if(IS_SKIN){
+   // Closed skin patches have outward normals. At a grazing knuckle an
+   // interpolated normal can turn away just before the silhouette. Lift
+   // it to the horizon instead of shading a strip of the opposite side.
+   vec3 outward=normalize(N);
+   N0=normalize(outward+v*max(.0,.032-dot(outward,v)));
+ }
  vec2 deskPos=deskBasis*(P.xz-tube.xz);
  // Project the material in object space so the grain travels with a drawer,
  // the chair or a raised cup. The footprint selects a filtered mip level.
@@ -178,6 +190,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  if(fx!=0){
    if(fx==4||fx==16||fx==50||fx==57||fx==63||fx==64||fx==${Fx.Chair}||fx==${Fx.ChairBase}||fx==${Fx.Headphones}||
       fx==${Fx.InstantCamera}||fx==${Fx.InstantPrint}||fx==${Fx.WindowHand}||fx==${Fx.WindowCuff}||
+      fx==${Fx.RestHand}||fx==${Fx.RestCuff}||
       (fx>=${Fx.CameraGrip}&&fx<=${Fx.PrintCuff}))p=restP;
    else if(fx==5)p.xz-=vec2(-.488,.873)*drawer*.265;
    else if(fx==11)p=restP;
@@ -203,6 +216,8 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
             && p.x<-.92 && p.x>-1.47) || (IS_WOOD && abs(N0.x)>.91 && p.x< -3.1 && p.y<.89);
  if(upright){bitangent=tangent;tangent=vec3(0.,1.,0.);}
  vec2 a=vec2(dot(tangent,p),dot(bitangent,p));
+ bool dressed=fx>=${Fx.TrouserLeft}&&fx<=${Fx.Pullover};
+ if(dressed)a=uv*(fx==${Fx.Pullover}?vec2(.992,1.):uv.y<-.6?vec2(.282,.251):vec2(.51,.413));
  if(cabinet&&!louver&&abs(N0.z)>.65){
    // Mirrored cuts from the same billet on the paired doors.
    a.y=abs(p.x-1.631)+.082;
@@ -235,7 +250,8 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    if(C.g>.37)tex.y=1.-tex.y;
    layer=${Tile.Leaf}.;
  }
- if(fx==63||fx==64||fx==${Fx.CameraCuff}||fx==${Fx.PrintCuff}||fx==${Fx.WindowCuff})tex=vec2(p.x+p.y*.41,p.z*.39)*5.3;
+ bool sleeve=cloth&&(fx==63||fx==64||fx==${Fx.CameraCuff}||fx==${Fx.PrintCuff}||fx==${Fx.WindowCuff}||fx==${Fx.RestCuff});
+ if(sleeve)tex=vec2(uv.x*2.,p.z*1.67);
  if(IS_SKIN)tex=vec2(p.x+p.z*.47,p.y+p.z*.83)*8.9;
  if(IS_PRINT&&fx==${Fx.InstantPrint})tex=uv*vec2(1.37,1.31);
  vec2 boards=IS_FLOOR?plankCoord(a):vec2(0.);
@@ -257,11 +273,81 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    rough+=.1*(stain-.65);
  }
 
+ float skinBend=0.,keratin=0.;
  if(timber)grain(albedo,rough,slope,a,deskPos,sampleMap);
  else if(IS_STEEL||IS_ENAMEL)kilnfired(albedo,rough,slope,a,sampleMap,v,deskPos,N0);
  else if(IS_WALL)limewash(albedo,rough,slope,a,sampleMap);
  else if(cloth){
-   woven(albedo,rough,slope,fx==11?uv*(uv.x>1.5?vec2(.96,.5):vec2(1.72)):a,deskPos);
+   if(sleeve){
+     // Follow the knitted tube around the wrist. Its ribbed opening,
+     // folded seam and stitches stay attached as the elbow turns.
+     float band=1.-smoothstep(.119,.143,p.z);
+     float ribPhase=uv.x*6.283185*68.;
+     float rib=cos(ribPhase)*(1.-smoothstep(1.1,3.14159,fwidth(ribPhase)))*band;
+     float line=abs(uv.x-.186-.011*sin(5.41*p.z));
+     float aa=max(.0004,fwidth(line));
+     float seam=1.-smoothstep(.007-aa,.011+aa,line);
+     float stitch=lineCover(line-.0058,.0012,aa);
+     float edge=1.-smoothstep(.001,.013,abs(p.z-.139));
+     float yarn=cos(p.z*714.)*(1.-smoothstep(.0014,.0042,fwidth(p.z)));
+     albedo*=1.+.147*rib-.188*seam-.228*edge+.137*stitch*(.64+.36*yarn);
+     albedo*=.57+.43*smoothstep(.002,.047,p.z);
+     rough=.718+.148*rough+.028*rib;
+     slope.x+=.112*rib+.158*seam*sign(uv.x-.186);
+     slope.y+=.091*edge;
+   }else if(dressed){
+     vec4 yarn=texture(materials,vec3(a*vec2(9.9,8.33),3.));
+     albedo*=.58+.91*yarn.b;
+     rough=.77+.14*yarn.a;
+     slope+=.21*(yarn.rg-.5);
+     if(fx!=${Fx.Pullover}&&uv.y>-.6){
+       // Indigo polishes at the knee. The welt keeps two rows of
+       // ochre topstitching along the side of each trouser leg.
+       float flank=abs(abs(uv.x-.5)-.25)*.51;
+       float aa=max(.0003,fwidth(flank));
+       float seam=1.-smoothstep(.004-aa,.004+aa,flank);
+       float thread=1.-smoothstep(.00054-aa,.00054+aa,abs(flank-.0026));
+       float knee=1.-smoothstep(.042,.32,abs(uv.y-.938));
+       albedo*=1.+.33*knee-.21*seam;
+       float diagonal=sin(uv.x*6.283185);
+       float pleat=cos(uv.y*42.+diagonal*4.2+.67*cos(uv.x*22.));
+       float gathers=1.-smoothstep(.0,.285,min(abs(uv.y-.31),abs(uv.y-.89)));
+       albedo*=1.+gathers*(.085*pleat-.088*pleat*pleat);
+       slope.y+=.135*gathers*pleat;
+       float outboard=smoothstep(.285,.59,diagonal*(fx==${Fx.TrouserLeft}?-1.:1.));
+       float opening=abs(uv.y-.122-.22*diagonal*diagonal);
+       float pocket=1.-smoothstep(.008,.028,opening);
+       albedo*=1.-.42*pocket*outboard;
+       albedo+=vec3(.074,.042,.026)*outboard*lineCover(opening-.023,.0022,max(.0002,fwidth(opening)));
+       if(fx==${Fx.TrouserLeft}&&bodyGait.w>3.97&&finder.x<.01){
+         vec2 side=vec2(cos(bodyBase.w),sin(bodyBase.w));
+         vec2 d=P.xz-bodyBase.xz;
+         vec2 under=vec2(dot(d,side)+.125,dot(d,vec2(side.y,-side.x))-.212);
+         under.y-=clamp(under.y,-.072,.061);
+         albedo*=.41+.59*smoothstep(.011,.081,length(under));
+       }
+       albedo+=vec3(.11,.062,.032)*thread*(.66+.34*cos(a.y*982.));
+       slope.x+=.12*seam;
+       rough-=.085*knee;
+     }else{
+       float rib=cos(uv.x*452.)*(1.-smoothstep(.002,.007,fwidth(uv.x)));
+       slope.x+=.09*rib;
+       albedo*=1.+.076*rib;
+       if(fx==${Fx.Pullover}){
+         float overlap=min(uv.x,1.-uv.x);
+         float aa=max(.0002,fwidth(overlap));
+         float cord=lineCover(overlap-.014,.0018,aa);
+         float brass=lineCover(overlap-.002,.0014,aa);
+         float tooth=.48+.52*cos(uv.y*1183.);
+         albedo*=.31+.69*smoothstep(.011,.021,overlap);
+         albedo+=vec3(.029,.032,.029)*cord+vec3(.174,.095,.041)*brass*(.45+.55*tooth);
+         rough-=brass*.41;
+         float broad=cos(42.*uv.y+sin(uv.x*16.)*2.9);
+         slope.y+=.088*broad;
+         albedo*=1.+.067*broad;
+       }
+     }
+   }else woven(albedo,rough,slope,fx==11?uv*(uv.x>1.5?vec2(.96,.5):vec2(1.72)):a,deskPos);
    if(fx==11){${linenFinish}}
  }
  if(fx==${Fx.Braid}){
@@ -325,10 +411,20 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    ${kind === undefined || kind === M.Skin ? skinFinish : ''}
  }else if(IS_WATER){
    rough=.14;slope*=.07;
-   if(fx==4){
-     float phase=length(uv)*25.-time*22.;
-     slope+=uv*sin(phase)*stream*.11;
-     slope+=grip*heat*(1.-calm)*sin(uv*6.+time*2.3)*.008;
+   ${spillSurface}if(fx==4){
+     float radius=length(uv);
+     float hit=smoothstep(.074,.21,stream)*(1.-calm);
+     vec2 drop=uv-.037*sin(stream*vec2(23.,31.));
+     float phase=length(drop)*27.-stream*41.;
+     float ripple=sin(phase)+.36*sin(phase*1.72+drop.y*5.);
+     slope+=normalize(drop+.00001)*ripple*hit*(.126-.064*radius);
+     slope+=uv*.16*smoothstep(.87,.99,radius);
+     slope+=grip*heat*(1.-calm)*sin(uv*6.+time*2.3)*.013;
+   }else if(fx==${Fx.Pour}){
+     slope+=vec2(.068,.102)*sin(vec2(47.,113.)*P.y+vec2(72.,156.)*stream+uv.x*6.283);
+   }else if(fx==${Fx.Carafe}){
+     slope*=.22;
+     slope+=vec2(.014,.028)*sin(restP.zx*74.+time*8.)*(1.-calm)*carafe;
    }
  }
  // Project the perturbation into the actual tangent plane even on
@@ -383,7 +479,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  float coatWidth=sqrt(.0009+variance*.42);
 
  float metal=IS_STEEL?.81:0.;
- vec3 f0=mix(vec3(plaster||cloth?.017:IS_SKIN?.027:.042),albedo,metal);
+ vec3 f0=mix(vec3(plaster||cloth?.017:IS_SKIN?.026+.014*keratin:.042),albedo,metal);
  vec3 diffuse=albedo*(1.-metal*.65);
  vec3 r=reflect(-v,n);
  float nv=sat(dot(v,n));
@@ -498,7 +594,22 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  if(N0.y>.78){
    if(IS_WOOD&&abs(P.y-.57)<.0026&&P.z< -2.61)ao*=1.-max(${contact(2)},catShadeOnSill(P));
    else if(P.x< -3.2&&abs(P.y-.939)<.002)ao*=1.-${contact(1)};
-   else if(P.y<.024&&(IS_FLOOR||IS_CLOTH))ao*=1.-.84*${contact(3)};
+   else if(P.y<.024&&(IS_FLOOR||IS_CLOTH)){
+     ao*=1.-.84*${contact(3)};
+     if(!dressed&&pass==0&&cameraLook.y<-.46&&bodyBase.y>.03&&blanket<.21){
+       for(int i=0;i<2;++i){
+         vec4 foot=i==0?soleLeft:soleRight;
+         vec2 delta=P.xz-foot.xz;
+         if(dot(delta,delta)<.113){
+           vec2 toe=vec2(sin(foot.w),-cos(foot.w));
+           delta-=toe*clamp(dot(delta,toe),-.011,.159);
+           float high=max(0.,foot.y-P.y);
+           float occluded=1.-smoothstep(.024,.092+high,length(delta));
+           ao*=1.-.81*occluded*occluded/(1.+31.*high);
+         }
+       }
+     }
+   }
  }
  if(IS_LEAF)ambient+=window*(.18+.48*field.g)*sky;
  // A softer secondary source where the lamp hits the writing surface.
@@ -636,9 +747,14 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    if(P.x<-.15 && P.y<1.78){
      float powerAtWall=roomLight*(1.-smoothstep(-1.88,-.15,P.x));
      bool glossyKitchen=(IS_ENAMEL||IS_STEEL||IS_WATER) && P.x< -2.91 && P.y<1.743 && r.y>.025;
+     bool splash=IS_ENAMEL && abs(P.x+3.977)<.002 && N0.x>.99 && P.y>.935 && abs(P.z-.187)<1.016;
+     bool counter=IS_ENAMEL && P.x< -3.219 && abs(P.y-.939)<.001 && N0.y>.99 && abs(P.z-.187)<1.016;
+     vec2 exposed=vec2(1.);
+     if(splash)exposed=${shadowMap.splash};
+     else if(counter)exposed=${shadowMap.worktop};
      for(int index=0;index<2;index++){
-       float anchor=index==0?-.365:.785;
-       vec3 kd=vec3(-3.71,1.726,clamp(P.z,anchor-.274,anchor+.274))-P;
+       float anchor=index==0?${galleyLights[0]}:${galleyLights[1]};
+       vec3 kd=vec3(-3.719,1.751,clamp(P.z,anchor-.29,anchor+.29))-P;
        float d2=dot(kd,kd);
        vec3 amberLight=vec3(.48,.348,.236)*powerAtWall/(.127+d2);
        float hood=smoothstep(.04,.48,kd.y*inversesqrt(d2+.03));
@@ -646,7 +762,10 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
        bool activeZone=(P.z<.21)==(index==0);
        float occlusion=1.;
        bool fullLobe=glossyKitchen&&activeZone;
-       if(d2<6. && kd.y>.02 && (hood*nlK>.0001||fullLobe)){
+       if(splash||counter){
+         occlusion=.024+.976*exposed[index];
+         if(counter)occlusion*=hotplateShadow(vec3(kd.xy,anchor-P.z));
+       }else if(d2<6. && kd.y>.02 && (hood*nlK>.0001||fullLobe)){
          float incident=hood*nlK*powerAtWall/(.127+d2);
          if(fullLobe||incident>.033*sqrt(d2))
            occlusion=fixtureShadow(P+N0*.007,6+index,.92);
@@ -654,11 +773,11 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
            occlusion=fixtureShadow1(P+N0*.007,6+index);
        }
        if(activeZone)kitchenVis=occlusion;
-       ambient+=amberLight*.089;
+       ambient+=amberLight*(.043+.042*occlusion);
        if(hood>.001 && nlK>0. && d2>5.5 && rough>.47 && !IS_STEEL && !cloth)
          result+=amberLight*hood*diffuse*nlK*inversesqrt(d2);
        else if(hood>.001 && nlK>0.)
-         result+=occlusion*amberLight*hood*areaBRDF(finish,kd,tubePoint(vec3(kd.xy,anchor-P.z),r,.274),n,v,diffuse,f0,.074);
+         result+=occlusion*amberLight*hood*areaBRDF(finish,kd,tubePoint(vec3(kd.xy,anchor-P.z),r,.29),n,v,diffuse,f0,.05);
      }
    }
    // The opal globe sits low on the sill. Its bronze foot screens the
@@ -679,7 +798,11 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    vec3 bulb=roomLight*vec3(.76,.313,.126)/(.21+bed2);
    float nlBed=dot(n,bedside);
    float lanternVis=1.;
-   if(bed2<13. && (nlBed>.0 || bed2<4.)){
+   if(IS_FLOOR && abs(P.y)<.001){
+     lanternVis=.04+.96*${shadowMap.floor};
+   }else if(IS_WALL && abs(P.z-3.)<.001 && P.x<2.36){
+     lanternVis=.04+.96*${shadowMap.wall};
+   }else if(bed2<13. && (nlBed>.0 || bed2<4.)){
      int lf=lanternFace(-bedside);
      lanternVis=nlBed*roomLight>.029*(.21+bed2)*sqrt(bed2)?fixtureShadow(P+N0*.013,lf,1.24):fixtureShadow1(P+N0*.013,lf);
    }
@@ -690,6 +813,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
      result+=bulb*lanternVis*surfaceLight(bedside,n,v,diffuse,f0,max(.21,rough));
    }
    else if(nlBed>0.)result+=bulb*lanternVis*areaBRDF(finish,bedside,spherePoint(bedside,r,.215),n,v,diffuse,f0,.215);
+   ${fibreLight}
    // Two small reading spots recessed below the record shelf. Confine
    // the beam to the lower wall and let it widen over the pillow.
    if(P.x< -2.35 && P.z>1.18 && P.y<1.44){
@@ -778,6 +902,13 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  result*=.58+.42*ao;
  vec3 indirect=diffuse*ambient*multiBounce(ao,min(albedo,vec3(1.)));
  result+=indirect;
+ if(projector.x>.0001){
+   vec3 beam=projectionOrigin-P;
+   if(dot(beam,n)>.0){
+     vec3 light=projectorLight(P,n);
+     result+=light*surfaceLight(beam,n,v,diffuse,f0,max(.298,rough))*(.74+.26*ao);
+   }
+ }
 
  // Store a receiver weight with the encoded colour. Strong direct
  // illumination still casts a short contact shadow, while occlusion
@@ -785,7 +916,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  receiverWeight=.23+.77*dot(indirect,vec3(1.))/max(.0001,dot(result,vec3(1.)));
 
  // Broad skin lobes gather a softer highlight than the lacquered sill.
- fresnel*=specAO*(IS_SKIN?.69:1.);
+ fresnel*=specAO*(IS_SKIN?.47+.41*keratin:1.);
  if(roomLight>.001 && P.z<-.24)result+=bayFixtures(n,v,r,diffuse,fresnel,rough,ao);
  // The long cold source over the platform traces the edges of curved
  // metal and leather. Use a segment reflection instead of a point.
@@ -813,7 +944,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
    float lip=1.-smoothstep(.0,.034,abs(restP.y-1.11));
    float rim=square(1.-nv);
    float transmitted=square(sat(dot(v,normalize(P-vec3(-3.71,1.726,.785)))));
-   result+=vec3(.32,.073,.009)*roomLight*(.025+rim+lip*.31)*(.16+.84*transmitted);
+   result+=vec3(.53,.102,.008)*roomLight*(.013+rim*rim+.42*lip*rim)*(.26+.74*transmitted);
  }
  // Intersect the reflected ray with the bay. A rough lobe widens the
  // frame silhouettes, polished planks retain the individual panes.
@@ -865,6 +996,7 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  }
 
  float paneReflection=IS_WATER&&fx==4?.29:1.;
+ ${spillReflection}
  result+=paneReflection*fresnel*window*(.088+paneLight*(.16+1.84*frame))*(1.-rough*.89)*ao*(.19+field.g);
 
  if(woodCoat){
@@ -917,20 +1049,41 @@ vec3 shadeInterior(vec3 albedo,vec3 N0,vec3 v,float yard,float lit){
  }
 
  if(IS_SKIN){
-   float back=sat(.56-dot(n,vec3(.3025,.5775,-.7609)));
-   float wrap=.27+.43*back+.54*square(1.-nv);
-   // Warm light leaking through the thin edges of the fingers.
-   result+=diffuse*vec3(.30,.135,.091)*wrap*(.29+sky*yard+.44*energy)*ao;
+   // Transmission is strongest in the thin pulp opposite the key.
+   // Attenuate the cold sky reflection at grazing angles on porous skin.
+   float edge=square(1.-nv);
+   float incident=dot(N0,vec3(.3025,.5775,-.7609));
+   float back=sat(.56-incident);
+   float pulp=uv.x>.5?smoothstep(.004,.39,C.b):0.;
+   float bend=max(.0,skinBend);
+   float rim=(.12+.31*back+.43*edge)*(.52+.48*pulp);
+   // A fingertip wraps the key over a smaller radius than the broad
+   // back of the hand. Red travels farther around the terminator.
+   float width=.23+.37*bend;
+   float wrap=1.-smoothstep(.0,width,abs(incident));
+   rim+=bend*(.18+.46*wrap+.43*edge)*(1.-.77*keratin);
+   result*=1.-vec3(.228,.317,.396)*edge;
+   result*=1.+.129*min(.0,skinBend);
+   result+=diffuse*vec3(.36,.138,.074)*rim*(.29+sky*yard+.44*energy)*ao;
    if(fx==${Fx.WindowHand}){
-     // The hand shields the palm from the street side. Cap the cold
-     // through-light on the thicker wrist, retain the warm thin rim.
-     float edge=square(1.-nv);
      float pulse=smoothstep(.004,.034,P.z+3.012);
      float flesh=mix(.47,1.,smoothstep(.041,.125,p.y));
      result*=mix(vec3(.693,.617,.587),vec3(.85,.82,.79),edge);
-     result+=diffuse*vec3(.27,.094,.049)*edge*flesh*(1.-.24*pulse)*sky*power.x;
+     result+=diffuse*vec3(.28,.089,.037)*edge*flesh*(1.-.24*pulse)*sky*power.x;
+     if(catReach.z>.0){
+       float fur=1.-smoothstep(.003,.018,length(P-catOffer.xyz));
+       result*=1.-catReach.z*fur*vec3(.46,.51,.55);
+     }
    }
    if(fx==16)result*=.68+.32*smoothstep(.041,.094,length(p.xz));
+ }
+ if(IS_PRINT&&fx==${Fx.InstantPrint}){
+   // The thumb and the paper share a frame of reference while the
+   // positive develops. Local contact stays attached during the lift.
+   vec2 offset=restP.xy-vec2(-.044,-.039+${thumbSlide});
+   vec2 pad=mat2(.93,-.37,.37,.93)*offset*vec2(67.,83.);
+   float shade=1.-smoothstep(.51,1.62,length(pad));
+   result*=1.-vec3(.49,.54,.56)*shade*smoothstep(.85,1.,rollers.x);
  }
  if(paneLight>.001 && (IS_WOOD||IS_STEEL||IS_ENAMEL||IS_FLOOR)){
    // Bands of gold slip across the varnish with passing carriage windows.

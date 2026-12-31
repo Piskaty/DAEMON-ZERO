@@ -1,215 +1,82 @@
 import { Fx, M, type Mesh } from './mesh';
-import { add, cross, dot, lerp, scale, sub, unit, type Vec } from './space';
-
-type Section = [number, number, number, number, number?];
-type Ring = { rim: Vec[]; dirs: Vec[]; station: number };
-
-// Fit the nail to the actual loft, including the bent distal joint. The
-// root and corners taper into the cuticle and the free edge clears it.
-function thumbnail(b: Mesh, rings: Ring[], start: number, end: number) {
-  const across = 10;
-  const bands = [
-    [0, .45, .05, 0xb9765e],
-    [.023, .69, .16, 0xbc765d],
-    [.062, .88, .33, 0xd89579],
-    [.142, .96, .39, 0xd1947c],
-    [.36, 1, .46, 0xd89782],
-    [.62, 1, .5, 0xd8947f],
-    [.825, .97, .54, 0xd4917c],
-    [.875, .955, .55, 0xdfa98e],
-    [.929, .9, .56, 0xe7b699],
-    [.988, .64, .48, 0xdfad91],
-    [1, .34, .25, 0xd4957e],
-  ] as const;
-  const rows = bands.map(([t, width, lift, color]) => {
-    const along = start + t * (end - start);
-    const lo = Math.floor(along), high = along - lo;
-    const a = rings[lo]!, c = rings[lo + 1]!, count = a.rim.length;
-    const v = a.station + (c.station - a.station) * high;
-    return Array.from({ length: across + 1 }, (_, j) => {
-      const u = 2 * j / across - 1;
-      const angle = count * (1 + u * width * .099);
-      const i = Math.floor(angle), s = angle - i;
-      const at = (p: Vec[]) => lerp(p[i % count]!, p[(i + 1) % count]!, s);
-      const n = unit(lerp(at(a.dirs), at(c.dirs), high));
-      const skin = lerp(at(a.rim), at(c.rim), high);
-      const p = add(skin, scale(n, lift * (.0011 - .00065 * u * u)));
-      // The half moon at the base is most visible through the centre.
-      const tint = t > .04 && t + u * u * .25 < .245 ? 0xdda88d : color;
-      return { p, n, v, tint };
-    });
-  });
-  for (let i = 1; i < rows.length; i++) {
-    for (let j = 0; j < across; j++) {
-      const a = rows[i - 1]![j]!, c = rows[i - 1]![j + 1]!;
-      const d = rows[i]![j + 1]!, e = rows[i]![j]!;
-      b.quad(a.p, c.p, d.p, e.p, a.tint, M.Skin, b.fx,
-        [1, a.v, 1, e.v], [a.n, c.n, d.n, e.n], [a.tint, c.tint, d.tint, e.tint]);
-    }
-  }
-}
-// Parallel-transport the section frame between knuckles. Elliptical sections
-// let the broad metacarpals blend into a much flatter wrist.
-export function loft(b: Mesh, sections: Section[], color: number, sides = 14, axis: Vec = [0, 1, 0], finger = 0,
-  pressure?: readonly number[], nail?: readonly [number, number]) {
-  const points = sections.map(([x, y, z]) => [x, y, z] as Vec);
-  // Every copy of a shared vertex needs the same control coordinates.
-  // The palms are neutral. Camera fingers follow normalised arc length,
-  // except for the index, where a pressure curve drives the shutter.
-  const stations: number[] = [0];
-  if (finger && !pressure && (b.fx === Fx.CameraGrip || b.fx === Fx.PrintGrip)) {
-    let length = 0;
-    for (let i = 1; i < points.length; i++) {
-      length += Math.hypot(...sub(points[i]!, points[i - 1]!));
-      stations.push(length);
-    }
-    for (let i = 1; i < points.length; i++) stations[i] = stations[i]! / length;
-  }
-  const station = (i: number) => finger ? (pressure?.[i] ?? stations[i] ?? i) : 0;
-  const rings: Ring[] = [];
-  let prev: Vec[] = [],
-    normals: Vec[] = [];
-  for (const [i, p] of points.entries()) {
-    const last = Math.max(0, i - 1),
-      next = Math.min(i + 1, points.length - 1);
-    const tangent = unit(sub(points[next]!, points[last]!));
-    axis = unit(sub(axis, scale(tangent, dot(tangent, axis))));
-    const side = cross(tangent, axis);
-    const [, , , h, w = h] = sections[i]!;
-    const length = Math.hypot(...sub(points[next]!, points[last]!));
-    const heightSlope = (sections[next]![3] - sections[last]![3]) / length;
-    const widthSlope = ((sections[next]![4] ?? sections[next]![3]) -
-      (sections[last]![4] ?? sections[last]![3])) / length;
-    const rim: Vec[] = [],
-      dirs: Vec[] = [];
-    for (let j = 0; j < sides; j++) {
-      const a = (j * 2 * Math.PI) / sides,
-        u = Math.cos(a),
-        v = Math.sin(a);
-      rim.push(add(p, add(scale(axis, h * u), scale(side, w * v))));
-      const slope = heightSlope * u * u + widthSlope * v * v * h / w;
-      dirs.push(unit(add(add(scale(axis, u), scale(side, (v * h) / w)), scale(tangent, -slope))));
-    }
-    // On the shutter release a short motion transfers from pad to nail.
-    const uv = [finger, station(last), finger, station(i)];
-    if (nail) rings.push({ rim, dirs, station: station(i) });
-    if (i)
-      for (let j = 0; j < sides; j++) {
-        const k = (j + 1) % sides;
-        b.quad(
-          prev[j]!,
-          prev[k]!,
-          rim[k]!,
-          rim[j]!,
-          color,
-          M.Skin,
-          b.fx,
-          uv,
-          [normals[j]!, normals[k]!, dirs[k]!, dirs[j]!],
-        );
-      }
-    prev = rim;
-    normals = dirs;
-  }
-  if (nail) thumbnail(b, rings, nail[0], nail[1]);
-}
+import { loft, sculptHand } from './skin';
 
 export function hand(b: Mesh, pot: boolean) {
   b.fx = pot ? Fx.PourHand : Fx.Hand;
-  const skin = 0xbc8060;
-  // Palm. Fingers close around the far side of the loop, with the index
-  // and middle finger tucked inside and the little finger supporting it.
-  loft(
-    b,
-    [
-      [0.118, 0.066, -0.016, 0.005, 0.004],
-      [0.121, 0.064, -0.012, 0.03, 0.012],
-      [0.123, 0.062, 0.003, 0.041, 0.018],
-      [0.122, 0.061, 0.022, 0.042, 0.021],
-      [0.125, 0.059, 0.033, 0.041, 0.021],
-      [0.128, 0.058, 0.041, 0.038, 0.022],
-      [0.132, 0.056, 0.052, 0.034, 0.021],
-      [0.137, 0.054, 0.062, 0.031, 0.023],
-      [0.14, 0.051, 0.081, 0.029, 0.022],
-      [0.145, 0.05, 0.101, 0.031, 0.023],
-    ],
-    skin,
-    20,
-  );
+  // The glass pot has a much thicker bail. The heel of the hand
+  // shifts out to clear it while the wrist stays seated in the cuff.
+  const pad = pot ? .0073 : 0;
+  const palm = loft([
+    [0.118 + pad, 0.066, -0.016, 0.005, 0.004],
+    [0.121 + pad, 0.064, -0.012, 0.03, 0.012],
+    [0.123 + pad, 0.062, 0.003, 0.041, 0.018],
+    [0.122 + pad, 0.061, 0.022, 0.042, 0.021],
+    [0.125 + pad * .9, 0.059, 0.033, 0.041, 0.021],
+    [0.128 + pad * .7, 0.058, 0.041, 0.038, 0.022],
+    [0.132 + pad * .3, 0.056, 0.052, 0.034, 0.021],
+    [0.137, 0.054, 0.062, 0.031, 0.023],
+    [0.14, 0.051, 0.081, 0.029, 0.022],
+    [0.142, 0.05, 0.094, 0.027, 0.021],
+    [0.143, 0.05, 0.101, 0.024, 0.019],
+    [0.144, 0.05, 0.107, 0.018, 0.015],
+    [0.145, 0.05, 0.11, 0.009, 0.008],
+    [0.145, 0.05, 0.111, 0.0001],
+  ], 24);
+  // Three fingers fit through the pot handle but only two fit the cup.
+  // The free fingers brace the lower outside of the loop. Each distal
+  // phalanx rolls up the near side of the handle, under the thumb.
+  const fingers = [];
   for (let i = 0; i < 4; i++) {
-    const y = 0.091 - i * 0.0189,
-      r = [0.0102, 0.0105, 0.0096, 0.0085][i]!;
-    const x = 0.074 + (pot ? -0.005 : 0) + [0.002, -0.002, 0.002, 0.009][i]!;
-    const z = (pot ? -0.009 : 0) + [0.001, -0.003, -0.001, 0.004][i]!;
-    loft(
-      b,
-      [
-        [0.126, y, 0.019, r * 0.89],
-        [0.128, y, 0.006, r * 1.06, r * 1.23],
-        [0.126, y, -0.004, r * 1.16, r * 1.32],
-        [0.122, y, -0.009, r * 1.14],
-        [0.117, y, -0.021 + z, r],
-        [0.11, y, -0.03 + z, r * 1.09],
-        [0.101, y, -0.032 + z, r],
-        [0.086, y, -0.029 + z, r * 0.93],
-        [x + 0.003, y, -0.02 + z, r],
-        [x, y, -0.008 + z, r * 0.89],
-        [x + 0.001, y + 0.001, 0.005, r * 0.89, r * 0.96],
-        [x + 0.005, y + 0.002, 0.011, r * 0.71],
-        [x + 0.009, y + 0.002, 0.013, 0.0001],
-      ],
-      i === 3 ? 0xab6951 : 0xc58565,
-      12,
-      [0, 1, 0],
-      i + 2,
-    );
+    const y = 0.091 - i * .019;
+    const r = [.0099, .0101, .0096, .0085][i]!;
+    const through = i < (pot ? 3 : 2);
+    const x = (pot ? [.055, .068, .054, .095] : [.0705, .0702, .089, .065])[i]!;
+    const h = (pot ? [.085, .067, .05, .016] : [.077, .059, .029, .015])[i]!;
+    const rail = (pot ? .028 : .019) + .001 * i;
+    const tip = (pot ? [.009, .015, .007, .009] : [.011, .015, .012, .008])[i]!;
+    const knuckle = .121 + pad - .0015 * i;
+    const fold = .65 * y + .35 * h;
+    const back = through ? x + .013 : x + .001;
+    fingers.push(loft([
+      [knuckle, y, .017, r * .78],
+      [knuckle + .004, y, .005, r * 1.08, r * 1.11],
+      [knuckle + .003, y, -.004, r * 1.16, r * 1.09],
+      [knuckle, y, -.011, r * 1.14, r * 1.05],
+      [knuckle - .0025, y, -.0155, r * 1.073],
+      [knuckle - .007, y, -.019, r],
+      [.049 + .5 * knuckle, .5 * (y + fold), -.0102 - .5 * rail, r * 1.012],
+      [.105, fold, -rail, r * 1.04],
+      [.100, fold, -rail - .0009, r * 1.03],
+      [.095, .55 * y + .45 * h, -rail - .001, r],
+      [.0475 + .5 * back, .45 * y + .55 * h, -rail - .00075, r * .955],
+      [back, .35 * y + .65 * h, -rail, r * .91],
+      [x + (through ? .004 : -.001), h, -rail + .005, r],
+      [x, h, -.010, r * .89],
+      [x, h, -.002, r * .89, r * .91],
+      [x + .001, h + .001, tip * .46, r * .82, r * .884],
+      [x + .003, h + .001, tip * .85, r * .67],
+      [x + .005, h + .001, tip, r * .42],
+      [x + .006, h + .001, tip + .001, .0001],
+    ], 16, [-1, 0, .46], i + 2, [13.5, 16.22],
+      [0, 1, 2, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 8, 9, 10, 11, 12, 13, 14]));
   }
-  // Opposed thumb crosses the near rim of the handle. Nail, cuticle and
-  // two folds under the joint have their own surface response.
-  loft(
-    b,
-    [
-      [0.139, 0.053, 0.063, 0.017],
-      [0.122, 0.068, 0.054, 0.021],
-      [0.109, 0.079, 0.047, 0.021],
-      [0.101, 0.091, 0.037, 0.016],
-      [0.096, 0.098, 0.029, 0.0156],
-      [0.093, 0.101, 0.024, 0.0141],
-      [0.088, 0.105, 0.017, 0.0146],
-      [0.081, 0.109, 0.008, 0.0133],
-      [0.077, 0.11, 0.001, 0.012],
-      [0.075, 0.11, -0.005, 0.009],
-      [0.074, 0.109, -0.01, 0.003],
-      [0.074, 0.109, -0.011, 0.0001],
-    ],
-    0xc98b67,
-    18,
-  );
-  loft(
-    b,
-    [
-      [0.089, 0.115, 0.019, 0.0004, 0.002],
-      [0.087, 0.116, 0.016, 0.0018, 0.0068],
-      [0.081, 0.12, 0.007, 0.0022, 0.0076],
-      [0.078, 0.121, 0.002, 0.0016, 0.0065],
-      [0.077, 0.121, 0, 0.0001, 0.004],
-    ],
-    0xe4ac8c,
-    10,
-    [0.42, 0.84, 0.12],
-  );
-  for (let i = 0; i < 2; i++) {
-    const d = i * 0.003;
-    b.curve(
-      [0.088 + d, 0.111 - d, 0.03 + d],
-      [0.096 + d, 0.115 - d, 0.024 + d],
-      [0.103 + d, 0.11 - d, 0.022 + d],
-      0.00041,
-      0x965941,
-      M.Skin,
-      5,
-    );
-  }
+  // Oppose the curled fingers with the pad of the thumb.
+  const z = pot ? .011 : -.0039;
+  const thumb = loft([
+    [.139, .053, .063, .017],
+    [.122, .068, .054, .021],
+    [.109, .079, .047, .021],
+    [.101, .091, .037 + z * .5, .016],
+    [.096, .098, .031 + z * .69, .0156],
+    [.093, .101, .026 + z * .81, .0141],
+    [.088, .105, .021 + z, .0146],
+    [.081, .109, .019 + z, .0133],
+    [.075, .11, .018 + z, .012],
+    [.07, .11, .017 + z, .009],
+    [.067, .109, .016 + z, .005],
+    [.066, .109, .016 + z, .0001],
+  ], 24, [-.23, .79, .84], 1, [6.45, 9.17]);
+  sculptHand(b, palm, thumb, fingers);
   cuff(b, pot ? Fx.PourSleeve : Fx.Sleeve);
 }
 
@@ -218,8 +85,27 @@ export function hand(b: Mesh, pot: boolean) {
 export function cuff(b: Mesh, group: Fx) {
   b.fx = group;
   b.at([0, 0, 0]);
-  const sleeve = (rings: [number, number][], color: number) =>
-    b.lathe([0, 0, 0], [0, 0, 1], rings, color, M.Cloth, 20);
+  // The coffee arm is visible in its entirety when looking into the lap.
+  // One continuous sleeve runs over the elbow into the shoulder seam.
+  const upper: [number, number][] = group === Fx.Sleeve || group === Fx.PourSleeve || group === Fx.RestCuff ? [
+    [.863, .08], [.927, .076], [.969, .079], [1, .081], [1.035, .08], [1.09, .077],
+    [1.135, .083], [1.174, .083], [1.257, .078], [1.381, .082], [1.56, .091],
+    [1.72, .092], [1.823, .096], [1.848, .098], [1.87, .096], [2, .085],
+    [2.068, .069], [2.14, .035], [2.158, 0],
+  ] : [[1, .084]];
+  const sleeve = (rings: [number, number][], color: number) => {
+    // Sample the crests between the longer forearm sections. The soft
+    // knit drapes over the arm without a faceted outline when raised.
+    const profile: [number, number][] = [];
+    for (let i = 0; i < rings.length; ++i) {
+      const current = rings[i]!, next = rings[i + 1];
+      profile.push(current);
+      if (!next || current[0] < .15 || next[0] > .97 || next[0] - current[0] < .035) continue;
+      const radius = (9 * (current[1] + next[1]) - rings[i - 1]![1] - rings[i + 2]![1]) / 16;
+      profile.push([.5 * (current[0] + next[0]), radius]);
+    }
+    b.lathe([0, 0, 0], [0, 0, 1], profile, color, M.Cloth, group === Fx.RestCuff ? 16 : 20);
+  };
   sleeve(
     [
       [0, 0],
@@ -261,7 +147,7 @@ export function cuff(b: Mesh, group: Fx) {
       [0.692, 0.077],
       [0.74, 0.071],
       [0.82, 0.074],
-      [1, 0.084],
+      ...upper,
     ],
     0x345551,
   );

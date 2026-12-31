@@ -253,10 +253,12 @@ function fittings(b: Mesh) {
   b.at([-4, 0, 0], -Math.PI / 2);
   // Ground coffee spilled beside the carafe and ceramic canister labels.
   const rand = random(0xd00c);
-  for (let i = 0; i < 69; i++) {
-    const x = -0.644 + rand() * 0.106,
-      z = 0.373 + rand() * 0.233;
-    const r = rand() * 0.0015 + 0.0004;
+  for (let i = 0; i < 149; i++) {
+    const a = rand() * Math.PI * 2;
+    const scatter = rand() ** 2 * .078;
+    const x = -.552 - .031 * Math.sin(i * 3.162) + scatter * Math.sin(a),
+      z = .376 + .074 * Math.sin(i * 3.162) + scatter * Math.cos(a) * 1.6;
+    const r = rand() ** 2 * .0013 + .00025;
     b.plate(
       [x, 0.9393, z],
       r * 2,
@@ -265,8 +267,8 @@ function fittings(b: Mesh) {
       M.Wood,
       Fx.None,
       undefined,
-      right,
-      flat,
+      [Math.cos(a), 0, Math.sin(a)],
+      [Math.sin(a), 0, -Math.cos(a)],
     );
   }
   b.at([0, 0, 0]);

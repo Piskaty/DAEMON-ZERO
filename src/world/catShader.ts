@@ -1,5 +1,6 @@
 import { catBed, catCentre as centre, catHead, collar, orbitCos, orbitRadius, orbitSin, orbitX, orbitZ } from './catMotion';
 import { petPad } from './catTouch';
+import { reachPaw, sole } from './catPaw';
 import { Fx } from './mesh';
 import { add, lantern } from './space';
 
@@ -23,7 +24,7 @@ float catShadeOnSill(vec3 p){
  float chest=length((at-vec2(.091,.018))*vec2(.91,1.));
  float nearPaw=length((at-vec2(.151+.011*catMuscle.x,.068))*vec2(.9,1.));
  float farPaw=length(at-vec2(.183,.034)-.0077*catMuscle.y);
- float toe=min(nearPaw+.007*max(0.,-catMuscle.x),farPaw+.007*max(0.,-catMuscle.y));
+ float toe=min(nearPaw+.007*max(0.,-catMuscle.x)+.094*catReach.x,farPaw+.007*max(0.,-catMuscle.y));
  shade=max(shade,.86*(1.-smoothstep(.012,.036,toe)));
  return max(shade,max(.64*(1.-smoothstep(.051,.119,under)),
                        (.68-.32*catPose.y)*(1.-smoothstep(.02,.107,chest))));
@@ -64,6 +65,10 @@ export function poseCat(depthOnly: boolean) {
         // near shoulder. Keep the exposed cheek clear of the inner fold.
         float lean=max(.0,catTurn.y)*stretch*smoothstep(.058,.126,p.y);
         posed.xz+=vec2(.021,-.054)*lean;
+        // The resting head presses into the near side of the ruff.
+        // Give that cheek room to overlap rather than clipping the jaw.
+        float hollow=smoothstep(.036,.103,p.x)*smoothstep(.027,.073,p.y);
+        posed.z-=.025*hollow*smoothstep(.008,.051,p.z)*(1.-lift);
         float rise=smoothstep(.008,.078,p.x)*(1.-smoothstep(.092,.149,p.x));
         posed.y+=.008*max(.0,-catTurn.y)*lift*rise*smoothstep(.082,.122,p.y);
         float leanPaw=catMuscle.x-catMuscle.y;
@@ -96,6 +101,7 @@ export function poseCat(depthOnly: boolean) {
         float spread=.0032*plant*toes*sin(6.283185*(uv.x-.5));
         posed.xz+=.0108*pressure*wrist*axis+spread*vec2(-axis.y,axis.x);
         posed.y+=wrist*(.008*flex*(1.-.53*toes)-.0047*plant*smoothstep(.001,.032,p.y));
+        ${reachPaw(depthOnly)}
       }
       P=posed+${bed};
     }else if(fx==${Fx.CatTail}){
@@ -135,9 +141,16 @@ export function poseCat(depthOnly: boolean) {
         P.z-=scruff*(.005+.008*throat);
         P.y-=scruff*throat*.0104;
         P.y-=.0012*catMuscle.z*throat*(1.-smoothstep(.018,.048,P.z));
+        if(catOffer.w>.0 && color.b<.98){
+          vec3 brush=vec3(-.046,.021,.024);
+          vec3 run=vec3(.011,.012,-.002);
+          vec3 stroke=brush+run*clamp(dot(P-brush,run)/dot(run,run),.0,1.);
+          float wake=(1.-smoothstep(.004,.024,length(P-stroke)))*catOffer.w;
+          P+=vec3(.0016,-.0012,-.0009)*wake;
+        }
         if(catTouch.y>0.){
           float push=catTouch.y*(1.-smoothstep(.003,.024,length(P-${petPad})));
-          P+=vec3(.0019,-.0021,-.0017)*push;
+          P+=vec3(.0026,-.0029,-.0023)*push;
         }
         ${depthOnly ? '' : 'N.y+=.18*scruff*throat;'}
       }else if(fx==${Fx.CatEar}){
@@ -306,7 +319,7 @@ vec3 coat(vec3 rest,vec3 p,out vec2 flow,out vec3 comb,out float density){
  if(fx==${Fx.CatTail}){
    flow=vec2(uv.x*1.1,h*3.1);
    comb=vec3(.91-smoothstep(.58,.8,h),-smoothstep(.39,.76,h),.3);
-   float band=cos(59.4*h+.51*sin(6.283*uv.x)+.64*sin(22.*h));
+   float band=cos(59.4*h+.51*sin(6.283*uv.x)+.64*sin(22.*h)+.31*sin(31.42*uv.x+67.*h));
    vec3 plate=texture(tabby,vec2(.534+.44*h,.39+.26*cos(6.283*uv.x)),-.31).rgb;
    return mix(ginger,plate,.69)*(1.-.33*smoothstep(-.17,.82,band+.6*(plate.g-.55))-.21*smoothstep(.86,.95,h));
  }
@@ -320,7 +333,13 @@ vec3 coat(vec3 rest,vec3 p,out vec2 flow,out vec3 comb,out float density){
    if(C.g<.96)tint=mix(tint,milk,.43*smoothstep(.33,.7,h));
    float row=sin(6.283*(uv.x-.5))*2.13;
    float toe=abs(row-clamp(round(row),-1.,1.));
-   return tint*(1.-.18*(1.-smoothstep(.025,.27,toe))*smoothstep(.73,.89,h));
+   if(C.r>.75&&p.y<.009&&p.x>.11){
+     ${sole}
+     float skin=(1.-smoothstep(.67,1.047,pad))*exposed;
+     density*=1.-.86*skin;
+     tint=mix(tint,vec3(.967,.637,.573)*(.81+.2*(1.-pad)),skin);
+   }
+   return tint*(1.-.143*(1.-smoothstep(.025,.27,toe))*smoothstep(.73,.89,h));
  }
  if(fx==${Fx.CatEar}){
    float pinna=sign(rest.x)*sin(6.283*(uv.x-.5));
@@ -352,7 +371,7 @@ vec3 coat(vec3 rest,vec3 p,out vec2 flow,out vec3 comb,out float density){
    if(C.g>.91||C.r<.5)return C;
    vec2 nose=vec2(362.,365.)+rest.xy*vec2(4456.,-4701.);
    float groove=(1.-smoothstep(.0003,.0013,abs(rest.x)))*smoothstep(.026,.034,-rest.y);
-   return mix(C,texture(tabby,nose/vec2(1408.,704.),-.43).rgb,.84)*(1.-.14*groove);
+   return mix(C,texture(tabby,nose/vec2(1408.,704.),-.43).rgb,.84)*(1.-.23*groove);
  }
  // Narrow, radiating facial hairs and a longer fringe below the cheek.
  flow=vec2(uv.x*2.66+rest.y*2.1,-rest.y*7.23);
@@ -402,6 +421,16 @@ export const shadeCat = (forReflection: boolean) => `
    vec3 comb;
    float density;
    vec3 tint=coat(rest,p,flow,comb,density);
+   if(fx==${Fx.CatHead}&&catOffer.w>.0){
+     vec3 start=vec3(-.046,.021,.024),run=vec3(.011,.012,-.002);
+     float along=sat(dot(rest-start,run)/dot(run,run));
+     vec3 delta=rest-start-along*run;
+     float wake=(1.-smoothstep(.005,.026,length(delta)))*catOffer.w;
+     float part=clamp((delta.x-delta.y)*93.,-1.,1.);
+     flow+=vec2(.031*part,.025+.016*along)*wake;
+     comb=mix(comb,catForward(vec3(part+.17,.86-part,-.47)),wake*.81);
+     tint*=1.+(.136*part-.091)*wake;
+   }
    vec3 toward=${centre}-P;
    // The short neck and the scruff share a coat. The crest folds under
    // the jaw when the animal looks back over its shoulder, so the two
@@ -416,6 +445,26 @@ export const shadeCat = (forReflection: boolean) => `
      scruff=exposed*skin*(1.-smoothstep(-.003,.042,-toward.x));
      n=normalize(mix(n,normalize(radial+.0001),.68*scruff));
      tint=mix(tint,vec3(.721,.462,.267),.57*scruff);
+   }
+   vec3 seat=P-${bed};
+   if(fx==${Fx.CatHead}||fx==${Fx.CatBody}){
+     // A shared contour in the compressed fur. The jaw slides away
+     // as the cat wakes, exposing a darker layer of undercoat.
+     vec3 seam=seat-vec3(.083,.092,.047);
+     float cheek=(1.-catPose.y)*smoothstep(.004,.042,seat.z)*
+       (1.-smoothstep(.51,1.31,length(seam.xy*vec2(34.,19.))));
+     scruff=max(scruff,cheek);
+     vec3 contour=normalize(vec3(.073,-.18,.86)+seam*vec3(3.,16.,3.));
+     n=normalize(mix(n,contour,.82*cheek));
+     tint=mix(tint,vec3(.704,.434,.25),.57*cheek);
+     comb=mix(comb,vec3(-.69,-1.,-.39),.72*cheek);
+   }
+   float elbow=0.;
+   if(fx==${Fx.CatBody}||fx==${Fx.CatPaw}){
+     vec3 join=seat-vec3(.045,.048,.065);
+     elbow=(1.-smoothstep(.58,1.18,length(join.xy*vec2(21.,31.))))*smoothstep(.038,.071,seat.z);
+     n=normalize(mix(n,normalize(vec3(-.31,-.24,.75)+join*vec3(9.,11.,3.)),.75*elbow));
+     tint=mix(tint,vec3(.741,.446,.223),.63*elbow);
    }
    if(fx<=${Fx.CatHead}&&C.b<.98)tint*=.87+.34*C.b;
    float fibre=.0;
@@ -461,13 +510,14 @@ export const shadeCat = (forReflection: boolean) => `
       contact*=1.-.38*jaw;
    }
    contact=mix(contact,.79,scruff);
+   contact=mix(contact,.68,elbow);
    if(catTouch.w>.6){
-     vec3 finger=P-(${centre}+catForward(${petPad}));
+     vec3 finger=P-mix(${centre}+catForward(${petPad}),catOffer.xyz,catReach.w);
      float occlusion=1.-smoothstep(.006,.041,length(finger));
      vec3 across=finger+.063*cameraRight-vec3(0.,.029,.0);
      float palmShade=1.-smoothstep(.023,.126,length(across));
      float reachHand=smoothstep(.72,1.,catTouch.w);
-     contact*=1.-reachHand*min(.72,.58*occlusion*catTouch.y+.31*palmShade);
+     contact*=1.-reachHand*min(.72,.58*occlusion*(catTouch.y+catReach.z)+.31*palmShade);
      opalVis*=1.-reachHand*.35*palmShade;
    }
    opalVis=mix(opalVis,.58,scruff);
@@ -496,7 +546,15 @@ export const shadeCat = (forReflection: boolean) => `
         l+=vec3(.14,.11,.08)*glint(key,reflect(-v,n),.48)*roomLight*shaft;
       }else{
         float nose=C.r>.5?1.:.16;
+        ${forReflection ? '' : `
+        // Fine dimpling of the nasal planum. Break up both the rose
+        // pigment and the much narrower, moist surface reflection.
+        vec3 pores=texture(groom,rest.xy*vec2(8.7,10.3),-.33).rgb-.5;
+        l*=1.+pores.g*.24*nose;
+        n=normalize(n+catForward(pores)*.24*nose);
+        `}
         l+=roomLight*vec3(.33,.216,.19)*glint(key,reflect(-v,n),.33)*nose;
+        l+=vec3(.22,.294,.34)*glint(rail,reflect(-v,n),.26)*nose*sky;
       }
    }else{
       // The broad longitudinal lobe and the tight rim crossing both

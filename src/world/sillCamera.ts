@@ -3,11 +3,16 @@ import { clamp, range, type Pose, type Vec } from './space';
 
 // Keep the side the viewer approached from. The lens ends in front of
 // the board, clear of the handle, fan, books, glass and the moving tail.
-export function watchCat(from: Vec): Pose {
-  const x = catBed[0] + .04, z = catBed[2] + .03;
-  const yaw = clamp(Math.atan2(x - from[0], Math.max(.19, from[2] - z)), -.74, .67);
+export function watchCat(from: Vec, aspect = 1): Pose {
+  // Portrait displays crop the horizontal field of view. Bias the
+  // landing towards the face and lifted paw before the kneel begins.
+  const narrow = 1 - range(aspect, .44, .78);
+  const centre = catBed[0] + .04, z = catBed[2] + .03;
+  const yaw = clamp(Math.atan2(centre - from[0], Math.max(.19, from[2] - z)), -.74 + .444 * narrow, .67);
+  const x = centre + narrow * (.068 - .026 * range(-yaw, 0, .3));
+  const radius = .45 + .067 * narrow;
   return {
-    eye: [x - .45 * Math.sin(yaw), .824, z + .45 * Math.cos(yaw)],
+    eye: [x - radius * Math.sin(yaw), .824, z + radius * Math.cos(yaw)],
     pitch: -.295, yaw,
   };
 }

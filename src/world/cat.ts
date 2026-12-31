@@ -50,6 +50,12 @@ function trunk(b: Mesh) {
     if (y < 6 || y > 141 || x < 42) return;
     return [-0.19, -1.6, (z + 16) * 0.011];
   }, 14.8, 7.8, .53, 0xffedde);
+  // The short fur changes direction over the scapula. Comb longer,
+  // finer strands down the folds that meet the elbow and sleeping cheek.
+  groom(b, hide, 12400, 12831, ([x,y,z]) => {
+    if (y < 24 || y > 141 || x < 12 || x > 117 || z < 22) return;
+    return [.12 + .75 * range(y, 36, 112), -1.1, .25];
+  }, 13.8, 5.2, .38);
 }
 
 // A parallel transported polar frame prevents 180° twists along the tail
@@ -78,15 +84,19 @@ function sweep(b: Mesh, knots: Sections, rings: number, sides: number, pads = 0)
       // arches. They close along the scalloped ends of all four toes.
       // A round tube pinched off at a point loses these furrows in profile.
       const finger = d * 2.13;
-      const groove = bell((finger - Math.max(-1, Math.min(1, Math.round(finger)))) * 4.25);
+      const line = Math.max(-1, Math.min(1, Math.round(finger)));
+      const groove = bell((finger - line) * (4.38 + .29 * line));
       const pressure = range(t, .59, .79);
       const toe = range(t, .60, .85);
-      const crease = 3.12 * groove + 2.26 * finger * finger + .58 * finger;
-      const projection = toe * (3.4 - crease);
+      // The centre toes bear most of the weight. The outer and inner
+      // digits are shorter and diverge, mirrored between the forefeet.
+      const inside = pads === 2 ? -finger : finger;
+      const crease = 2.06 * groove + 1.84 * finger * finger + .91 * inside;
+      const projection = toe * (2.96 - crease + .78 * Math.sin(inside * 2.76));
       v[0] += tangent[0] * projection;
       v[2] += tangent[2] * projection;
       v[1] += height * (Math.sign(a) * Math.abs(a) ** .68 - a) * pressure;
-      v[1] += height * pressure * a * (.11 - .21 * groove);
+      v[1] += height * pressure * a * (.049 - .157 * groove + .049 * inside);
     }
     if (pads || v[2] < 95) v[1] = Math.max(0.41, v[1]);
     return v;
@@ -113,8 +123,8 @@ function forelegs(b: Mesh) {
     // The effect is shared. The red channel selects the planted forefoot
     // so the guard hairs and skin follow the same weight transfer.
     const skin = sweep(b, wrist, 31, 48, i + 1);
-    groom(b, skin, 860, 327 + i, ([,y], _u,v) =>
-      y < 7 || v > .97 ? undefined : [1, -.53, i ? .8 : .16], 6.8, 2.58, .37, i ? 0x80f3cd : 0xfff3cd);
+    groom(b, skin, 1330, 327 + i, ([,y], _u,v) =>
+      y < 5 || v > .98 ? undefined : [1, -.53, i ? .8 : .16], 7.2, 2.68, .34, i ? 0x80f3cd : 0xfff3cd);
   }
 }
 
@@ -123,15 +133,17 @@ function tail(b: Mesh) {
   const skin = sweep(b, [
     [-194, 89, -29, 12, 14], [-230, 57, 7, 23, 23],
     [-222, 29, 44, 23, 22], [-186, 22, 61, 22, 22],
-    [-131, 19, 73, 21, 21], [-81, 18, 75, 20, 20],
-    [-38, 19, 66, 21, 20], [0, 22, 76, 20, 19],
-    [24, 16, 104, 18.5, 18.5], [39, -15, 122, 18, 17.9],
-    [45, -49, 129, 17.6, 16.4], [56, -74, 132, 16.4, 15.8],
-    [76, -85, 129, 15.6, 14.8], [91, -83, 121, 12.8, 12.3], [99, -76, 119, 0.4, 0.4],
+    [-131, 18, 73, 19.9, 21], [-81, 17, 74, 19.5, 20],
+    [-38, 19, 66, 20, 20], [-1, 21, 76, 19, 19],
+    [24, 15, 104, 18.5, 18.5], [38, -15, 122, 17.3, 17.6],
+    [42, -49, 129, 16.4, 16.1], [51, -74, 132, 15.9, 15.3],
+    [71, -88, 129, 15.1, 14.5], [88, -89, 124, 11.6, 11.1], [101, -83, 121, 0.4, 0.4],
   ], 56, 24);
   groom(b, skin, 2210, 4567, ([,y], _u, t) => (y < 5 && t < 0.53) ? undefined :
     [0.83 - range(t, 0.57, 0.7) * (1 - range(t, 0.82, 0.94)), -range(t, 0.4, 0.62), 0.07],
   8.6, 4.18, 0.45);
+  groom(b, skin, 1460, 419, ([,y], _u, t) =>
+    y > -25 || t < .76 ? undefined : [1, -1.3 + 1.94 * range(t, .77, .98), -.19], 9.2, 4.55, .33);
 }
 
 export function sleepingCat(b: Mesh) {

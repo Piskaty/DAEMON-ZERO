@@ -23,12 +23,17 @@ const free: Walk['touchState'] = {
   camera: 'away',
   winding: false,
   prints: 0,
+  projecting: false,
+  framing: false,
+  shadowPlay: '',
   header: '',
   title: '',
   paused: false,
   panel: null,
   seated: false,
   resting: false,
+  cupBusy: false,
+  petting: false,
   atMonitor: false,
   direction: 0,
   stopping: false,
@@ -172,6 +177,37 @@ describe('thumb controls', () => {
     }
   });
 
+  it('keeps the cup action and Sip reachable without moving exit controls', () => {
+    const g = play();
+    Object.assign(g.save.apartment!, { cup: 'hand', sips: 3 });
+    for (const [w, h] of [[320, 480], [844, 390]] as const) for (const seated of [true, false]) {
+      const deck = (hit: string) => apartmentDeck(w, h, g, { ...free, hit, seated, resting: !seated });
+      const idle = deck(''), action = deck('Put mug down');
+      expect(action.stick).toBeUndefined();
+      expect(keys(action)).toEqual(expect.arrayContaining(['c', 'e', seated ? ' ' : 'Escape']));
+      for (const b of action.buttons) {
+        const tap = new TouchContacts().begin(1, b.x + b.w / 2, b.y + b.h / 2, action, true);
+        expect(tap.key).toBe(b.action[1]);
+        if ([' ', 'Escape', 'F3'].includes(b.action[1])) {
+          const previous = idle.buttons.find(v => v.action[1] === b.action[1])!;
+          expect([b.x, b.y]).toEqual([previous.x, previous.y]);
+        }
+      }
+    }
+  });
+
+  it('exposes the tap while emptying a held cup without advertising a second sip', () => {
+    const g = play();
+    Object.assign(g.save.apartment!, { cup: 'hand', sips: 2 });
+    for (const [w, h] of [[320, 480], [844, 390]] as const) {
+      const deck = apartmentDeck(w, h, g, { ...free, hit: 'Rinse sink', cupBusy: true });
+      expect(keys(deck)).not.toContain('c');
+      expect(keys(deck)).toContain('e');
+      const button = deck.buttons.find(b => b.action[1] === 'e')!;
+      expect(new TouchContacts().begin(1, button.x + button.w / 2, button.y + button.h / 2, deck, true).key).toBe('e');
+    }
+  });
+
   it('exposes calls, the chair, evidence and loopback without movement behind them', () => {
     const g = play();
     const state = (changes: Partial<Walk['touchState']>) =>
@@ -183,6 +219,11 @@ describe('thumb controls', () => {
       expect(keys(deck)).toEqual(panel === 'door' ? ['1', '2', 'Escape'] : ['Escape']);
     }
     expect(state({ panel: 'close' }).look).toBeFalsy();
+    expect(keys(state({ projecting: true }))).toEqual(expect.arrayContaining(['o', 'y']));
+    const framing = state({ projecting: true, framing: true });
+    expect(keys(framing)).toEqual(['r', '-', '+', 'y']);
+    expect(framing.look).toBe(true);
+    expect(framing.stick).toBeUndefined();
     expect(keys(state({ panel: 'reply' }))).toEqual(['1', '2', 'Escape']);
     expect(keys(state({ panel: 'inbox' }))).toEqual(['n', 'k', 'Escape']);
     expect(keys(state({ direction: 1 }))).toEqual([' ']);
@@ -191,7 +232,15 @@ describe('thumb controls', () => {
     expect(keys(state({ hit: 'Use terminal' }))).not.toContain('F3');
     expect(keys(state({ seated: true }))).toEqual(expect.arrayContaining([' ', 'F3']));
     expect(state({ resting: true }).stick).toBeUndefined();
-    expect(keys(state({ resting: true, hit: 'Pet cat' }))).toEqual(expect.arrayContaining(['e', 'Escape']));
+    for (const hit of ['Pet cat', 'Offer a finger', 'Another stroke']) {
+      const buttons = state({ resting: true, hit }).buttons;
+      const actions = buttons.map(b => b.action);
+      expect(actions).toContainEqual([hit, 'e', true]);
+      expect(actions).toContainEqual(['Get up', 'Escape']);
+      const reply = state({ resting: true, petting: true, hit: '' }).buttons;
+      expect(reply.find(b => b.action[0] === 'Get up')?.y).toBe(buttons.find(b => b.action[0] === 'Get up')?.y);
+      expect(reply.some(b => b.action[1] === 'e')).toBe(false);
+    }
     expect(keys(state({ paused: true }))).toEqual(['Escape']);
     expect(state({ loopback: true }).stick).toBeUndefined();
     expect(keys(state({ loopback: true }))).toEqual(['Escape', 'a', 's', 'd']);
@@ -199,6 +248,27 @@ describe('thumb controls', () => {
     expect(keys(state({ loopback: true }))).toContain('c');
     g.night.offline = true;
     expect(keys(state({ loopback: true }))).toEqual(['Escape', '1', '2']);
+  });
+
+  it('keeps the same finger on shadow play across aim and curl changes', () => {
+    const game = play();
+    const state = { ...free, projecting: true };
+    const deck = apartmentDeck(390, 844, game, { ...state, shadowPlay: 'ready' });
+    const hand = deck.buttons.find(b => b.action[1] === '@shadow')!;
+    const contacts = new TouchContacts();
+    const x = hand.x + hand.w / 2, y = hand.y + hand.h / 2;
+    expect(contacts.begin(1, x, y, deck, true).key).toBe('@shadow');
+    expect(contacts.begin(2, 99, 325, deck, true).role).toBe('look');
+    expect(contacts.move(1, x, y - 53)?.t.key).toBe('@shadow');
+    expect(contacts.pressed).toContain('@shadow');
+    for (const shadowPlay of ['raised', 'ears']) {
+      const changed = apartmentDeck(390, 844, game, { ...state, hit: '', shadowPlay });
+      const button = changed.buttons.find(b => b.action[1] === '@shadow')!;
+      expect([button.x, button.y]).toEqual([hand.x, hand.y]);
+    }
+    contacts.end(1);
+    expect(contacts.pressed).toEqual([]);
+    expect(keys(apartmentDeck(390, 844, game, { ...state, framing: true }))).not.toContain('@shadow');
   });
 });
 

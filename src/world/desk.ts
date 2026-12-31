@@ -1,6 +1,7 @@
+import { rug } from './rug';
 import { keyboard } from './keyboard';
 import { spineUV } from './printShop';
-import { type Vec, deskAngle, origin, speakerJack, tubeSize, unit } from './space';
+import { type Vec, desk, deskAngle, origin, speakerJack, tubeSize, unit } from './space';
 import { Mesh, M, Fx } from './mesh';
 import { taskChair } from './chair';
 import { deskEffects } from './deskEffects';
@@ -597,9 +598,7 @@ export function workstation(b: Mesh) {
   // Handset on desk
   b.box(-0.553, 0.814, 0.349, 0.109, 0.029, 0.193, black, M.Enamel, 0.013, Fx.Phone);
   b.label([-0.553, 0.829, 0.347], 0.093, 0.146, 'CALL|4B   •   LINE', 0x6aeee1, M.Sign, Fx.Signal, right, up);
-  for (let i = 0; i < 6; i++) b.box(-0.57 + i * 0.007, 0.83, 0.264, 0.003, 0.002, 0.005, cream);
-  for (let i = 0; i < 4; i++)
-    b.box(-0.921, 0.809 + i * 0.019, 0.297, 0.233, 0.018, 0.274, i === 3 ? 0x5d4531 : cream, M.Cloth, 0.004);
+  for (let i = 0; i < 6; i++) b.box(-0.57 + i * 0.007, 0.83, 0.264, 0.003, 0.002, 0.005, cream, M.Steel, 0, Fx.Phone);
   // Coaster in the real mug landing zone. The scattered paperwork sits
   // clear of the handset, and of the drawer when open.
   b.lathe(
@@ -630,14 +629,25 @@ export function workstation(b: Mesh) {
     M.Steel,
     32,
   );
-  // Untrimmed page blocks, headbands and a red ribbon bookmark.
+  // The notebooks have migrated a few millimetres. Printed cloth spines
+  // face the window. Their page blocks sit back from the board edges.
   for (let i = 0; i < 4; i++) {
     const y = 0.809 + 0.019 * i;
-    b.box(-1.034, y, 0.297, 0.009, 0.019, 0.274, i % 2 ? 0x643a28 : 0x3c4742, M.Leather);
-    b.box(-0.919, y - 0.008, 0.297, 0.228, 0.0021, 0.276, i % 2 ? 0x513827 : iron, M.Leather);
-    for (let j = 0; j < 4; j++)
-      b.plate([-0.92, y - 0.005 + j * 0.003, 0.4342], 0.218, 0.0006, 0x9c7951, M.Cloth);
+    const turn = [.052, -.038, -.014, 0][i]!;
+    const cover = [0x303f40, 0x683629, 0x222e35, 0x633f27][i]!;
+    b.at(desk(-.921 + .049 * turn, y, .297 - turn * .091), deskAngle + turn);
+    b.box(.002, 0, 0, .224, .015, .271, i === 2 ? 0xb9a382 : cream, M.Cloth);
+    b.box(-.113, 0, 0, .008, .019, .275, cover, M.Leather, .0026);
+    b.plate([-.1171, 0, 0], .263, .017, 0xffffff, M.Print, Fx.None, spineUV([2, 8, 3, 5][i]!), [0, 0, 1]);
+    for (const sign of [-1, 1])
+      b.box(.002, sign * .0083, 0, .23, .0022, .276, cover, M.Leather);
+    for (let j = 0; j < 6; j++) {
+      const tone = (j + i) % 3 ? 0xb69b77 : 0x926f48;
+      b.plate([.001, -.005 + j * .002, .1357], .221, .00046, tone, M.Cloth);
+      b.plate([.1143, -.005 + j * .002, .0], .267, .00053, tone, M.Cloth, Fx.None, undefined, [0, 0, -1]);
+    }
   }
+  b.at(origin, deskAngle);
   b.quad(
     [-0.897, 0.84, 0.432],
     [-0.883, 0.84, 0.432],
@@ -656,11 +666,8 @@ export function workstation(b: Mesh) {
   );
   b.label([-0.921, 0.877, 0.297], 0.19, 0.157, '@MERIDIAN|FIELD NOTES', cream, M.Print, Fx.None, right, up);
   b.rod([-0.94, 0.883, 0.203], [-0.791, 0.884, 0.276], 0.006, black);
-  b.box(-0.022, 0.008, 0.978, 2.04, 0.016, 1.84, 0x693832, M.Cloth);
-  for (let j = 0; j < 4; j++)
-    for (const s of [-1, 1]) {
-      b.box(0, 0.017, 0.978 + s * (0.85 - j * 0.026), 1.978, 0.002, 0.009, j % 2 ? iron : 0xbf9762, M.Cloth);
-      b.box(s * (0.971 - j * 0.026), 0.017, 0.978, 0.008, 0.003, 1.73, j % 2 ? iron : cream, M.Cloth);
-    }
+  b.rod([-.815, .884, .264], [-.802, .884, .271], .0064, 0xb38852, M.Steel, 8);
+  b.rod([-.936, .889, .205], [-.891, .89, .227], .0014, 0xd5ad6a, M.Steel, 5);
+  rug(b);
   taskChair(b);
 }

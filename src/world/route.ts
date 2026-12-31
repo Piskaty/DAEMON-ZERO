@@ -1,4 +1,4 @@
-import { add, blockers, bounds, clamp, collide, lerp, mix, range, rayScalar, rotate, tween, type Pose, type Vec } from './space';
+import { add, blockers, bounds, chair, clamp, collide, lerp, mix, range, rayScalar, rotate, tween, type Pose, type Vec } from './space';
 
 // Walk the same furniture silhouettes as the player. A corner is slightly
 // farther from the obstacle than the body, leaving room to round the bend.
@@ -84,7 +84,17 @@ export class WalkRoute {
   }
 
   contacts(progress: number) {
-    return Math.floor(this.steps * progress + 0.75);
+    return Math.floor(this.gait(progress));
+  }
+
+  gait(progress: number) {
+    return this.steps * this.travel(progress) + .75;
+  }
+
+  // A smoothstep alone sprints through the middle of a long traverse.
+  // Spend more time at an even cadence while keeping zero endpoint speed.
+  private travel(progress: number) {
+    return progress + .46 * progress * (1 - progress) * (1 - 2 * progress);
   }
 
   private point(distance: number): Vec {
@@ -96,6 +106,7 @@ export class WalkRoute {
 
   place(pose: Pose, progress: number) {
     if (progress === 0 || progress === 1 || this.length < 0.01) return;
+    progress = this.travel(progress);
     const distance = this.length * progress;
     // Sample symmetrically in arc length for continuous steering through
     // corners without slowing down on each waypoint.
@@ -118,19 +129,39 @@ export class RestTransition {
   elapsed = 0;
   duration: number;
   progress = 0;
-  constructor(private from: Pose, private to: Pose, public rising: boolean) {
-    this.route = new WalkRoute(from, to);
-    this.duration = Math.max(this.route.duration, rising ? 0.62 : 0.76);
+  chairTime: number;
+  private readonly departure: Pose;
+  private readonly stand: number;
+  constructor(private from: Pose, private to: Pose, public rising: boolean, seatTime = 0) {
+    // The seat lies inside the navigation obstacle. Unload the cushion,
+    // pivot past the left armrest, then start the route at standing height.
+    this.departure = seatTime ? chair() : from;
+    this.chairTime = seatTime;
+    this.stand = seatTime / 1.48;
+    this.route = new WalkRoute(this.departure, to);
+    this.duration = this.stand + (seatTime && this.route.length < .02 ? 0 :
+      Math.max(this.route.duration, rising ? 0.62 : 0.76));
   }
 
   advance(dt: number, reduced: boolean) {
     this.elapsed += dt;
-    this.progress = reduced ? 1 : range(this.elapsed, 0, this.duration);
+    this.chairTime = reduced ? 0 : Math.max(0, (this.stand - this.elapsed) * 1.48);
+    if (this.chairTime) {
+      const t = this.elapsed / this.stand;
+      const pose = tween(this.from, this.departure, range(t, 0, .88));
+      const brace = Math.sin(Math.PI * range(t, 0, .626)) * Math.min(1, this.stand / .76);
+      pose.eye[0] -= .067 * brace;
+      pose.eye[1] -= .038 * brace;
+      pose.eye[2] -= .073 * brace;
+      pose.pitch -= .056 * brace;
+      return pose;
+    }
+    this.progress = reduced || this.elapsed >= this.duration ? 1 : range(this.elapsed, this.stand, this.duration);
     if (this.progress >= 1) return this.to;
-    const pose = tween(this.from, this.to, this.progress);
+    const pose = tween(this.departure, this.to, this.progress);
     const late = 0.67 * range(this.route.length, 0.65, 2.4);
     const shift = this.rising ? range(this.progress, 0, 1 - late) : range(this.progress, late, 1);
-    pose.eye[1] = mix(this.from.eye[1], this.to.eye[1], shift) - 0.027 * Math.sin(Math.PI * shift);
+    pose.eye[1] = mix(this.departure.eye[1], this.to.eye[1], shift) - 0.027 * Math.sin(Math.PI * shift);
     pose.pitch -= 0.048 * Math.sin(Math.PI * shift);
     this.route.place(pose, this.progress);
     return pose;

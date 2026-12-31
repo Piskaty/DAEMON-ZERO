@@ -1,19 +1,27 @@
 import { printSlot } from './photoWall';
+import { Ventilator } from './ventilator';
+import { firstBuzz, meterFollow, secondBuzz } from './handset';
 import { Photography } from './photography';
-import { contactPrint } from './filmAlbum';
+import { lanternStand, Projector, projectorBox } from './projector';
 import { stationPrint } from '../game/contactPrint';
 import { Storm } from './frameUniforms';
-import { Sink, sinkTargets, strike } from './sink';
+import { Sink, sinkTargets, strike, basinTarget } from './sink';
+import { MugDrain } from './mugDrain';
 import { focalLength, StationObservation, throughGlass } from './sight';
 import { watchCat } from './sillCamera';
 import { CatTouch } from './catTouch';
+import { catBed } from './catMotion';
 import { PaneContact, withinReach } from './paneContact';
 import { Presence } from './presence';
 import type { GpuProfiler } from '../render/gpuProfiler';
 import { glState } from '../render/glState';
-import { carryInto, CarryMotion, coffeeTiming, LiquidMotion } from './carry';
+import { carryInto, CarryMotion, LiquidMotion } from './carry';
+import { type Landing, PourMotion, Reach, visibleServings } from './reach';
+import { Body } from './body';
+import { BeamHand } from './beamHand';
+import { SpillMotion } from './spill';
 import { doorView, Peephole, behindLens } from './peephole';
-import { Preparation } from './prepare';
+import { claimPreparation, type Preparation } from './prepare';
 import { maxWalkDelta, plant, WalkMotion } from './motion';
 import { RestTransition, WalkRoute } from './route';
 import { FramePacing } from './pacing';
@@ -25,7 +33,10 @@ import {
   type Pose,
   type Vec,
   type Target,
+  add,
   bearings,
+  fan,
+  fanAngle,
   direction,
   clamp,
   range,
@@ -61,7 +72,6 @@ import {
   locations,
   lights,
   previewRail,
-  type Place,
 } from './state';
 import { BG, FG } from '../tui/palette';
 import { caption, font, panel } from '../ui/hud';
@@ -77,6 +87,7 @@ export const targets = [
   ...sinkTargets,
   target('desk', desk(-0.742, 0.866, 0.156), [0.194, 0.153, 0.177], 1.61, deskAngle),
   target('sill', [-0.66, 0.645, -2.77], [0.689, 0.185, 0.294]),
+  target('fan', [fan[0], .79, fan[2]], [.358, .432, .224], 1.5, fanAngle),
   target('cat', [-0.195, 0.676, -2.689], [0.528, 0.209, 0.232], 1.65),
   target('cat', [-0.083, 0.79, -2.694], [0.188, 0.189, 0.183], 1.65),
   target('bed', [-2.664, 0.562, 2.214], [2.318, 0.54, 1.341]),
@@ -98,20 +109,29 @@ export const targets = [
     1.46,
     deskAngle + chairAngle + headsetAngle,
   ),
-  target('lamp', desk(-0.787, 1.18, 0.08), [0.48, 0.88, 0.42], 1.68, deskAngle),
-  target('phone', desk(-0.556, 0.864, 0.367), [0.25, 0.17, 0.29], 1.57, deskAngle),
+  // Reach around the lamp's spring to the coaster. A single box around
+  // the shade and foot would enclose the entire mug from the chair.
+  target('lamp', desk(-.651, 1.489, .186), [.42, .366, .448], 1.68, deskAngle),
+  target('lamp', desk(-.93, 1.196, .012), [.326, .72, .167], 1.68, deskAngle),
+  target('lamp', desk(-.894, .839, -.012), [.259, .137, .21], 1.68, deskAngle),
+  target('phone', desk(-.553, .819, .349), [.174, .044, .247], 1.57, deskAngle),
   target('terminal', desk(0, 0.935, 0.01), [0.86, 0.97, 0.51], 1.92, deskAngle),
   { ...chairSeat, id: 'sit', reach: 1.7 },
   { ...chairBack, id: 'sit', reach: 1.7 },
   target('blinds', [0.89, 1.99, -2.712], [0.19, 1.23, 0.19]),
+  { ...projectorBox, id: 'projector', reach: 1.58 },
   target('window', [0, 1.79, -2.978], [8, 2.52, 0.092], 1.48),
   target('rest', [-2.89, 0.59, -2.14], [0.84, 1.27, 0.81]),
 ];
+const withoutMug = targets.filter(t => t.id !== 'desk');
+const withDrink = targets.map(t => t === basinTarget ? { ...t, id: 'basin' } : t);
 const verbs: Record<string, string> = {
   maker: 'Make coffee',
+  basin: 'Empty mug into sink',
   counter: 'Counter',
   desk: 'Mug',
   sill: 'Window sill',
+  fan: 'Switch on fan',
   cat: 'Watch cat',
   tape: 'Play cassette',
   clock: 'Check clock',
@@ -132,6 +152,7 @@ const verbs: Record<string, string> = {
   terminal: 'Use terminal',
   sit: 'Sit down',
   blinds: 'Adjust blinds',
+  projector: 'Start projector',
   window: 'Look through the glass',
   rest: 'Sit by the radiator',
 };
@@ -197,6 +218,7 @@ export class Walk {
   }
   private testUntil = 0;
   private motion = new WalkMotion();
+  private gait = -1;
   private presence = new Presence();
   private tapped = new Set<string>();
   private previewTime = 0;
@@ -270,15 +292,27 @@ export class Walk {
   private perf = '';
   private carryMotion = new CarryMotion();
   private liquid = new LiquidMotion();
+  private reach?: Reach;
+  private queued?: Landing;
+  private leaningFrom?: Pose;
+  private returning?: { from: Pose; elapsed: number };
+  private quickGrip = false;
   private sipAt = -5;
   private viewer?: Peephole;
   private viewerNote = '';
   private f: Frame = {
+    fan: new Ventilator(),
+    projector: new Projector(),
     camera: new Photography(),
     catTouch: new CatTouch(),
     storm: new Storm(),
     sink: new Sink(),
+    drain: new MugDrain(),
     mug: [...locations.counter],
+    pour: new PourMotion(),
+    body: new Body(),
+    beamHand: new BeamHand(),
+    spill: new SpillMotion(),
     grip: 0,
     lag: [0, 0, 0],
     turn: 0,
@@ -301,6 +335,8 @@ export class Walk {
     lamp: 1,
     roomLight: 1,
     alert: 0,
+    callLight: 0,
+    callMeter: 0,
     pane: new PaneContact(),
     office: 0,
     off: false,
@@ -349,6 +385,7 @@ export class Walk {
     return !!(
       this.paused ||
       this.f.camera.active ||
+      this.f.projector.lens.adjusting ||
       this.panel ||
       this.dir ||
       this.loopback ||
@@ -369,10 +406,16 @@ export class Walk {
       camera: this.f.camera.mode,
       winding: this.f.camera.winding,
       prints: this.f.camera.album.count,
+      projecting: this.f.projector.running,
+      framing: this.f.projector.lens.adjusting,
+      shadowPlay: this.f.beamHand.raised ?
+        this.f.beamHand.gesture[0] > .73 ? 'ears' : 'raised' : this.f.beamHand.available ? 'ready' : '',
       paused: this.paused,
       panel: this.panel ? this.connecting ? 'close' as const : this.action : null,
       seated: this.seated,
       resting: !!this.before,
+      cupBusy: this.cupBusy,
+      petting: this.f.catTouch.active,
       atMonitor: this.t === 2.05,
       direction: this.dir,
       stopping: this.stop,
@@ -389,8 +432,14 @@ export class Walk {
     const speed = (2.6 * this.s.sensitivity) / Math.max(300, shortSide);
     this.look(dx * speed, -dy * speed);
   }
+  private get cupBusy() {
+    return this.f.drain.active || this.reach?.at === 'basin' ||
+      this.s.time - this.sipAt < 1.85 || this.f.grip < .68;
+  }
   private get hit() {
-    const hit = pick(this.pose, targets);
+    const { cup, sips } = this.s;
+    const hit = pick(this.pose, cup === 'hand' && sips && !this.f.drain.active ? withDrink :
+      cup === 'desk' || cup === 'hand' ? targets : withoutMug);
     if (this.f.camera.album.count && !this.epilogue && (hit === 'board' || !hit)
         && printSlot(this.pose, this.f.camera.album.count) >= 0) return 'print';
     return hit;
@@ -403,6 +452,9 @@ export class Walk {
   };
   blur = () => {
     this.keys.clear();
+    this.f.projector.lens.adjusting = false;
+    this.f.beamHand.touch = undefined;
+    this.f.beamHand.unframe();
     this.setStick(0, 0);
     this.dragging = this.held = this.paneHeld = false;
     this.f.pane.cancel();
@@ -417,6 +469,7 @@ export class Walk {
   }
   private approach(stopAtSeat = false) {
     if (this.dir) return;
+    this.leaveCounter();
     this.f.catTouch.release(this.s.time);
     this.place = undefined;
     this.before = undefined;
@@ -436,6 +489,7 @@ export class Walk {
     this.blur();
   }
   private stand() {
+    this.leaveCounter();
     this.route = undefined;
     this.lastSeat = this.seated ? this.pose : undefined;
     this.from = chair();
@@ -448,6 +502,8 @@ export class Walk {
   private look(x: number, y: number) {
     if (this.viewer && !this.paused && this.active) return this.viewer.look(x, y);
     if (this.paused || this.panel || this.pulling || this.dir || !this.active || this.t === 2.05) return;
+    const lens = this.f.projector.lens;
+    if (lens.adjusting) return lens.move(x * .58, y * 1.05);
     const rate = this.f.camera.sensitivity * (this.f.pane.drawing ? .71 : 1);
     this.motion.look(x * rate, y * rate);
   }
@@ -457,7 +513,7 @@ export class Walk {
     if (this.paused || (this.panel && !this.viewer) || this.pulling) return true;
     this.dragging = !document.pointerLockElement;
     this.moved = 0;
-    if (document.pointerLockElement) {
+    if (document.pointerLockElement && !this.f.projector.lens.adjusting) {
       this.use(this.hit);
       this.paneHeld = this.f.pane.active;
     }
@@ -474,7 +530,8 @@ export class Walk {
   }
   release() {
     this.paneHeld = false;
-    if (this.active && this.dragging && this.moved < 5 && !document.pointerLockElement && !this.pulling)
+    if (this.active && this.dragging && this.moved < 5 && !document.pointerLockElement &&
+        !this.pulling && !this.f.projector.lens.adjusting)
       this.use(this.hit);
     this.dragging = false;
   }
@@ -488,6 +545,10 @@ export class Walk {
     if (!q || !withinReach(this.pose, q, this.f.slats) || this.s.cup === 'hand') return false;
     this.use('window');
     return this.paneHeld = true;
+  }
+  touchShadow(drag?: number) {
+    const hand = this.f.beamHand;
+    hand.touch = drag === undefined || !hand.available ? undefined : clamp(drag / 46);
   }
   key(e: KeyboardEvent) {
     this.gesture();
@@ -555,7 +616,34 @@ export class Walk {
       }
       return true;
     }
+    const { lens } = this.f.projector;
+    if (lens.adjusting) {
+      if (k === 'r') {
+        lens.reset();
+        return true;
+      }
+      if (['+', '=', '-', '[', ']'].includes(k)) {
+        lens.zoom(k === '-' || k === '[' ? -1 : 1);
+        return true;
+      }
+      if (k.startsWith('arrow')) {
+        this.keys.add(k);
+        this.tapped.add(k);
+        return true;
+      }
+      // Shift is needed for + on a US keyboard. It must leave the lens engaged.
+      if (k === 'shift') return true;
+      this.blur();
+      this.persist();
+      if (['y', 'e', 'enter', 'escape', ' '].includes(k)) return true;
+    }
     if (!this.loopback && !this.epilogue && this.cameraKey(k)) return true;
+    if (k === 'y' && !this.epilogue && !this.loopback && !this.before && !this.seated &&
+        !this.f.camera.active && this.f.projector.running && !this.reach && !this.f.pour.active) {
+      this.blur();
+      lens.adjusting = true;
+      return true;
+    }
     if (k === 'escape' && n.bearing >= 0) {
       n.bearing = -1;
       return true;
@@ -629,7 +717,7 @@ export class Walk {
           n.game.mission.codeName +
           '    ' +
           (n.lead ?? nightLines[n.op] ?? ''),
-        'WASD Move   ·   Mouse or arrows Look   ·   E Use   ·   F3 Desk   ·   F Camera   ·   T Prints   ·   Right click or F10 Back / Settings   ·   G Quality   ·   P Capture mouse   ·   [ ] Speed   ·   + − FOV   ·   I Instant sit   ·   . Dot   ·   J Call   ·   U Handset   ·   C Sip   ·   B Bed   ·   Q Blinds   ·   Z / X Dim / brighten   ·   L Desk lamp   ·   R Radio   ·   H HUD   ·   V Sound   ·   M Campaign',
+        'WASD Move   ·   Mouse or arrows Look   ·   E Use   ·   F3 Desk   ·   F Camera   ·   T Prints   ·   O Projector   ·   Right click or F10 Back / Settings   ·   G Quality   ·   P Capture mouse   ·   [ ] Speed   ·   + − FOV   ·   I Instant sit   ·   . Dot   ·   J Call   ·   U Handset   ·   C Sip   ·   B Bed   ·   Q Blinds   ·   Z / X Dim / brighten   ·   L Desk lamp   ·   R Radio   ·   H HUD   ·   V Sound   ·   M Campaign',
       );
       return true;
     }
@@ -647,7 +735,7 @@ export class Walk {
       return true;
     }
     if (k === 'c') {
-      if (s.cup === 'hand' && (s.time - this.sipAt < 1.85 || this.f.grip < 0.68)) return true;
+      if (s.cup === 'hand' && this.cupBusy) return true;
       if (s.sips && s.cup === 'hand') {
         this.sipAt = s.time;
         this.roomSound.play('sip', this.pose.eye, this.g.crtSettings.reducedMotion ? 0 : 0.62);
@@ -668,6 +756,10 @@ export class Walk {
     }
     if (k === 'q') {
       this.use('blinds');
+      return true;
+    }
+    if (k === 'o' && !this.epilogue) {
+      this.project();
       return true;
     }
     if (k === 'k' && n.op === 1 && this.station.ready && !s.platform) {
@@ -695,11 +787,18 @@ export class Walk {
     } else if (k === 'escape' || (k === ' ' && this.seated)) {
       if (this.before) {
         if (this.place?.rising) return true;
+        this.leaveCounter();
         this.f.catTouch.release(this.s.time);
-        this.place = new RestTransition(this.pose, this.before, true);
+        this.place = new RestTransition(this.pose, this.before, true, this.place?.chairTime);
         this.sleeping = false;
         this.blur();
       } else if (this.seated) this.stand();
+    } else if (k === ' ') {
+      if (this.f.beamHand.available) this.keys.add(k);
+    } else if (k === 'e' && this.keys.has(' ') && this.f.beamHand.available) {
+      // Shadow play owns Use only while Space is physically held. Never
+      // dispatch this press again if a turn brings another prop in reach.
+      this.keys.add(k);
     } else if (k === 'e') {
       this.held = true;
       this.use(this.hit);
@@ -732,8 +831,24 @@ export class Walk {
     }
     return true;
   }
+  private project(slide?: HTMLCanvasElement | HTMLImageElement) {
+    const { projector, camera } = this.f, s = this.s;
+    if (this.epilogue || this.loopback || s.phase === 'wave' || lights(s)[3] < .99) {
+      this.notice('Projector   /   No power', 1.7);
+      return;
+    }
+    const print = slide && camera.album.frames[camera.selected];
+    if (camera.active) camera.send();
+    projector.toggle(s.time, slide, print?.chime);
+    this.gpu?.catAttention.sound.hear(s.time, lanternStand, .8);
+    const hint = this.touchMode ? 'Aim to reposition' : 'Y   Aim     O   Switch off';
+    this.notice(!projector.running ? 'Projector off' : slide ?
+      'On the back wall     ' + (this.touchMode ? 'Aim to reposition' : 'Y   Aim     O   Live view') :
+      'East platform on the back wall     ' + hint, projector.running ? 3.8 : 1.2);
+  }
   private cameraKey(k: string, index?: number) {
     const { camera } = this.f, s = this.s;
+    if (camera.sending) camera.stow();
     if (!camera.active) {
       if (k !== 'f' && k !== 't') return false;
       if (this.place || this.t === 2.05) return true;
@@ -741,14 +856,21 @@ export class Walk {
         this.notice('Put the mug down first.', 2.1);
         return true;
       }
-      if (s.time - s.poured < coffeeTiming.release) return true;
+      if (this.f.pour.active || this.reach) return true;
       if (k === 't') {
         if (!camera.album.count) {
           this.notice(camera.album.loading ? 'Loading prints…' : 'No prints yet. Try the camera.', 2.1);
           return true;
         }
         camera.inspect(index);
-      } else camera.aim();
+      } else {
+        camera.aim();
+        if (this.f.beamHand.raised) {
+          this.f.beamHand.frame();
+          this.keys.delete(' ');
+          this.keys.delete('e');
+        }
+      }
       this.f.catTouch.release(s.time);
       this.roomSound.play('cloth', this.pose.eye, 0, .86);
       return true;
@@ -774,7 +896,11 @@ export class Walk {
       else if (!camera.winding) camera.inspect();
     } else if (camera.gallery && (k === 'arrowright' || k === 'arrowleft')) {
       camera.page(k === 'arrowright' ? 1 : -1);
-      this.roomSound.play('cloth', this.pose.eye, 0, 1.45, .6);
+      this.roomSound.play('print', this.pose.eye);
+    } else if (k === 'o' && camera.image && !camera.winding) {
+      this.project(camera.image);
+    } else if (k === 'o') {
+      return true;
     } else if (k === 'y' && camera.image) {
       void camera.album.download(camera.selected).then(ok => { if (!ok) this.notice('Could not export the print.'); });
     } else if (['+', '=', '-', '[', ']'].includes(k)) {
@@ -791,6 +917,13 @@ export class Walk {
       return;
     }
     switch (id) {
+      case 'fan':
+        this.f.fan.on = s.fanOn = !s.fanOn;
+        if (s.fanOn && !lights(s)[3]) this.notice('No power at the window.', 1.7);
+        break;
+      case 'projector':
+        this.project();
+        return;
       case 'print':
       case 'camera':
         if (!this.epilogue) this.cameraKey(id === 'print' ? 't' : 'f', printSlot(this.pose, this.f.camera.album.count));
@@ -838,6 +971,13 @@ export class Walk {
           );
         break;
       }
+      case 'basin':
+        if (this.f.drain.active || this.reach || this.place || this.returning ||
+            this.f.tip > .01 || this.f.grip < .999 || this.seated || this.before) return;
+        this.motion.reset();
+        if (this.g.crtSettings.reducedMotion) this.f.drain.begin(s, true);
+        else this.reach = new Reach(this.pose, 'basin', false);
+        return;
       case 'tap':
       case 'hot':
       case 'cold': {
@@ -849,30 +989,8 @@ export class Walk {
       case 'counter':
       case 'sill':
       case 'desk': {
-        if (s.cup === 'counter' && s.sips && s.time - s.poured < coffeeTiming.release) {
-          this.notice('Filling the cup…');
-          break;
-        }
-        if ((this.f.grip > 0 && this.f.grip < 1) || this.f.tip > 0.01) break;
-        const at = (id === 'maker' ? 'counter' : id) as Place;
-        const { cup, brew, poured } = s;
-        const picked = coffee(s, at, clock(n));
-        const instant = this.g.crtSettings.reducedMotion;
-        if (s.brew !== brew) this.roomSound.play('switch', locations.counter);
-        if (s.poured !== poured) {
-          this.roomSound.play('lift', [-3.55, 1.03, 0.77], coffeeTiming.grab - 0.093);
-          this.roomSound.play('pour', locations.counter, coffeeTiming.first);
-          this.roomSound.play('pot', [-3.55, 1.03, 0.77], coffeeTiming.seat - 0.009);
-        }
-        if (s.cup !== cup) {
-          const delay = instant ? 0 : cup === 'hand' ? .44 : .20;
-          if (cup === 'hand') this.roomSound.play('cup', locations[at], delay, s.sips ? .91 : 1);
-          else this.roomSound.play('lift', locations[at], delay);
-          if (at === 'sill' && !instant)
-            this.gpu?.catAttention.sound.hear(s.time + delay, locations.sill, cup === 'hand' ? .93 : .49);
-        }
-        this.notice(picked);
-        break;
+        this.handleCup(id === 'maker' ? 'counter' : id);
+        return;
       }
       case 'sit':
       case 'terminal':
@@ -891,7 +1009,7 @@ export class Walk {
           break;
         }
         const reachable = !this.before && !this.seated && !this.f.catTouch.active &&
-          s.cup !== 'hand' && this.f.grip < .1 && s.time - s.poured >= coffeeTiming.release &&
+          s.cup !== 'hand' && this.f.grip < .1 && !this.f.pour.active && !this.reach &&
           this.f.pane.begin(s.time, this.pose, patch, this.f.slats);
         if (reachable) this.roomSound.play('cloth', this.pose.eye, 0, .93, .69);
         const report = witness(n);
@@ -931,20 +1049,24 @@ export class Walk {
           this.notice('The line is live. Finish the operation first.');
           break;
         }
+        this.leaveCounter();
         this.blur();
         this.f.catTouch.release(s.time);
-        this.before ??= this.pose;
+        const seatTime = this.seated ? this.t : this.place?.chairTime;
+        this.before ??= this.seated ? chair() : this.pose;
         this.seated = false;
         this.t = 0;
         this.sleeping = id === 'bed';
-        const destination: Pose = id === 'cat' ? watchCat(this.pose.eye) : this.sleeping
-          ? { eye: [-3.117, 1.014, 1.873], yaw: 0.874, pitch: 0.115 }
+        const aspect = this.previous.h > 0 ? this.previous.w / this.previous.h : 1;
+        const destination: Pose = id === 'cat' ? watchCat(this.pose.eye, aspect) : this.sleeping
+          ? { eye: [-3.117, s.cup === 'hand' ? 1.195 : 1.014, 1.873], yaw: 0.874, pitch: 0.115 }
           : { eye: [-2.89, 1.22, -2.09], yaw: 0.63, pitch: -0.09 };
-        this.place = new RestTransition(this.pose, destination, false);
+        this.place = new RestTransition(this.pose, destination, false, seatTime);
         if (this.sleeping && this.epilogue && (n.op === 3 || n.op === 12)) codaKey(n, 'b');
         break;
       }
       case 'door':
+        this.leaveCounter();
         this.viewer = new Peephole(this.pose);
         this.viewerNote = '';
         this.show('Stairwell   /   4', 'E   Step back     Arrows   Look', 'peek');
@@ -1045,10 +1167,87 @@ export class Walk {
     this.persist();
   }
   private footfall = (at: Vec, side: number, speed: number) => {
+    this.f.body.plant(at, side);
     this.roomSound.footstep(at, side, speed);
     this.gpu?.catAttention.footfall(this.s.time, at);
   };
+  private handleCup(at: Landing, ready = false) {
+    const s = this.s, f = this.f, still = this.g.crtSettings.reducedMotion;
+    if (this.place || this.viewer || this.reach || this.returning || f.drain.active) return;
+    if (f.pour.active || f.tip > .01) {
+      // Remember the next deliberate command through the last part of
+      // the pour or the swallow. Movement can always clear the request.
+      this.queued = at;
+      return;
+    }
+    if (f.grip > 0 && f.grip < 1) return;
+    const { cup, brew, poured } = s;
+    const filling = at === 'counter' && !s.sips;
+    const readyPot = brew >= 0 && brew > poured && s.time - brew >= 6 && lights(s)[3] > 0;
+    const physical = cup === 'hand' || (cup === at && (!filling || readyPot));
+    if (physical && !ready && !still) {
+      if (this.before && at !== 'sill' || this.seated && at !== 'desk') {
+        this.notice('Get up first.', 1.4);
+        return;
+      }
+      this.motion.reset();
+      this.f.catTouch.release(s.time);
+      this.leaningFrom = this.before || this.seated ? this.pose : undefined;
+      this.reach = new Reach(this.pose, at, !!this.leaningFrom);
+      if (at === 'sill' && !this.leaningFrom) {
+        // Keep the mug under the use ray as the head rises from the bend.
+        const { eye, yaw } = this.reach.target;
+        this.leaningFrom = { eye: [eye[0], 1.52, eye[2] + .04], yaw, pitch: -1.109 };
+      }
+      return;
+    }
+    this.notice(coffee(s, at, clock(this.g.night)));
+    if (s.brew !== brew) this.roomSound.play('switch', locations.counter);
+    if (s.poured !== poured) {
+      f.pour.begin(s.time, poured, still);
+      if (still) this.roomSound.play('pour', locations.counter, 0, .74);
+    }
+    this.persist();
+  }
+  private waveSound = (cue: 'slosh' | 'spill', at: Vec, pitch: number, gain: number) => {
+    this.roomSound.play(cue, at, 0, pitch, gain);
+    if (cue === 'spill') this.gpu?.catAttention.sound.hear(this.s.time, at, gain * .46);
+  };
+  private pourSound = (cue: 'lift' | 'pour' | 'pot') => {
+    if (cue === 'pour') this.roomSound.play(cue, locations.counter, 0, .74);
+    else this.roomSound.play(cue, [-3.55, 1.03, .77]);
+  };
+  private drainSound = (event: 'tip' | 'stop' | 'wash', duration: number, strength: number, water: number) => {
+    if (event === 'stop') this.roomSound.stopTip();
+    else if (event === 'tip') this.roomSound.tip(strike, duration, strength, water);
+    else this.roomSound.play('wash', strike, 0, 1, strength);
+  };
+  private leaveCounter() {
+    this.reach = this.queued = this.returning = this.leaningFrom = undefined;
+    const f = this.f;
+    f.drain.cancel(this.s);
+    if (f.grip > 0 && f.grip < 1) this.quickGrip = true;
+    if (f.pour.cancel(this.s)) {
+      if (!this.s.sips) this.notice('Coffee ready to pour.', 1.65);
+      this.persist();
+    }
+  }
+  private cupContact(dt: number, still: boolean) {
+    const s = this.s, f = this.f;
+    const prior = f.grip, lifting = s.cup === 'hand';
+    const change = still ? 1 : dt * (this.quickGrip ? 2.55 : 1.54);
+    f.grip = clamp(prior + (lifting ? change : -change));
+    if (f.grip === 0 || f.grip === 1) this.quickGrip = false;
+    if (lifting ? prior < .31 && f.grip >= .31 : prior > .32 && f.grip <= .32) {
+      const where = lifting ? s.ring : s.cup;
+      if (lifting) this.roomSound.play('lift', locations[where]);
+      else this.roomSound.play('cup', locations[where], 0, 1 - s.sips * .04);
+      if (where === 'sill' && !still)
+        this.gpu?.catAttention.sound.hear(s.time, locations.sill, lifting ? .49 : .93);
+    }
+  }
   private routeFootfall(route: WalkRoute, from: Pose, old: number, progress: number, dt: number) {
+    this.gait = route.gait(progress);
     const steps = route.contacts(progress);
     if (!dt || steps <= route.contacts(old)) return;
     const side = steps % 2 ? -1 : 1;
@@ -1058,21 +1257,52 @@ export class Walk {
   private walk(dt: number) {
     if (this.panel || this.pulling || this.t === 2.05) return;
     const k = (key: string) => Number(this.keys.has(key) || this.tapped.has(key));
+    const strafe = k('d') - k('a') + this.stickX;
+    const forward = k('w') - k('s') - this.stickZ;
+    const standing = !this.seated && !this.before && !this.loopback;
+    if (standing && (strafe || forward)) this.leaveCounter();
+    const f = this.f;
+    const lens = f.projector.lens;
+    const turn = k('arrowright') - k('arrowleft'), tilt = k('arrowup') - k('arrowdown');
+    if (lens.adjusting && (turn || tilt)) lens.move(turn * .43 * dt, tilt * .66 * dt);
+    if (this.queued && !f.pour.active && f.tip <= .01) {
+      const next = this.queued;
+      this.queued = undefined;
+      this.handleCup(next);
+    }
+    const busy = f.pour.active || f.drain.active || (f.grip > 0 && f.grip < 1);
+    const weight = f.pour.mobility(this.s.time);
+    const previous = this.pose;
     this.pose = this.motion.advance(
       this.pose,
       {
-        strafe: k('d') - k('a') + this.stickX,
-        forward: k('w') - k('s') - this.stickZ,
-        turn: (k('arrowright') - k('arrowleft')) * this.f.camera.sensitivity,
-        tilt: (k('arrowup') - k('arrowdown')) * this.f.camera.sensitivity,
+        strafe: strafe * weight,
+        forward: forward * weight,
+        turn: lens.adjusting ? 0 : turn * f.camera.sensitivity,
+        tilt: lens.adjusting ? 0 : tilt * f.camera.sensitivity,
         hurry: !!k('shift'),
       },
       dt,
-      !this.seated && !this.before && !this.loopback,
+      standing && !this.reach && (!busy || !!(strafe || forward) || this.quickGrip),
       this.g.crtSettings.reducedMotion,
       this.footfall,
     );
     this.tapped.clear();
+    if (this.reach) {
+      const { at, progress, route } = this.reach;
+      this.pose = this.reach.advance(dt, this.pose);
+      if (route) this.routeFootfall(route, previous, progress, this.reach.progress, dt);
+      if (this.reach.progress >= 1) {
+        this.reach = undefined;
+        if (at === 'basin') f.drain.begin(this.s, this.g.crtSettings.reducedMotion);
+        else this.handleCup(at, true);
+      }
+    } else if (this.leaningFrom && !busy) {
+      this.returning ??= { from: this.pose, elapsed: 0 };
+      this.returning.elapsed += dt;
+      this.pose = tween(this.returning.from, this.leaningFrom, range(this.returning.elapsed, 0, .41));
+      if (this.returning.elapsed >= .41) this.returning = this.leaningFrom = undefined;
+    }
   }
   resize(previousPixels: number, pixels: number) {
     this.pace.resize(previousPixels, pixels);
@@ -1081,7 +1311,7 @@ export class Walk {
   // Start the independent geometry job as soon as the renderer is
   // attached. Queue shaders once its module has had a chance to start.
   prepare() {
-    return this.prep ??= new Preparation();
+    return this.prep ??= claimPreparation();
   }
   update(gl: WebGL2RenderingContext | null, ms: number, menu: 'title' | 'settings' | null = null, profiler?: GpuProfiler) {
     this.profiler = profiler;
@@ -1134,12 +1364,19 @@ export class Walk {
       this.f.pane.reset();
       this.f.steadyPose = undefined;
       this.f.camera.reset(s);
+      this.f.projector = new Projector(s.framing);
+      this.f.beamHand = new BeamHand();
+      this.roomSound.resetDevices();
+      this.f.fan = new Ventilator(s.fanOn, !!lights(s)[3]);
       this.f.sink = new Sink();
+      this.f.drain = new MugDrain();
       this.ring = false;
       this.after = 0;
       this.inbox = this.until = this.delay = 0;
       this.phoneDeadline = 0;
       this.phoneCue = '';
+      this.f.callLight = 0;
+      this.f.callMeter = 0;
       this.pulling = this.returnTo = undefined;
       this.echo = [];
       this.delayed = [];
@@ -1153,6 +1390,13 @@ export class Walk {
       this.f.focus = this.f.swivel = this.f.slide = 0;
       this.f.wear = Number(s.phones);
       this.f.grip = s.cup === 'hand' ? 1 : 0;
+      this.f.pour = new PourMotion();
+      this.f.body = new Body();
+      this.f.spill = new SpillMotion();
+      this.liquid = new LiquidMotion();
+      this.carryMotion = new CarryMotion();
+      this.leaveCounter();
+      this.quickGrip = false;
       this.f.tip = 0;
       carryInto(this.f, this.pose, s, this.f.grip, 0, 0, 0, true);
       this.f.lamp = Number(s.lamp);
@@ -1201,10 +1445,10 @@ export class Walk {
         this.lastSave = s.time;
       }
     }
-    if (n.incoming && n.seconds > 1.92 && n.seconds < 5 && !this.ring) {
+    if (n.incoming && n.seconds > firstBuzz && n.seconds < 5 && !this.ring && this.action !== 'reply') {
       this.ring = true;
       this.roomSound.play('buzz', desk(-0.55, 0.82, 0.35));
-      this.roomSound.play('buzz', desk(-0.55, 0.82, 0.35), 0.37);
+      this.roomSound.play('buzz', desk(-0.55, 0.82, 0.35), secondBuzz);
     }
     if (c && !this.presenting) {
       this.presenting = true;
@@ -1250,6 +1494,12 @@ export class Walk {
       g.crtSettings.reducedMotion,
       this.paused ? undefined : f.sink,
     );
+    const power = !this.epilogue && !this.loopback && s.phase !== 'wave' &&
+      (s.phase === 'idle' || lights(s)[3] >= .99);
+    const cue = f.projector.advance(s.time, power, g.crtSettings.reducedMotion);
+    f.fan.advance(dt, s.phase === 'idle' || lights(s)[3] > .32);
+    this.roomSound.projector(lanternStand, f.projector.running, cue, cue === 'load' ? f.projector.chime : undefined);
+    this.roomSound.fan(f.fan.on, f.fan.speed, f.fan.angle);
     if (f.sink.drip) this.roomSound.play('drip', strike, 0, 1.24 - .32 * f.sink.drip, .75 * f.sink.drip);
     if (!this.active || !gl) {
       if (this.wasActive) this.blur();
@@ -1291,6 +1541,9 @@ export class Walk {
       this.perf = `${timing}   ${gl.drawingBufferWidth}×${gl.drawingBufferHeight}  ${Math.round(this.gpu!.sceneScale * 100)}% ${s.antialias.toUpperCase()}   ${this.gpu!.prepared}\nCPU ${sample.cpuMs.toFixed(2)} ms   ${gpu}   DC ${sample.drawCalls}`;
     }
     const previous = this.pose;
+    f.pour.advance(s.time, this.pourSound);
+    if (f.drain.advance(s, dt, f.sink.impact, this.drainSound)) this.persist();
+    this.gait = -1;
     let lens: Pose | undefined;
     if (this.viewer) {
       const viewer = this.viewer;
@@ -1331,7 +1584,7 @@ export class Walk {
     } else if (this.dir) {
       const old = this.t;
       const skip = s.instant || g.crtSettings.reducedMotion;
-      const elapsed = this.dir * dt;
+      const elapsed = this.dir * dt * f.pour.mobility(s.time);
       this.t = clamp(skip ? this.t + this.dir * 3 : this.route
         ? this.route.advance(old, elapsed, s.used) : old + elapsed * (s.used ? 1.44 : 1), 0, 2.05);
       const crosses = (time: number) => old < time ? this.t >= time : this.t < time;
@@ -1365,10 +1618,13 @@ export class Walk {
         this.t = 0;
       }
     } else if (this.place) {
-      const { progress, route, rising } = this.place;
-      this.pose = this.place.advance(dt, g.crtSettings.reducedMotion);
-      if (!g.crtSettings.reducedMotion)
+      const { progress, route, rising, chairTime } = this.place;
+      this.pose = this.place.advance(dt * f.pour.mobility(s.time), g.crtSettings.reducedMotion);
+      if (!g.crtSettings.reducedMotion) {
+        if (chairTime > .89 && this.place.chairTime <= .89) this.roomSound.play('weight', chairSeat.center);
+        if (chairTime > .35 && this.place.chairTime <= .35) this.roomSound.play('sit', chairSeat.center);
         this.routeFootfall(route, previous, progress, this.place.progress, dt);
+      }
       if (this.place.progress >= 1) {
         this.place = undefined;
         if (rising) this.before = undefined;
@@ -1377,6 +1633,12 @@ export class Walk {
     const still = g.crtSettings.reducedMotion;
     const locked = lens || this.dir || this.place || this.panel || f.camera.active || this.loopback ||
       this.t === 2.05 || this.pulling;
+    // Keep the speakerphone lit while the reply is queued behind the caller.
+    const activeLine = (this.panel && this.action === 'reply') ||
+      (this.phoneCue.endsWith('_follow') && (s.time < this.phoneDeadline ||
+        terminalSounds.dialogue.playing === this.phoneCue || terminalSounds.dialogue.pending(this.phoneCue)));
+    f.callLight = activeLine ? 1 : Math.max(0, f.callLight - dt * 1.42);
+    f.callMeter = activeLine ? meterFollow(f.callMeter, terminalSounds.dialogue.level('phone'), dt) : 0;
     f.steadyPose = lens ?? this.motion.eyes(this.pose);
     f.pose = this.presence.advance(f.steadyPose, dt,
       locked ? 'steady' : this.seated || this.before ? 'rest' : 'stand', still);
@@ -1385,6 +1647,8 @@ export class Walk {
     const touch = f.catTouch;
     if (touch.active) {
       touch.advance(s.time, !locked && this.hit === 'cat', still);
+      if (touch.tap) this.roomSound.play('paw', add(catBed, touch.fingertip));
+      if (touch.land) this.roomSound.play('settle', [-.047, .58, -2.64]);
       if (touch.brush) {
         this.roomSound.play('brush', [-.117, .758, -2.662], 0, 1 + .021 * s.catTrust);
         if (touch.remember) {
@@ -1396,9 +1660,11 @@ export class Walk {
         }
       }
     }
+    const winding = f.camera.winding;
     f.camera.advance(dt, g.crtSettings.reducedMotion);
+    if (winding && !f.camera.winding) this.roomSound.play('print', this.pose.eye, 0, .91, .82);
     f.since = this.after;
-    f.grip = clamp(f.grip + (s.cup === 'hand' ? 1 : -1) * (still ? 1 : dt * 1.54));
+    this.cupContact(dt, still);
     const sipTime = s.time - this.sipAt;
     f.drink = still ? 0 : 1 - range(sipTime, 0.65, 1.05);
     f.tip = still ? 0 : (range(sipTime, 0.02, 0.69) - range(sipTime, 1.02, 1.91)) * range(f.grip, 0.73, 1);
@@ -1408,13 +1674,33 @@ export class Walk {
       dt,
       !still && f.grip > 0 && !this.viewer && !this.dir && !this.before,
     );
-    carryInto(f, this.pose, s, f.grip, f.tip, this.t, range(f.peek, 0, 0.46), still, inertia, s.sips + f.drink, f.slats);
-    this.liquid.advance(f.lag, f.mug, f.turn, s.sips + f.drink, dt, !still && (s.sips + f.drink > 0) && !this.viewer);
+    const servings = visibleServings(s, f.drink);
+    const chairTime = this.place?.chairTime || this.t;
+    carryInto(f, this.pose, s, f.grip, f.tip, chairTime, range(f.peek, 0, 0.46), still, inertia, servings, f.slats);
+    f.drain.pose(f, s);
+    f.fan.cool(dt, s, f.mug);
+    this.liquid.advance(f.lag, f.mug, f.turn, servings, dt,
+      !still && servings > 0 && !this.viewer && !f.drain.active);
+    const freeCup = !still && f.grip > .999 && !f.tip && !f.drain.active && !this.dir && !this.seated &&
+      !this.before && !this.viewer && !this.reach && !this.place && !this.panel;
+    const speed = freeCup && dt > 0 ?
+      Math.hypot(previous.eye[0] - this.pose.eye[0], previous.eye[2] - this.pose.eye[2]) / dt : 0;
+    if (f.spill.advance(s, this.liquid, f.mug, speed, freeCup, this.waveSound)) this.persist();
+    if (freeCup && servings > 0 && this.liquid.wave > .35) {
+      const height = Math.min(this.liquid.wave, (.111 - .022 * servings) / .047, .54);
+      f.lag[0] *= height / .35;
+      f.lag[2] *= height / .35;
+    }
     f.scale = this.pace.scale;
     f.pullIn = g.crtSettings.reducedMotion ? 0 : tubePull(this.t);
     f.focus = range(this.t, 1.68, 2.05);
-    f.slide = 0.092 * range(this.t, 0, 0.4) - 0.067 * range(this.t, 0.45, 1.04);
-    f.swivel = range(this.t, 0.21, 0.92);
+    f.slide = 0.092 * range(chairTime, 0, 0.4) - 0.067 * range(chairTime, 0.45, 1.04);
+    f.swivel = range(chairTime, 0.21, 0.92);
+    const gait = this.gait;
+    f.body.advance(this.pose, dt, chairTime,
+      gait < 0 ? this.motion.stepPhase : gait % 1,
+      gait < 0 ? this.motion.support : Math.floor(gait) % 2 ? -1 : 1,
+      still, f.pour.pose(s.time));
     if (n.op === 1 && !s.platform && !this.viewer && !this.panel && !this.dir && !f.pane.responding && !this.station.ready) {
       const aspect = gl.drawingBufferWidth / gl.drawingBufferHeight;
       const focal = f.camera.focalLength(focalLength(s.fov, aspect, f.focus, f.swivel, f.pullIn), aspect);
@@ -1422,10 +1708,25 @@ export class Walk {
     }
     f.wear = still ? Number(s.phones) : clamp(f.wear + (s.phones ? 1 : -1) * dt / 0.63);
     const freeHand = !locked && !this.before && !this.seated && !touch.active && f.grip < .1 &&
-      s.cup !== 'hand' && s.time - s.poured >= coffeeTiming.release;
+      s.cup !== 'hand' && !f.pour.active && !this.reach;
     const pane = f.pane;
     pane.advance(s.time, f.pose, f.slats, this.held || this.paneHeld, freeHand, still,
       s.phase === 'idle' && !this.epilogue, this.presence.exhale);
+    const shadow = f.beamHand;
+    const wasRaised = shadow.raised;
+    if (!f.camera.composing) shadow.unframe();
+    // At exposure the fingers drop out of the picture. The same left
+    // arm will collect the sheet when it has cleared the rollers.
+    const cameraHand = shadow.framed || (f.camera.winding && shadow.wrist[3] > 0);
+    shadow.advance(f.pose, s.time, dt, gl.drawingBufferWidth / gl.drawingBufferHeight, still,
+      (freeHand || cameraHand) && !pane.active && !this.held && !this.epilogue && !f.projector.lens.adjusting,
+      f.projector.running && (!f.camera.active || shadow.framed), this.keys.has(' '), this.keys.has('e'), s.fov);
+    if (!shadow.available && wasRaised) {
+      this.keys.delete(' ');
+      this.keys.delete('e');
+    }
+    if (wasRaised !== shadow.raised && freeHand)
+      this.roomSound.play('cloth', this.pose.eye, 0, shadow.raised ? .94 : .81, .38);
     if (pane.contactSound) {
       this.roomSound.play('pane', pane.pad, 0, .67, .67);
       this.gpu?.catAttention.sound.hear(s.time, pane.pad, .88);
@@ -1434,8 +1735,6 @@ export class Walk {
     this.roomSound.stroke(pane);
     if (pane.answerSound) {
       this.roomSound.play('relay', desk(.77, .98, -.13), 0, .9, .92);
-      this.roomSound.play('warning', bearings[1]!.point, .114, .77, 1.6);
-      this.roomSound.play('warning', bearings[1]!.point, .382, 1.17, 1.24);
       if (!this.panel && !f.camera.active) this.notice('Metro East   /   The sign changed.', 1.8);
     }
     const sway = s.time - this.delay + 0.87;
@@ -1470,7 +1769,13 @@ export class Walk {
       const q = throughGlass(this.pose, this.f.slats);
       if (q && withinReach(this.pose, q, this.f.slats)) hit = this.touchMode ? 'Wipe / draw' : 'Wipe glass';
     }
-    if (name === 'cat' && this.before) hit = this.place ? '' : 'Pet cat';
+    if (name === 'projector' && this.f.projector.running)
+      hit = this.f.projector.onFilm ? 'Project live' : 'Switch off projector';
+    if (name === 'cat' && this.before) hit = this.place ? '' : this.f.catTouch.action;
+    if (name === 'fan' && s.fanOn && !this.dir) hit = 'Switch off fan';
+    if (name === 'tap' && !this.dir && !this.f.sink.on && (this.f.drain.active || s.basinFilm > .003))
+      hit = 'Rinse sink';
+    if (name === 'basin' && (this.f.tip > .01 || this.f.grip < .999)) hit = '';
     if (!this.dir && name === 'phones' && s.phones) hit = 'Hang headphones';
     if (['counter', 'sill', 'desk'].includes(name))
       hit = held ? 'Put mug down' : s.cup === name ? 'Pick up mug' : '';
@@ -1484,9 +1789,13 @@ export class Walk {
             : s.time - s.brew < 6
               ? 'Brewing…'
               : 'Pour coffee';
-    if (['maker', 'counter'].includes(name) && s.cup === 'counter' && s.sips && s.time - s.poured < coffeeTiming.release)
-      hit = 'Pouring…';
+    if (['maker', 'counter'].includes(name) && this.f.pour.active)
+      hit = this.queued ? 'Pouring…' : 'Pick up after pouring';
+    if (this.reach || this.returning || this.f.grip > 0 && this.f.grip < 1 || this.queued) hit = '';
+    if (this.f.drain.active && name !== 'hot' && name !== 'cold' && name !== 'tap') hit = '';
     if (name === 'plug' && n.hasSignal && n.notes.length && !n.offline) hit = 'Pull cable';
+    const restAction = this.before && !this.place && ['cat', 'sill', 'fan', 'projector'].includes(name);
+    const seatAction = this.seated && name !== 'terminal' && name !== 'sit';
     const call = n.incoming && n.seconds > 2 && n.seconds < 18;
     const ending = this.epilogue;
     let header =
@@ -1506,19 +1815,20 @@ export class Walk {
         ? 'Space   Stay seated'
         : ''
       : this.seated
-        ? hit && name !== 'terminal' && name !== 'sit'
+        ? hit && seatAction
           ? 'E   ' + hit + '     F3   Lean in     Space   Stand'
           : 'E   Lean in     Space   Stand'
         : this.before
-          ? (hit === 'Pet cat' ? 'E   Pet cat     ' : '') + 'Right click / F10   Get up'
+          ? (restAction && hit ? 'E   ' + hit + '     ' : '') +
+            'Right click / F10   Get up'
           : hit
             ? 'E    ' + hit
-            : held
+            : held && s.sips && !this.cupBusy
               ? 'C   Sip'
               : this.elapsed < 22
                 ? 'WASD   Move     E   Use     F3   Desk     Right click   Settings'
                 : '';
-    if (call && !hit && !this.dir && !this.seated) hint = 'J   Answer     F3   Desk     Right click   Settings';
+    if (call && !hit && !this.dir && !this.seated && !this.before) hint = 'J   Answer     F3   Desk     Right click   Settings';
     if (this.canCapture && !this.touchMode && !this.dir) {
       if (this.mouseLook === 'pending')
         hint =
@@ -1528,7 +1838,7 @@ export class Walk {
     }
     if (!this.dir && !this.seated && !this.before && !this.panel && !this.loopback && !ending) {
       if (n.op === 1 && !s.platform && this.station.ready && !s.clues.includes('Metro East')
-          && !call && (name === 'window' || (!hit && this.elapsed < 22 && this.mouseLook !== 'pending')))
+          && !call && (name === 'window' || (!hit && this.elapsed > 3 && this.elapsed < 22 && this.mouseLook !== 'pending')))
         hint += '     K   Pin Metro East';
       else if (name === 'window' || name === 'blinds' || (!hit && this.elapsed < 22))
         hint += '     Q   Blinds     Z / X   Room light';
@@ -1623,6 +1933,20 @@ export class Walk {
     } else if (!this.dir && !this.panel && !this.loopback && !ending && !held && !this.seated && !this.before &&
           (name === 'camera' || name === 'window' || (!hit && !call && this.elapsed < 22 && w > 1040)))
       hint += '     F   Camera';
+    if (!camera.active && !this.dir && !this.panel && !this.loopback && !ending && !this.before && !this.seated &&
+        !this.touchMode && !call && (name === 'projector' || name === 'window' || (!hit && !held && this.f.projector.running)))
+      hint += this.f.projector.onFilm ? '     O   Live     Y   Aim' : this.f.projector.running ? '     O   Off     Y   Aim' : '     O   Projector';
+    if (!camera.active && !this.touchMode && !this.panel && !this.dir && !ending) {
+      if (this.f.beamHand.raised) hint = 'Hold E   Cat ears     F   Frame shadow     Release Space   Lower';
+      else if (!call && this.f.beamHand.available) hint += '     Space   Shadow play';
+    }
+    const framing = this.f.projector.lens.adjusting;
+    if (framing) {
+      title = 'IRIS   /   ' + Math.round(100 * s.framing[2]) + '%';
+      if (!terminalSounds.dialogue.playing && !n.live) header = '';
+      hit = '';
+      hint = 'Mouse / arrows   Move image     − / +   Size     R   Reset     Y   Done';
+    }
     // On touchscreens these captions are arranged around the controls.
     const theme = this.g.activeTheme,
       { fg, bg } = theme;
@@ -1630,11 +1954,11 @@ export class Walk {
     if (this.touchMode) {
       this.captions.header = header;
       this.captions.title = title;
-      this.captions.hit = hit;
+      this.captions.hit = this.before && !restAction || this.seated && !seatAction ? '' : hit;
     }
     const old = this.previous;
     const loop = this.loopback ? `${n.offline}|${n.notes.join(',')}|${this.echo.join(',')}` : camera.hudKey;
-    const over = !camera.active && s.dot && !!name;
+    const over = !camera.active && !framing && s.dot && !!name;
     if (old.touch === this.touchMode && old.theme === theme.id && old.dpr === dpr &&
         old.w === w && old.h === h && old.header === header && old.hint === hint &&
         old.title === title && old.hidden === this.hidden && old.paused === this.paused &&
@@ -1711,7 +2035,7 @@ export class Walk {
       }
       c.textAlign = 'center';
     }
-    if (!camera.active && !this.dir && !this.panel && !this.loopback && this.t !== 2.05 && s.dot) {
+    if (!camera.active && !framing && !this.dir && !this.panel && !this.loopback && this.t !== 2.05 && s.dot) {
       c.fillStyle = name ? fg[FG.ACCENT] : fg[FG.BRIGHT];
       c.beginPath();
       c.arc(w / 2, h / 2, 1.7, 0, 6.29);
@@ -1737,15 +2061,23 @@ export class Walk {
       const { f, s } = this;
       const aspect = this.gpu!.g.drawingBufferWidth / this.gpu!.g.drawingBufferHeight;
       const lens = camera.focalLength(focalLength(s.fov, aspect, f.focus, f.swivel, f.pullIn), aspect);
-      const view = this.station.photograph(f.pose, lens, aspect, f.slats, s.rail);
-      if (f.pane.responding && (view === 'station' || view === 'service')) camera.subject = 'reply';
-      else camera.subject = view === 'service' && (s.platform || this.g.night.op !== 1) ? 'station' : view || this.hit;
+      const board = f.pane.signal[0] >= .55 && f.pane.signal[1] > .02 ? 'reply' :
+        f.pane.responding ? 'blank' : 'timetable';
+      const view = this.station.photograph(f.pose, lens, aspect, f.slats, s.rail, board);
+      camera.subject = view === 'service' && (s.platform || this.g.night.op !== 1) ?
+        'station' : view || (f.beamHand.framed ? 'shadow' : this.hit);
     }
     this.gpu!.draw(this.g.night, this.s, this.f, hud ?? this.hud, this.profiler);
     if (firing && camera.mode === 'develop' && !camera.failed) {
       const n = this.g.night, print = camera.album.frames[camera.selected];
-      if (print && camera.subject === 'service' && !n.data.pins.some(p => p.id === stationPrint))
-        camera.filed = n.fileStationPrint(contactPrint(print.image), print.serial, clock(n));
+      if (print?.contact && camera.subject === 'service' && !n.data.pins.some(p => p.id === stationPrint)) {
+        const stamp = clock(n), session = this.g.network;
+        void print.contact.then(contact => {
+          if (session !== this.g.network || this.g.night !== n || !camera.album.frames.includes(print)) return;
+          const filed = n.fileStationPrint(contact, print.serial, stamp);
+          if (camera.mode === 'develop' && camera.album.frames[camera.selected] === print) camera.filed = filed;
+        });
+      }
       if (print && camera.subject === 'reply')
         pin(n, 'Return signal', 'I drew on my window. The departure board drew it back, stroke for stroke. Who can see into 4B?');
       this.roomSound.play('shutter', this.pose.eye);

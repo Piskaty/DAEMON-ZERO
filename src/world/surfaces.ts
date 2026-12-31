@@ -4,7 +4,9 @@ import { Fx, M } from './mesh';
 // These surfaces cover most of the opaque pixels. A constant material lets
 // the shader compiler drop unrelated finishes, emitters and reflection paths.
 // Keep a single general program for everything else, including the live CRT.
-export const surfaceKinds = [M.Wood, M.Floor, M.Steel, M.Wall, M.Enamel, M.Cloth, M.Fur, undefined] as const;
+// Keep the entire fur draw last. A view away from the sill can then
+// truncate both the depth-only draw and the material draw at the same seam.
+export const surfaceKinds = [M.Wood, M.Floor, M.Steel, M.Wall, M.Enamel, M.Cloth, undefined, M.Fur] as const;
 
 type Interior = Pick<SceneData, 'indices' | 'vertices' | 'roomSplit' | 'sectors' | 'interior'>;
 
@@ -57,7 +59,7 @@ export function reversedTriangles(indices: Uint32Array, begin: number, end = ind
 // intact for depth, shadows and the probe. No vertex attributes are copied.
 export function surfaceBatches({ indices, vertices, roomSplit, sectors, interior }: Interior) {
   const bytes = new Uint8Array(vertices);
-  const batch = new Uint8Array(256).fill(surfaceKinds.length - 1);
+  const batch = new Uint8Array(256).fill(surfaceKinds.indexOf(undefined));
   surfaceKinds.forEach((kind, i) => {
     if (kind !== undefined) batch[kind] = i;
   });
@@ -65,18 +67,29 @@ export function surfaceBatches({ indices, vertices, roomSplit, sectors, interior
   // Preserve the galley / centre / studio layout within each material.
   // This keeps the visible part contiguous whichever end is out of view.
   const { leftSolid, rightSolid, leftSheet, rightSheet } = sectors;
+  // Hands, sleeves and the loose print share one conditional tail within
+  // each material. While a prop is active we conservatively include the
+  // studio at the far end of that batch, keeping one draw per finish.
+  const tail = new Uint8Array(256);
+  for (const fx of [
+    Fx.Hand, Fx.PourHand, Fx.Pour, Fx.Sleeve, Fx.PourSleeve, Fx.InstantPrint,
+    Fx.WindowHand, Fx.WindowCuff, Fx.CameraGrip, Fx.PrintGrip, Fx.CameraCuff, Fx.PrintCuff,
+    Fx.RestHand, Fx.RestCuff,
+  ]) tail[fx] = 1;
   const bucket = (i: number) => {
-    const kind = bytes[indices[i]! * 28 + 15]!;
+    const vertex = indices[i]! * 28;
+    const kind = bytes[vertex + 15]!;
+    if (tail[bytes[vertex + 27]!]) return 4 * batch[kind]! + 3;
     const left = i < roomSplit ? leftSolid : leftSheet;
     const right = i < roomSplit ? rightSolid : rightSheet;
-    return 3 * batch[kind]! + (i < left ? 0 : i < right ? 1 : 2);
+    return 4 * batch[kind]! + (i < left ? 0 : i < right ? 1 : 2);
   };
-  const cursor = new Uint32Array(3 * surfaceKinds.length + 1);
+  const cursor = new Uint32Array(4 * surfaceKinds.length + 1);
   for (let i = 0; i < interior; i += 6) cursor[bucket(i) + 1]! += i < roomSplit ? 6 : 12;
   for (let i = 1; i < cursor.length; i++) cursor[i]! += cursor[i - 1]!;
   const ranges = surfaceKinds.map((_, i) => ({
-    first: cursor[3 * i]!, left: cursor[3 * i + 1]!,
-    right: cursor[3 * i + 2]!, end: cursor[3 * i + 3]!,
+    first: cursor[4 * i]!, left: cursor[4 * i + 1]!,
+    right: cursor[4 * i + 2]!, end: cursor[4 * i + 3]!, held: cursor[4 * i + 4]!,
   }));
 
   const output = new Uint32Array(cursor[cursor.length - 1]!);

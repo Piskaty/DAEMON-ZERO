@@ -1,3 +1,4 @@
+import { enterTrain } from './boardingShader';
 import { Fx } from './mesh';
 import { trackHeight } from './space';
 
@@ -6,22 +7,15 @@ import { trackHeight } from './space';
 // Coordinates are metres from the coach centre and the threshold. In particular
 // the people stay in the coach when the glazing slides over a neighbouring bay.
 export const carriageInterior = `
-float strokeDistance(vec2 p,vec2 start,vec2 finish){
- vec2 v=finish-start;
- return length(p-start-v*sat(dot(p-start,v)/max(dot(v,v),.0001)));
-}
-float oval(vec2 p,vec2 radii){
- return (length(p/radii)-1.)*min(radii.x,radii.y);
-}
 // Signed distance to a passenger, with the head pivot at the base of the
 // neck. Small turns, reading a phone and taking a step change the silhouette.
-vec3 passenger(vec3 bg,vec2 p,float seed,bool standing,float gait,float t,float aa){
+vec3 passenger(vec3 bg,vec2 p,float seed,bool standing,float gait,float t,float aa,float boarding){
  float face=standing||fract(seed*7.13)>.5?1.:-1.;
  float style=fract(seed*37.51);
  float breath=sin(t*1.68+seed*79.)*.009;
  float moving=smoothstep(.0,.12,min(gait,1.-gait));
  float bob=moving*.021*cos(gait*25.133)+breath;
- float shoulder=(standing?1.266:.887)+.153*fract(seed*27.3)+bob;
+ float shoulder=(boarding>.0?1.438:(standing?1.266:.887)+.153*fract(seed*27.3))+bob;
  float lean=.013*sin(t*1.36+style*16.)+.108*(style-.46)+moving*.066;
  p.x=p.x*face-lean*smoothstep(.43,shoulder,p.y);
  vec2 q=p-vec2(0.,shoulder);
@@ -29,19 +23,24 @@ vec3 passenger(vec3 bg,vec2 p,float seed,bool standing,float gait,float t,float 
  float dip=reading?.051:.008+.011*cos(t*1.16+seed*8.);
  vec2 head=q-vec2(.036+dip,.189-dip*.83);
  // Jaw, nose, nape and a few very different hairlines against the strip.
- float skull=oval(head,vec2(.102,.132));
- float jaw=oval(head-vec2(.043,-.055),vec2(.067,.081));
- float nose=oval(head-vec2(.106,-.023),vec2(.023,.026));
+ float skull=oval(head,vec2(.097,.126));
+ float jaw=oval(head-vec2(.036,-.059),vec2(.065,.074));
+ float chin=oval(head-vec2(.066,-.104),vec2(.032,.026));
+ jaw=min(jaw,chin);
+ float nose=strokeDistance(head,vec2(.089,.004),vec2(.106,-.025))-.01;
  float hair=oval(head+vec2(.023,-.046),vec2(.105,.103));
  if(style>.83)hair=min(hair,oval(head+vec2(.117,-.092),vec2(.062,.066)));
  if(style>.49&&style<.76)hair=min(hair,oval(head+vec2(.068,.041),vec2(.092,.192)));
+ // Knitted caps on some of the last shift. Others have short wet
+ // hair or a tied bun above an upturned collar.
+ if(style<.193)hair=min(hair,oval(head-vec2(.0,.072),vec2(.119,.093)));
  float profile=min(min(skull,jaw),min(nose,hair));
  float neck=strokeDistance(q,vec2(-.014,.016),vec2(.041,.15))-.066;
  float coat=oval(q+vec2(0.,.236),vec2(.186+.029*style,.289));
  coat=min(coat,oval(q+vec2(.0,.049),vec2(.195,.109)));
  float collar=oval(q+vec2(.012,-.032),vec2(.138,.054));
  float sleeve=strokeDistance(q,vec2(-.132,-.068),vec2(-.174,-.36))-.063;
- vec2 elbow=vec2(.131,-.303);
+ vec2 elbow=vec2(.131+.049*moving*sin(12.566*gait),-.303);
  sleeve=min(sleeve,strokeDistance(q,vec2(.104,-.055),elbow)-.064);
  float phone=1.;
  if(reading){
@@ -53,7 +52,7 @@ vec3 passenger(vec3 bg,vec2 p,float seed,bool standing,float gait,float t,float 
    coat=min(coat,oval(q+vec2(.012,.43),vec2(.16+.047*seed,.32+.146*style)));
    if(style<.36)coat=min(coat,oval(q-vec2(-.047,.082),vec2(.138,.201)));
    float bag=oval(q+vec2(.181+.06*moving,.41),vec2(.114,.152));
-   if(seed>.47)sleeve=min(sleeve,bag);
+   if(seed>.47&&boarding==.0)sleeve=min(sleeve,bag);
    else sleeve=min(sleeve,strokeDistance(q,elbow,vec2(.196,-.49))-.043);
    // Travel 1.2 metres in two strides. Each planted foot moves back
    // at the hip speed and lifts only during the forward swing.
@@ -72,16 +71,61 @@ vec3 passenger(vec3 bg,vec2 p,float seed,bool standing,float gait,float t,float 
      coat=min(coat,min(min(thigh,shin),shoe));
    }
  }
+ // At an oblique angle the open doors expose part of the end seat.
+ // Keep both knees and boots on the same side of the aisle as the coat.
+ if(!standing&&p.y<.696){
+   vec2 thigh=p-vec2(.031,.507);
+   float lap=oval(thigh,vec2(.213,.116));
+   vec2 d=p-vec2(.075,.266);
+   d.x=abs(d.x+.094*d.y)-.088;
+   float shin=strokeDistance(d,vec2(.0,.208),vec2(.0,-.183))-.064;
+   float shoe=oval(d-vec2(.009,-.205),vec2(.081,.059));
+   coat=min(coat,min(lap,min(shin,shoe)));
+   bg*=1.-.7*exp(-square(d.x*9.)-square((d.y+.258)*25.));
+ }
+ if(boarding>.0){
+   float bag=oval(q+vec2(.182,.145),vec2(.101,.219));
+   coat=min(coat,bag);
+   vec2 grip=vec2(.192+.068*moving*sin(12.566*gait),-.566);
+   sleeve=min(sleeve,strokeDistance(q,elbow,grip)-.046);
+   phone=strokeDistance(q,grip-vec2(.043,.027),grip+vec2(.067,-.051))-.01;
+ }
  float body=min(min(profile,min(phone,neck)),min(sleeve,min(coat,collar)));
  float mask=1.-smoothstep(-aa,aa,body);
- vec3 fabric=mix(vec3(.005,.011,.014),vec3(.047,.018,.008),step(.74,style));
+ vec3 fabric=mix(vec3(.008,.015,.022),vec3(.069,.024,.012),step(.74,style));
+ if(boarding>.0)fabric=boarding>1.?vec3(.113,.023,.011):vec3(.031,.044,.023);
  vec3 person=fabric*(1.-.56*smoothstep(-.13,.027,q.y));
+ float scarf=(1.-smoothstep(-aa,aa,collar))*step(.39,seed);
+ person+=vec3(.068,.028,.009)*scarf;
+ // A soft key along the cheek only. Near-side riders remain against
+ // the tube, and the window over their shoulder stays visible.
+ if(profile<aa){
+   float faceLight=smoothstep(-.052,.128,head.x);
+   float temple=smoothstep(-.021,.038,head.y);
+   float fringe=smoothstep(.011,.082,head.x+.19*head.y);
+   float skin=max(fringe*(1.-temple),smoothstep(.0,.047,hair));
+   vec3 cheek=mix(vec3(.094,.043,.023),vec3(.158,.085,.044),seed)*(.33+.61*faceLight);
+   float eyelid=length((head-vec2(.072,.002))*vec2(1.,2.46));
+   float lip=abs(head.y+.071);
+   cheek*=.39+.61*smoothstep(.003,.023,min(eyelid,lip+.094*(1.-faceLight)));
+   float ear=oval(head+vec2(.004,.023),vec2(.013,.025));
+   skin=max(skin,.56*(1.-smoothstep(-aa,aa,ear)));
+   person=mix(person,cheek,skin);
+   if(style<.193){
+     float band=1.-smoothstep(.014,.019,abs(head.y-.047+.09*head.x));
+     person+=mix(vec3(.138,.053,.019),vec3(.438,.093,.017),step(.5,boarding))*smoothstep(.031,.07,head.y)*(1.-.63*band);
+   }else if(style>.654){
+     float pad=oval(head+vec2(.004,.019),vec2(.023,.035));
+     person*=.13+.87*smoothstep(-aa,aa,pad);
+     person+=vec3(.057,.071,.089)*exp(-abs(pad)*132.);
+   }
+ }
  // Warm edge light and the little cool pool below a reader's face.
  float rim=exp(-abs(body+.006)*71.)*smoothstep(-.17,.23,q.y);
- person+=vec3(.173,.084,.026)*rim*(.7+sat(head.x*5.));
+ person+=vec3(.164,.079,.024)*rim*(.17+sat(head.x*5.)+.72*smoothstep(.019,.13,head.y));
  if(reading){
-   person+=vec3(.074,.21,.23)*exp(-length(head-vec2(.092,-.088))*19.);
-   person+=vec3(.116,.51,.63)*(1.-smoothstep(.0,aa,phone));
+   person+=vec3(.071,.217,.285)*exp(-length(head-vec2(.092,-.088))*16.);
+   person+=vec3(.134,.566,.696)*(1.-smoothstep(.0,aa,phone));
  }
  return mix(bg,person,mask);
 }
@@ -132,7 +176,10 @@ vec3 carriageGlass(vec3 v,float lit){
  float column=abs(mod(rear.x+centre+train,4.)-2.);
  platform*=.37+.63*smoothstep(.11,.18,column);
  cabin=mix(cabin,platform,glass*.72);
- cabin+=warm*(.41*exp(-abs(rear.y-1.627)*39.)+.051*exp(-abs(rear.y-.775)*41.));
+ float housing=1.-smoothstep(.047,.084,abs(rear.y-1.676));
+ float grille=smoothstep(.22,.38,abs(fract(rear.x*13.)-.5));
+ cabin*=1.-.35*housing*grille;
+ cabin+=warm*(.71*exp(-abs(rear.y-1.627)*39.)+.123*exp(-abs(rear.y-.775)*41.));
  float opposite=abs(abs(rear.x)-2.);
  if(opposite>.43){
    float seam=smoothstep(.45,.5,abs(fract(rear.x/.56+.5)-.5));
@@ -166,7 +213,7 @@ vec3 carriageGlass(vec3 v,float lit){
  float seat=round(farRow.x/.56);
  float seed=hash(vec2(seat+17.,coach+21.));
  if(seed<.58&&abs(abs(seat)-3.5)>1.&&abs(seat)<6.5)
-   cabin=passenger(cabin,farRow-vec2(seat*.56,0.),seed,false,.0,t,aa);
+   cabin=passenger(cabin,farRow-vec2(seat*.56,0.),seed,false,.0,t,aa,.0);
  // A rider crosses the vestibule at the stop. Others wait to one side.
  vec2 aisle=origin-ray*.81;
  float end=sign(aisle.x);
@@ -181,8 +228,9 @@ vec3 carriageGlass(vec3 v,float lit){
  // the platform. Keep their passages free of the background silhouettes.
  bool transfer=(car==1.||car==2.)&&end*centre<0.;
  if(abs(point.x)<.45&&!transfer)
-   cabin=passenger(cabin,point*vec2(end,1.),rider,true,gait,t,aa);
+   cabin=passenger(cabin,point*vec2(end,1.),rider,true,gait,t,aa,.0);
 
+ ${enterTrain}
  // Near bench, clear of the door pockets. Leave occasional runs of free seats.
  vec2 row=origin-ray*.363;
  seat=round(row.x/.56);
@@ -191,17 +239,22 @@ vec3 carriageGlass(vec3 v,float lit){
    float back=1.-smoothstep(.82,.874,row.y+.041*cos(row.x*11.22));
    cabin=mix(cabin,vec3(.105,.023,.014),back*.89);
    if(seed>.28)
-     cabin=passenger(cabin,row-vec2(seat*.56,0.),seed,false,0.,t,aa);
+     cabin=passenger(cabin,row-vec2(seat*.56,0.),seed,false,0.,t,aa,.0);
  }
  // Vertical rails, swinging loops and a polished sill catch the same tubes.
  vec2 rail=origin-ray*.25;
  float pole=abs(abs(rail.x)-1.616);
  float loopX=fract((rail.x-sway*(1.72-rail.y))*1.68+.21)-.5;
- float loop=abs(length(vec2(loopX*.595,rail.y-1.347))-.054);
+ float strap=rail.y-1.347;
+ float loop=abs(length(vec2(loopX*.595,strap))-.054);
  if(rail.y>1.396)loop=min(loop,abs(loopX)*.595);
  float hardware=min(pole-.019,loop-.009);
  cabin=mix(cabin,vec3(.029,.019,.016),1.-smoothstep(-aa,aa,hardware));
  cabin+=vec3(.87,.64,.34)*exp(-abs(pole-.012)*147.);
+ cabin+=warm*.177*exp(-abs(loop-.009)*116.)*smoothstep(.012,.053,strap);
+ // Fittings change angle as each moving loop rocks to a stop.
+ float collar=1.-smoothstep(.009,.021,abs(rail.y-1.421));
+ cabin+=vec3(.092,.113,.109)*collar*(1.-smoothstep(.017,.046,abs(loopX)));
  cabin+=warm*.46*exp(-abs(rail.y-1.654)*58.);
  if(openDoor){
    float shadow=smoothstep(.013,.16,.4-abs(p.x))*smoothstep(.0,.23,origin.y);
@@ -211,6 +264,11 @@ vec3 carriageGlass(vec3 v,float lit){
  float soot=noise(vec2(local*49.,height*2.7))-.5;
  float film=weather.w*(.078+.085*soot);
  vec3 gloss=vec3(.091,.184,.174)*film;
+ vec2 reflected=P.xy-v.xy*(2.693/max(.219,v.z));
+ float fixture=abs(mod(reflected.x+2.+.139*soot,4.)-2.);
+ float posts=exp(-fixture*6.28);
+ float lip=exp(-abs(reflected.y+.708-.24*soot)*34.);
+ gloss+=vec3(.081,.226,.261)*(.24*posts+lip*(.16+.42*posts))*weather.w;
  gloss+=vec3(.067,.17,.18)*smoothstep(.41,.5,abs(fract(local*8.6+soot*.27)-.5))*film;
  float strip=exp(-abs(height+.573)*81.);
  // Water is dragged back while the train is moving. Keep the larger
@@ -224,6 +282,14 @@ vec3 carriageGlass(vec3 v,float lit){
  gloss+=weather.w*vec3(.118,.237,.263)*(bead+.19*corner*run);
  cabin*=1.-weather.w*(.076*run+.194*corner);
  cabin+=warm*(.34*strip+.10*exp(-abs(p.y-dim.y+.067)*32.));
+ // One pane on the motor coach catches the delayed handwriting from
+ // the station. The image stays on that sheet of glass as it departs.
+ if(relayImage.x>.0&&car==2.&&panel==.0){
+   vec3 script=motorWindow(p);
+   float shutter=smoothstep(.04,.31,relayImage.x);
+   cabin*=1.-shutter*.69;
+   gloss+=script*(1.07-.38*bead)*(.87+.26*tiny);
+ }
  return lit*(cabin*(1.-trim)*(.95+.14*soot)+gloss+
     vec3(.02,.041,.046)*smoothstep(-.024,.0,edge)+vec3(.085,.074,.042)*exp(-abs(edge+.039)*123.));
 }

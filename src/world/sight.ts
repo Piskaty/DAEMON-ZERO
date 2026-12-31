@@ -2,18 +2,25 @@ import { bearings, blinds, blockers, bounds, desk, deskAngle, forward, rayScalar
 import { cameraBasis } from './visibility';
 import { trains } from './state';
 import { frameGate } from './filmAlbum';
+import { projectorBox } from './projector';
 
 const studio = [
   ...blockers,
+  projectorBox,
   bounds(desk(0, 1.144, -.129), [.788, .597, .292], deskAngle),
   bounds(desk(0, 1.15, -.311), [.663, .493, .422], deskAngle),
   bounds(desk(.744, 1.204, -.108), [.456, .565, .111], deskAngle),
+  bounds(desk(-.482, .94, -.007), [.143, .278, .175], deskAngle),
+  bounds(desk(1.085, .94, -.007), [.143, .278, .175], deskAngle),
+  bounds(desk(-.684, .865, -.113), [.091, .127, .091], deskAngle),
   bounds([-.095, .787, -2.691], [.174, .185, .19]),
   bounds([-.26, .68, -2.694], [.373, .211, .2]),
   bounds([.527, .799, -2.711], [.212, .224, .226]),
 ];
 
 export const paneZ = -3.012;
+const phosphor = desk(0, 1.165, .052);
+type Board = 'timetable' | 'blank' | 'reply';
 
 // A view through the clear part of the window. A clue needs an unbroken
 // view below the stack of slats, not a few pixels through a narrow gap.
@@ -57,7 +64,8 @@ export class StationObservation {
     return this.sign >= .23 && this.train >= .23;
   }
 
-  private sample(p: Pose, focal: number, aspect: number, slats: number, rail: number, exposure: boolean) {
+  private sample(p: Pose, focal: number, aspect: number, slats: number, rail: number, exposure: boolean,
+                 board: Board = 'timetable') {
     if (slats >= .986) return 0;
     const { look, right, up } = this;
     cameraBasis(p, look, right, up);
@@ -73,9 +81,15 @@ export class StationObservation {
       const [x, y, z] = bearings[1]!.point;
       // The label is mounted on the near face of the steel housing.
       // Require a readable section of both words in a single exposure.
-      if (exposure) {
+      if (board === 'reply') {
+        // The returning stroke lives on the central 915 mm of the board.
+        // A window frame can mask either end of the timetable and still
+        // leave the entire signature in shot.
+        if (visible(x, y, -12.941) && visible(x - .32, y, -12.941) && visible(x + .32, y, -12.941) &&
+            visible(x, y - .23, -12.941) && visible(x, y + .23, -12.941)) seen |= 1;
+      } else if (board === 'timetable' && exposure) {
         if (visible(x - 1.44, y, -12.941) && visible(x, y, -12.941) && visible(x + 1.44, y, -12.941)) seen |= 1;
-      } else if (Number(visible(x - 1.28, y, z)) + Number(visible(x, y, z)) + Number(visible(x + 1.28, y, z)) >= 2) {
+      } else if (!exposure && Number(visible(x - 1.28, y, z)) + Number(visible(x, y, z)) + Number(visible(x + 1.28, y, z)) >= 2) {
         seen |= 1;
       }
     }
@@ -111,9 +125,25 @@ export class StationObservation {
 
   // Viewfinder overscan is excluded. Sample the lens as it is now, even
   // during a change of focal length. Never rely on a previous observation.
-  photograph(p: Pose, focal: number, aspect: number, slats: number, rail: number) {
+  photograph(p: Pose, focal: number, aspect: number, slats: number, rail: number, board: Board = 'timetable') {
     const gate = frameGate(aspect, 1);
-    const seen = this.sample(p, focal / gate.height, gate.width / gate.height, slats, rail, true);
+    const seen = this.sample(p, focal / gate.height, gate.width / gate.height, slats, rail, true, board);
+    if (board === 'reply' && (seen & 1)) return 'reply';
+    // A window fragment beyond the pencils can contain two train door
+    // samples even in a tight portrait of the monitor. Credit a deliberate
+    // composition of the whole service, otherwise prefer a central CRT if
+    // its face could cover at least a third of the width of the negative.
+    if (seen !== 3) {
+      cameraBasis(p, this.look, this.right, this.up);
+      const dx = phosphor[0] - p.eye[0], dy = phosphor[1] - p.eye[1], dz = phosphor[2] - p.eye[2];
+      const d = dx * this.look[0] + dy * this.look[1] + dz * this.look[2];
+      const front = dx * Math.sin(deskAngle) - dz * Math.cos(deskAngle);
+      if (front > 0 && d > .035 && .665 * focal > d * gate.width * .66 &&
+          Math.abs(dx * this.right[0] + dz * this.right[2]) * focal < d * gate.width * .45 &&
+          Math.abs(dx * this.up[0] + dy * this.up[1] + dz * this.up[2]) * focal < d * gate.height * .45) {
+        return 'terminal';
+      }
+    }
     return seen === 3 ? 'service' : seen === 2 ? 'train' : seen === 1 ? 'station' : '';
   }
 }

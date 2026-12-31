@@ -1,6 +1,10 @@
 import { district } from './district';
+import { kitchen } from './westHouse';
+import { frontage } from './frontage';
 import { carriage, eastLine } from './transit';
-import { halfTrack, lineCentre, railHeadWidth, runningSurface } from './railEvents';
+import { waitingDeck } from './stationFurniture';
+import { officeLift, shaft } from './officeLift';
+import { halfTrack, lineCentre, platformHeight, railHeadWidth, runningSurface } from './railEvents';
 import { Mesh, M, Fx } from './mesh';
 import { bearings, random, trackHeight } from './space';
 
@@ -27,7 +31,7 @@ function eastAvenue(b: Mesh) {
   ] as const) {
     const height=top+13.28;
     const centre=z+depth/2, end=x-width/2;
-    b.box(x, top-height/2, centre, width, height, depth, brick, M.Windows);
+    frontage(b, x, top-height/2, centre, width, height, depth, brick);
     b.box(x, top, centre, width+.24, .208, depth+.26, iron, M.Steel);
     for (let h=top-3.23; h> -10.4; h-=3.2) {
       b.box(end-.061, h, centre, .32, .114, depth+.14, iron, M.Steel);
@@ -55,7 +59,7 @@ function eastAvenue(b: Mesh) {
   }
   // A low loading shed and the metal fence at the end of the north
   // pavement. Leave the corner open so the avenue reads in perspective.
-  b.box(44.39, -9.276, -18.72, 13.09, 7.95, 7.79, 0x42404a, M.Windows);
+  frontage(b, 44.39, -9.276, -18.72, 13.09, 7.95, 7.79, 0x42404a);
   b.box(44.39, -5.256, -18.72, 13.34, .131, 7.95, iron, M.Steel);
   b.box(44.39, -9.96, -14.56, 13.32, .226, 1.334, iron, M.Steel);
   for (let i=0;i<4;i++) {
@@ -88,7 +92,7 @@ function eastAvenue(b: Mesh) {
   // Traffic changes over inside, 8 m beyond each portal.
   b.fx = Fx.Office;
   for (const x of [-96, 96]) {
-    b.box(x, 4.423, -4.207, 16, 24.36, 21.764, 0x464d57, M.Windows);
+    frontage(b, x, 4.423, -4.207, 16, 24.36, 21.764, 0x464d57);
     b.box(x, -7.833, -4.207, 16.19, 0.343, 22.09, iron, M.Steel);
     for (const z of [-12.842, -1.087])
       b.box(x, -10.41, z, 15.92, 5.643, 4.098, shadow, M.Steel);
@@ -96,7 +100,29 @@ function eastAvenue(b: Mesh) {
   b.fx = Fx.Street;
 }
 
+// The city is seen only from inside 4B, the room probe and its floor
+// and desktop mirrors. The mirror behind the window sees the room alone.
+// Drop back faces that cannot turn towards even a corner of that volume.
+// A moving train, folding advert or passing cab must retain all six faces.
+const cityViews = {
+  radius: [4.25, 3.25, 3.25] as const,
+  fixed: new Set([
+    Fx.None, Fx.East, Fx.Home, Fx.Helion, Fx.Mercy, Fx.Vacant, Fx.Reply, Fx.Street,
+    Fx.Beacon, Fx.Office, Fx.Twin, Fx.Panel, Fx.Cafe, Fx.Platform, Fx.Exchange,
+  ]),
+};
+
 export function city(b: Mesh) {
+  const views = b.boxViews;
+  b.boxViews = cityViews;
+  try {
+    return skyline(b);
+  } finally {
+    b.boxViews = views;
+  }
+}
+
+function skyline(b: Mesh) {
   const [laundry, east, west, mercy, helion] = bearings.map((site) => site.point);
   const rng = random(0xdade),
     metal = 0x465760,
@@ -106,7 +132,9 @@ export function city(b: Mesh) {
     ice = 0x8beef5;
   function tower(x: number, z: number, w: number, d: number, top: number, style: number, f = Fx.Office) {
     const hue = [0x304350, 0x26373e, 0x574b47, 0x3c545c][style]!;
-    b.box(x, (top - 15) / 2, z, w, 15 + top, d, hue, M.Windows, 0, f);
+    // West House has a deeper cornice. Centre the top two floors
+    // exactly on the independent kitchen and its answering room.
+    frontage(b, x, (top - 15) / 2, z, w, 15 + top, d, hue, f, f === Fx.Home && x > 0 ? .51 : 0);
     b.box(x, top, z, w + 0.45, 0.52, d + 0.4, metal, M.Steel, 0, f);
     b.box(x + w * 0.14, top + 1, z, w * 0.55, 2, d * 0.58, steel, M.Steel, 0, f);
     if (style !== 2) {
@@ -202,7 +230,8 @@ export function city(b: Mesh) {
   b.box(29, 3, -25.84, 1, 1, 0.21, 0xc0fff8, M.Light, 0, Fx.Mercy);
   // Two mid-distance profiles join the river office band to the roofs
   // above the elevated track. Leave a clean sky behind the Helion fins.
-  tower(-19.42, -68, 8.86, 8.47, 24.91, 3);
+  tower(shaft.x, -68, 8.86, 8.47, shaft.top, 3);
+  officeLift(b);
   tower(13.52, -48.84, 7.8, 7.62, 23.61, 0);
   b.box(-21.8, 27.1, -68, 3.64, 4.12, 7.82, steel, M.Steel, 0, Fx.Office);
   for (let i = 0; i < 6; i++)
@@ -258,8 +287,10 @@ export function city(b: Mesh) {
       b.rod([x - 1, y + 1.32 + j * 0.85, z], [x - 1, y + 1.4 + j * 0.85, z], 1.61, steel);
   }
   for (let i = 0; i < 2; i++) {
-    b.box(10.67, 8.29 - i * 3.2, -23.8, 2.56, 1.53, 0.61, 0xffc972, M.Light, 0, i ? Fx.Reply : Fx.Vacant);
-    for (let j = 0; j < 3; j++) b.box(9.58 + j, 8.29 - i * 3.2, -23.47, 0.07, 1.57, 0.14, steel);
+    const y = kitchen.y - i * kitchen.storey;
+    b.box(kitchen.x, y, kitchen.z - .305, kitchen.width, kitchen.height, .61, 0xffc972, M.Light, 0,
+      i ? Fx.Reply : Fx.Vacant);
+    for (let j = 0; j < 3; j++) b.box(kitchen.x - 1.09 + j, y, kitchen.z + .025, .07, 1.57, .14, steel);
   }
   b.box(10.73, 6.722, -23.72, 3.54, 0.456, 0.312, steel, M.Steel, 0, Fx.Home);
   b.label(west!, 3.24, 0.381, '11   /   WEST HOUSE', 0xd9bf82, M.Sign, Fx.Home);
@@ -282,11 +313,10 @@ export function city(b: Mesh) {
     b.box(i * 1.6, -3.23, -9.93, 0.079, 0.76, 0.14, metal, M.Steel, 0, Fx.East);
     if (i % 4 === 0) b.box(i * 1.6, -3.02, -9.83, 0.34, 0.11, 0.08, 0xff9967, M.Light, 0, Fx.East);
   }
-  b.box(2, -2.36, -15, 26, 0.93, 3.49, metal, M.Steel, 0, Fx.East);
-  b.box(2, 1.59, -15, 26, 0.22, 4, steel, M.Steel, 0, Fx.East);
-  for (let j = 0; j < 7; j++) {
-    b.box(j * 4 - 10, 0, -15, 0.21, 3.37, 0.21, metal, M.Steel, 0, Fx.East);
-  }
+  const { span, rear, front } = waitingDeck;
+  b.box(0, (platformHeight - 2.825) / 2, (front + rear) / 2, span, platformHeight + 2.825,
+    front - rear, metal, M.Steel, 0, Fx.East);
+  b.box(0, 1.59, -15, span, .22, 4, steel, M.Steel, 0, Fx.East);
   b.box(...east!, 4.52, 0.989, 0.32, steel, M.Steel, 0, Fx.East);
   if (b.atlas.ids.size % 8 === 7) b.atlas.tile('04');
   b.atlas.tile('SERVICE SUSPENDED|EAST     /     04');

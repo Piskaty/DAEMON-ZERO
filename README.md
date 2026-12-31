@@ -138,6 +138,8 @@ bun run dev
 | `A` / `S` / `D` and `C` | Play notes and pull the cable during the sound check |
 | Right-click / `F10` / `Ctrl+[` | Go back or open settings. `Esc` also works when the browser passes it through. |
 | `Q` / `L` in 4B | Cycle the blinds / switch the desk lamp |
+| `F` / `E` / `T` in 4B | Raise or lower the camera / take a photo / review prints |
+| `O` in 3D 4B | Project the live platform onto the back wall. With a print open, project that picture. Press again to eject the print, then again to shut down. |
 | `Z` / `X` in 4B | Dim / brighten the room in 10% steps |
 | `Tab` / `Shift+Tab` | Cycle active pane (`Explorer` / `Editor` / `Shell` / `Context`) |
 | `Ctrl+Enter` | Compile, run, and verify current TypeScript / `SIEVE` buffer |

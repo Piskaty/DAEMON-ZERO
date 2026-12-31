@@ -4,8 +4,8 @@ import { add, clamp, mix, range, type Pose, type Vec } from './space';
 
 export const catBed: Vec = [-0.21, 0.57, -2.708];
 // Atlas joint at the base of the skull, measured from the window seat.
-export const catHead: Vec = [0.138, 0.089, 0.017];
-export const headTravel: Vec = [0.003, 0.099, -0.009];
+export const catHead: Vec = [0.138, 0.086, 0.017];
+export const headTravel: Vec = [0.003, 0.102, -0.009];
 export const catCentre = `(vec3(${add(catBed, catHead).join(',')})+
   catPose.y*vec3(${headTravel.join(',')})+vec3(0.,.0016*catPose.x,.037*max(.0,catTurn.y)))`;
 export const collar: Vec = [0.012, 0.056, -0.017];
@@ -221,6 +221,8 @@ export function catPoseInto(
   const encounter = calm ? undefined : visitor;
   const pet = !calm && touch?.active ? touch : undefined;
   const respond = pet?.attention ?? 0, press = pet?.pressure ?? 0;
+  const offered = (pet?.offer ?? 0) * respond;
+  const reaching = pet?.lift ?? 0;
   const sound = encounter?.sound;
   const head = (sound?.head ?? 0) * (1 - respond);
   const eyes = (sound?.eyes ?? 0) * (1 - respond);
@@ -230,20 +232,20 @@ export function catPoseInto(
   const turn = mix(encounter?.turn ?? 0, sound?.turn ?? 0, head / Math.max(.001, meeting));
   const tilt = mix(encounter?.tilt ?? 0, sound?.tilt ?? 0, head / Math.max(.001, meeting));
   const lift = mix(approach * 0.87 + departure, replyHeight - .07 * nod, meeting)
-    + .048 * respond + .097 * press;
+    + .048 * respond + .097 * press + .045 * reaching;
   const startle = range(rail, 14.01, 14.17) - range(rail, 14.17, 14.59);
   const blink = 1 - range(rail, 16.25, 16.37) + range(rail, 16.37, 16.6);
   const glance = range(rail, 3.78, 4.18) - range(rail, 4.89, 5.41);
   const transitYaw = -0.16 + approach * (1.02 - 0.5 * range(train, -6.1, -0.4))
     - departure * (0.73 + 0.89 * range(train, 1, 15));
-  const yaw = mix(transitYaw, turn, meeting) + .133 * press;
-  const pitch = mix(0.174 - 0.254 * lift + 0.082 * approach * glance + 0.032 * departure,
-    tilt + .098 * nod, meeting) - .124 * press;
+  const yaw = mix(mix(transitYaw, turn, meeting) + .133 * press, .537, offered);
+  const pitch = mix(mix(0.174 - 0.254 * lift + 0.082 * approach * glance + 0.032 * departure,
+    tilt + .098 * nod, meeting) - .124 * press, .162 - .076 * reaching, offered);
   const knead = pet?.knead ?? 0;
   const left = mix(encounter?.pressLeft ?? 0, Math.max(knead, .55 * knead), respond);
   const right = mix(encounter?.pressRight ?? 0, Math.max(-knead, -.55 * knead), respond);
   const roll = mix(-0.152 + 0.137 * lift + 0.106 * approach * glance - 0.046 * departure,
-    .064 - .096 * nod - .03 * yaw + .026 * (right - left), meeting) + .258 * press;
+    .064 - .096 * nod - .03 * yaw + .026 * (right - left), meeting) + .258 * press - .162 * reaching;
   // The head moves first. The shoulder blades catch up as the weight
   // shifts between forepaws. Travel is measured against the rail clock
   // so restoring a save does not introduce a frame of lag or a pop.
@@ -265,7 +267,7 @@ export function catPoseInto(
   data[j + 1] = Math.sin(yaw);
   data[j + 2] = Math.cos(pitch);
   data[j + 3] = Math.sin(pitch);
-  data[a] = Math.min(.61, -.088 + (encounter?.left ?? 0) + .53 * press + (1 - meeting) *
+  data[a] = Math.min(.61, -.088 + (encounter?.left ?? 0) + .53 * press + .226 * (pet?.pinna ?? 0) + (1 - meeting) *
     (.36 * cueIn - .16 * cueOut + .071 * listen * Math.sin(rail * 4.61 + .4)));
   data[a + 1] = Math.min(.61, .017 + (encounter?.right ?? 0) + (1 - meeting) *
     (.39 * cueOut - .1 * cueIn + .073 * listen * Math.sin(rail * 3.7)));
@@ -273,6 +275,12 @@ export function catPoseInto(
     clamp(yaw - 1.12 * mix(turn, sound?.turn ?? 0, eyes) + (encounter?.fixation ?? 0) - .19 * respond, -.26, .26), gaze);
   data[a + 3] = mix(.07 * cueIn - .1 * glance * cueIn + .055 * cueOut,
     clamp(pitch - 1.18 * mix(tilt, sound?.tilt ?? 0, eyes), -.16, .19), gaze);
+  if (offered) {
+    // Break eye contact to follow the fingertip just below the muzzle.
+    // The paw rises through the line of sight before the lids narrow.
+    data[a + 2] = mix(data[a + 2]!, .072 - .036 * reaching, offered);
+    data[a + 3] = mix(data[a + 3]!, -.174 + .041 * reaching, offered);
+  }
   data[r] = Math.cos(roll);
   data[r + 1] = Math.sin(roll);
   data[r + 2] = Math.cos(shoulder);
@@ -286,4 +294,15 @@ export function catPoseInto(
   data[offset.catTouch + 1] = press;
   data[offset.catTouch + 2] = pet?.curl ?? 0;
   data[offset.catTouch + 3] = pet?.extend ?? 0;
+  const reach = offset.catReach, offer = offset.catOffer;
+  data[reach] = reaching;
+  data[reach + 1] = pet?.bend ?? 0;
+  data[reach + 2] = pet?.squeeze ?? 0;
+  data[reach + 3] = pet?.offer ?? 0;
+  if (pet?.offer) {
+    for (let k = 0; k < 3; k++) data[offer + k] = catBed[k]! + pet.fingertip[k]!;
+  } else {
+    data[offer] = data[offer + 1] = data[offer + 2] = 0;
+  }
+  data[offer + 3] = calm ? 0 : touch?.comb(time) ?? 0;
 }

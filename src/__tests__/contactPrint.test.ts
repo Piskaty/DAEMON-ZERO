@@ -33,6 +33,25 @@ describe('Metro East contact print', () => {
     expect(o.photograph(close, camera.focalLength(1, .48), .48, 0, 7.08)).toBe('service');
   });
 
+  it('distinguishes a visible reply from a clipped timetable, a driver changeover and a train-only exposure', () => {
+    const o = new StationObservation();
+    const p = { ...start(), eye: [.615, 1.52, -2.36] as [number, number, number], yaw: .173, pitch: -.03 };
+    expect(o.photograph(p, 1.75, 1.6, 0, 9)).toBe('train');
+    expect(o.photograph(p, 1.75, 1.6, 0, 9, 'reply')).toBe('reply');
+    expect(o.photograph(p, 1.75, 1.6, 1, 9, 'reply')).toBe('');
+    expect(o.photograph(start(1.6), 1.75, 1.6, 0, 9, 'blank')).toBe('train');
+    const cropped = { ...p, eye: [-.037, 1.52, -2.67] as [number, number, number], yaw: .796, pitch: -.4 };
+    expect(o.photograph(cropped, camera.focalLength(1, 1.6), 1.6, 0, 9, 'reply')).not.toBe('reply');
+  });
+
+  it('captions the central monitor in portrait even with a sliver of train visible beyond the pencils', () => {
+    const o = new StationObservation(), aspect = 390 / 844, p = start(aspect);
+    const lens = camera.focalLength(1, aspect);
+    for (const rail of [4, 7.606, 13, 30]) {
+      expect(o.photograph(p, lens, aspect, 0, rail)).toBe('terminal');
+    }
+  });
+
   const rgba = new Uint8ClampedArray(contactWidth * contactHeight * 4);
   for (let i = 0; i < rgba.length; i++) rgba[i] = i % 4 === 3 ? 255 : (i * 13 + (i >> 10)) % 256;
   const contact = packContact(rgba);

@@ -123,6 +123,8 @@ export const enum Fx {
   Traveller = 94,
   Headlamp = 95,
   Exchange = 96,
+  Coat = 103,
+  GateCarrier = 104,
   InstantCamera = 105,
   CameraStrap = 106,
   TapHot = 107,
@@ -136,8 +138,27 @@ export const enum Fx {
   PrintGrip = 115,
   CameraCuff = 116,
   PrintCuff = 117,
+  TrouserLeft = 118,
+  TrouserRight = 119,
+  Pullover = 120,
+  Spill = 121,
+  Splash = 122,
+  RestHand = 123,
+  RestCuff = 124,
+  Objective = 125,
+  ProjectorSwitch = 126,
+  ProjectorBarrel = 127,
+  Outline = 128,
+  ShadowL = 129,
+  ShadowR = 130,
+  ShadowBody = 131,
+  FanSwitch = 132,
+  FanRibbon = 133,
+  FanPrint = 134,
+  FanDust = 135,
 }
 export const stride = 13;
+const unitUV = [0, 0, 1, 1];
 // CPU and GPU agree on these dimensions for every quality tier.
 export const voxels = { x: 164, y: 72, z: 124, density: 20 } as const;
 export const probeSpacing = 4;
@@ -152,12 +173,15 @@ export const receivers = [
 ] as const;
 
 export const tileSize = 256;
-export const enum Tile { Contact = 5, Glass, Leaf, Rooms, Beads, Mould, Weather }
-export const layers = Tile.Weather + 1;
+export const enum Tile { Contact = 5, Glass, Leaf, Rooms, Beads, Mould, Weather, Galley, Lantern, Patina }
+export const layers = Tile.Patina + 1;
 const tau = Math.PI * 2;
 export class Mesh {
   private storage: Float64Array;
   private used = 0;
+  // Optional conservative bound on *all* cameras viewing a group of
+  // static boxes. Only planar, unrotated faces can be omitted this way.
+  boxViews?: { radius: readonly [number, number, number]; fixed: ReadonlySet<Fx> };
   // Rigid attachments use the first UV channel as their joint index.
   joint?: number;
   get length() {
@@ -226,7 +250,7 @@ export class Mesh {
     color: number,
     m = M.Plaster,
     f = this.fx,
-    uv = [0, 0, 1, 1],
+    uv = unitUV,
     normals?: Vec[],
     colors?: readonly [number, number, number, number],
   ) {
@@ -308,12 +332,19 @@ export class Mesh {
       // Fast path for unrounded boxes (no bevel subdivision or per-corner closures).
       const x0 = x - hx, x1 = x + hx, y0 = y - hy, y1 = y + hy, z0 = z - hz, z1 = z + hz;
       const nx: Vec = [-1, 0, 0], px: Vec = [1, 0, 0], ny: Vec = [0, -1, 0], py: Vec = [0, 1, 0], nz: Vec = [0, 0, -1], pz: Vec = [0, 0, 1];
-      this.quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], c, m, f, undefined, [nx, nx, nx, nx]);
-      this.quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], c, m, f, undefined, [px, px, px, px]);
-      this.quad([x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], c, m, f, undefined, [ny, ny, ny, ny]);
-      this.quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], c, m, f, undefined, [py, py, py, py]);
-      this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], c, m, f, undefined, [nz, nz, nz, nz]);
-      this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], c, m, f, undefined, [pz, pz, pz, pz]);
+      const eyes = this._angle === 0 && this.boxViews?.fixed.has(f) ? this.boxViews.radius : undefined;
+      if (!eyes || this.offset[0] + x0 >= -eyes[0])
+        this.quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1], c, m, f, undefined, [nx, nx, nx, nx]);
+      if (!eyes || this.offset[0] + x1 <= eyes[0])
+        this.quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], c, m, f, undefined, [px, px, px, px]);
+      if (!eyes || this.offset[1] + y0 >= -eyes[1])
+        this.quad([x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1], c, m, f, undefined, [ny, ny, ny, ny]);
+      if (!eyes || this.offset[1] + y1 <= eyes[1])
+        this.quad([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], c, m, f, undefined, [py, py, py, py]);
+      if (!eyes || this.offset[2] + z0 >= -eyes[2])
+        this.quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], c, m, f, undefined, [nz, nz, nz, nz]);
+      if (!eyes || this.offset[2] + z1 <= eyes[2])
+        this.quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], c, m, f, undefined, [pz, pz, pz, pz]);
       this.solid = false;
       return;
     }
@@ -493,7 +524,19 @@ export class Mesh {
       const t = i / n;
       pts.push(lerp(lerp(a, b, t), lerp(b, c, t), t));
     }
-    this.wire(pts, r, color, m, this.fx === Fx.Lead ? 8 : r >= 0.009 ? 12 : 6);
+    // A distant cable needs fewer radial slices. The Bezier stays inside
+    // its control hull. Bound r * (1 - cos(pi/sides)) at a 7,000 pixel
+    // focal length, just above the 105 mm finder at 2160p.
+    let sides = this.fx === Fx.Lead ? 8 : r >= 0.009 ? 12 : 6;
+    if (sides === 12 && this._angle === 0 && this.boxViews?.fixed.has(this.fx)) {
+      const eyes = this.boxViews.radius, o = this.offset;
+      const separation = (i: 0 | 1 | 2) => Math.max(0,
+        Math.min(a[i], b[i], c[i]) + o[i] - eyes[i],
+        -Math.max(a[i], b[i], c[i]) - o[i] - eyes[i]);
+      const distance = Math.hypot(separation(0), separation(1), separation(2)) / r;
+      sides = distance > 960 ? 6 : distance > 550 ? 8 : distance > 360 ? 10 : 12;
+    }
+    this.wire(pts, r, color, m, sides);
   }
   shadow(p: Vec, w: number, d: number) {
     this.plate(p, w, d, 0x000000, M.Shadow, this.fx, undefined, [1, 0, 0], [0, 0, -1]);

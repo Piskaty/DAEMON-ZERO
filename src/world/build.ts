@@ -1,16 +1,19 @@
 import { firstSwitch } from './keyLayout';
 import { galleyBox, studioBox } from './visibility';
 import { bakeContacts } from './contacts';
+import { bakeAreas } from './areaBake';
 import { tileBytes } from './detailMaps';
 import { probeBytes } from './bounce';
 import { details } from './details';
 import { windowHand } from './windowHand';
+import { clothes } from './clothes';
+import { shadowActor } from './shadowActor';
 import { landing } from './landing';
 import { practicals } from './practicals';
 import { Atlas, Mesh, stride, Fx, M, voxels, Tile, layers } from './mesh';
 import { room, glass } from './room';
 import { workstation } from './desk';
-import { furnishings, translucent } from './interior';
+import { furnishings, looseObjects, translucent } from './interior';
 import { city } from './city';
 import { bakeVolume, contactLayout, decodeVolume, encodeVolume, probeLayout } from './irradiance';
 import { makeMaterials } from './materials';
@@ -63,18 +66,23 @@ function weld(vertices: ArrayBuffer, indices: Uint32Array, count: number) {
 // uncompressed mesh. Consume full-precision chunks before reusing them,
 // saving seven packed words per vertex and two visibility flags per quad.
 class Geometry {
-  private capacity = 180_000;
-  private vertices = new ArrayBuffer(this.capacity * 4 * 28);
-  private sides = new Int8Array(this.capacity);
-  private mirror = new Uint8Array(this.capacity);
+  // The cut with clothes, spill sheets and the entire city is ~196k
+  // quads. Growing from 180k copied 20 MB just before the final weld.
+  private vertices: ArrayBuffer;
+  private sides: Int8Array;
+  private mirror: Uint8Array;
   private reflected = 0;
   private count = 0;
 
-  append(data: Float64Array, inside: boolean) {
-    const interior = inside ? data.length : 0;
-    const count = data.length / stride;
-    if (this.count + count / 4 > this.capacity) {
-      this.capacity = Math.max(this.capacity * 2, this.count + count / 4);
+  constructor(private capacity = 212_992) {
+    this.vertices = new ArrayBuffer(this.capacity * 4 * 28);
+    this.sides = new Int8Array(this.capacity);
+    this.mirror = new Uint8Array(this.capacity);
+  }
+
+  private reserve(quads: number) {
+    if (this.count + quads > this.capacity) {
+      this.capacity = Math.max(this.capacity * 2, this.count + quads);
       const vertices = new ArrayBuffer(this.capacity * 4 * 28);
       new Uint8Array(vertices).set(new Uint8Array(this.vertices));
       this.vertices = vertices;
@@ -84,6 +92,28 @@ class Geometry {
       this.sides = sides;
       this.mirror = mirror;
     }
+  }
+
+  part(closed: boolean[]) {
+    const { vertices, sides, mirror, reflected } = this;
+    return { vertices, sides, mirror, reflected, solid: Uint8Array.from(closed, Number) };
+  }
+
+  join(part: ReturnType<Geometry['part']>, closed: boolean[]) {
+    const quads = part.solid.length;
+    this.reserve(quads);
+    new Uint8Array(this.vertices).set(new Uint8Array(part.vertices, 0, quads * 112), this.count * 112);
+    this.sides.set(part.sides.subarray(0, quads), this.count);
+    this.mirror.set(part.mirror.subarray(0, quads), this.count);
+    this.reflected += part.reflected;
+    this.count += quads;
+    for (let i = 0; i < quads; i++) closed.push(!!part.solid[i]);
+  }
+
+  append(data: Float64Array, inside: boolean) {
+    const interior = inside ? data.length : 0;
+    const count = data.length / stride;
+    this.reserve(count / 4);
     const f = new Float32Array(this.vertices),
       b = new Uint8Array(this.vertices);
     for (let i = 0; i < count; i++) {
@@ -107,7 +137,7 @@ class Geometry {
       // Key travel is vertical. The duvet only pulls towards the headboard,
       // so anything inside the galley at rest remains inside it under load.
       const fx = data[start + 12]!;
-      if (fx !== Fx.None && fx !== Fx.Blanket && fx < firstSwitch) continue;
+      if (fx !== Fx.None && fx !== Fx.Blanket && fx !== Fx.Coat && fx < firstSwitch) continue;
       const left = data[start]! < 0;
       const box = left ? galleyBox : studioBox;
       let j = start;
@@ -118,6 +148,7 @@ class Geometry {
       if (j === start + 4 * stride) this.sides[this.count + q] = left ? -1 : 1;
     }
     for (let i = 0; i < interior; i += 4 * stride) {
+      if (data[i + 12]! >= Fx.TrouserLeft && data[i + 12]! <= Fx.RestCuff) continue;
       const material = data[i + 11]!;
       if (material !== M.Light && material !== M.Sign && material !== M.Tube) {
         const a = i + 2 * stride;
@@ -182,7 +213,27 @@ class Geometry {
   }
 }
 
-function apartment(geometry?: Geometry) {
+function dress(b: Mesh) {
+  looseObjects(b);
+  details(b);
+  windowHand(b);
+  clothes(b);
+}
+
+// The build tool has already encountered every label during the lighting
+// bake. Reuse its slot order so the two independent builders agree on UVs.
+export function dressRoom(labels: readonly string[]) {
+  const atlas = new Atlas(false);
+  for (const label of labels) atlas.tile(label);
+  const geometry = new Geometry(98_304);
+  const b = new Mesh(atlas, 2_048, data => geometry.append(data, true));
+  dress(b);
+  b.flush();
+  return geometry.part(b.closed);
+}
+type Dressing = ReturnType<typeof dressRoom>;
+
+function beginRoom(geometry?: Geometry) {
   const atlas = new Atlas(false);
   let inside = true;
   const b = geometry
@@ -192,32 +243,42 @@ function apartment(geometry?: Geometry) {
   practicals(b);
   workstation(b);
   furnishings(b);
-  details(b);
-  windowHand(b);
-  b.flush();
-  inside = false;
-  return b;
+  return (part?: Dressing, labels?: readonly string[]) => {
+    if (geometry && part && labels) {
+      for (const label of labels) atlas.tile(label);
+      b.flush();
+      geometry.join(part, b.closed);
+    } else {
+      dress(b);
+      b.flush();
+    }
+    inside = false;
+    return b;
+  };
 }
 
-function prepareGeometry(stream: boolean) {
+function prepareGeometry(stream: boolean, part?: Dressing, labels?: readonly string[]) {
   const geometry = new Geometry();
-  return { geometry, mesh: apartment(stream ? geometry : undefined), stream };
+  return { geometry, mesh: beginRoom(stream ? geometry : undefined)(part, labels), stream };
 }
 
 // These sweeps depend only on static geometry. The empty spans compress
 // well and decompression runs alongside construction of the apartment.
-const bakeVersion = 3;
-const volumeOffset = probeBytes + tileBytes + 1;
+const bakeVersion = 4;
+const areaOffset = probeBytes + tileBytes;
+const volumeOffset = areaOffset + 2 * tileBytes + 1;
 export const bakeBytes = volumeOffset + 2 * voxels.x * voxels.y * voxels.z;
-export function bakeApartment() {
-  const b = apartment();
+export function bakeApartment(labels?: string[]) {
+  const b = beginRoom()();
+  labels?.push(...b.atlas.ids.keys());
   const bytes = new Uint8Array(bakeBytes);
   const data = b.data;
   bytes[volumeOffset - 1] = bakeVersion;
   const bounce = new Uint8Array(probeBytes);
   const volume = bakeVolume(data, data.length, bounce, 192, true);
   encodeVolume(bounce, bytes.subarray(0, probeBytes), probeLayout);
-  encodeVolume(bakeContacts(data, data.length), bytes.subarray(probeBytes, volumeOffset - 1), contactLayout);
+  encodeVolume(bakeContacts(data, data.length), bytes.subarray(probeBytes, areaOffset), contactLayout);
+  encodeVolume(bakeAreas(data, data.length, 64), bytes.subarray(areaOffset, volumeOffset - 1), contactLayout);
   encodeVolume(volume, bytes.subarray(volumeOffset));
   return bytes;
 }
@@ -235,8 +296,11 @@ function assemble(baked?: Uint8Array, prepared?: ReturnType<typeof prepareGeomet
   const bounce = baked ? decodeVolume(baked.subarray(0, probeBytes), probeLayout) : new Uint8Array(probeBytes);
   const volume = baked ? decodeVolume(baked.subarray(volumeOffset)) : bakeVolume(b.data, interior, bounce, 36, true);
   const contacts = baked
-    ? decodeVolume(baked.subarray(probeBytes, volumeOffset - 1), contactLayout)
+    ? decodeVolume(baked.subarray(probeBytes, areaOffset), contactLayout)
     : bakeContacts(b.data, interior);
+  const areas = baked
+    ? decodeVolume(baked.subarray(areaOffset, volumeOffset - 1), contactLayout)
+    : bakeAreas(b.data, interior, 12);
   // The local bake has finished reading the apartment. Reuse its
   // storage for the city instead of growing a second full-size copy.
   if (!stream) b.flush(data => geometry.append(data, true));
@@ -248,6 +312,8 @@ function assemble(baked?: Uint8Array, prepared?: ReturnType<typeof prepareGeomet
   translucent(b);
   const hall = b.length;
   landing(b);
+  const silhouette = b.length;
+  shadowActor(b);
   b.flush(data => geometry.append(data, false));
   const index = (floats: number) => (floats / stride) * 1.5;
   return {
@@ -256,22 +322,26 @@ function assemble(baked?: Uint8Array, prepared?: ReturnType<typeof prepareGeomet
     volume,
     bounce,
     contacts,
+    areas,
     interior: index(interior),
     sky: index(sky),
     hall: index(hall),
+    silhouette: index(silhouette),
     horizon: index(horizon),
     exterior: index(exterior),
   };
 }
 
-function finishScene({ contacts, ...mesh }: ReturnType<typeof assemble>, pixels?: Uint8Array) {
+function finishScene({ contacts, areas, ...mesh }: ReturnType<typeof assemble>, pixels?: Uint8Array) {
   const materials = pixels?.byteLength === layers * tileBytes ? pixels : makeMaterials();
   materials.set(contacts, Tile.Contact * tileBytes);
+  materials.set(areas, Tile.Galley * tileBytes);
   return { ...mesh, materials };
 }
 
-export function buildScene(precomputed?: Uint8Array) {
-  return finishScene(assemble(validLighting(precomputed)));
+export function buildScene(precomputed?: Uint8Array, part?: Dressing, labels?: readonly string[]) {
+  const lighting = validLighting(precomputed);
+  return finishScene(assemble(lighting, lighting && part ? prepareGeometry(true, part, labels) : undefined));
 }
 
 declare const __APARTMENT_BAKE__: string;
@@ -297,7 +367,8 @@ async function readLighting() {
   }
 }
 
-export async function prepareScene(materials?: { ready: Promise<void>; pixels: Promise<Uint8Array | undefined> }) {
+export async function prepareScene(materials?: { ready: Promise<void>; pixels: Promise<Uint8Array | undefined> },
+                                   background?: { part: Promise<Dressing | undefined>; labels: string[] }) {
   const lighting = readLighting();
   // Starting a nested worker requires the parent to service its event loop.
   // Yield until either asset is ready so the first geometry pass doesn't
@@ -306,12 +377,14 @@ export async function prepareScene(materials?: { ready: Promise<void>; pixels: P
   const stream = canReadLighting() && (!materials || await Promise.race([
     materials.ready.then(() => true), lighting.then(Boolean),
   ]));
-  const prepared = prepareGeometry(stream);
-  const scene = assemble(await lighting, prepared);
+  const geometry = new Geometry();
+  const complete = beginRoom(stream ? geometry : undefined);
+  const mesh = complete(stream ? await background?.part : undefined, background?.labels);
+  const scene = assemble(await lighting, { geometry, mesh, stream });
   return finishScene(scene, await materials?.pixels);
 }
 
 export type SceneData = ReturnType<typeof buildScene>;
 export function buffers(s: ScenePacket) {
-  return [s.vertices, s.quadIndices.buffer, s.volume.buffer, s.bounce.buffer, s.materials.buffer];
+  return [s.vertices, s.quadIndices.buffer, s.field.buffer, s.bounce.buffer, s.materials.buffer];
 }

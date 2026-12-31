@@ -1,4 +1,6 @@
 import { type Mesh, Fx, M } from './mesh';
+import { frontage } from './frontage';
+import { bridge } from './mercy';
 import { cafe, random, type Vec } from './space';
 
 const iron = 0x30414d,
@@ -21,10 +23,10 @@ function roofline(b: Mesh) {
   for (const [i, [x, z, w, top, depth]] of blocks.entries()) {
     const height = top + 13,
       centre = top - height / 2;
-    b.box(x, centre, z - depth / 2, w, height, depth, 0x464044, M.Windows);
+    frontage(b, x, centre, z - depth / 2, w, height, depth, 0x464044);
     b.box(x, top, z - depth / 2, w + 0.19, 0.24, depth + 0.25, iron, M.Steel);
     // Wet lintels and downpipes. The floor heights match the window shader.
-    for (let y = -9.6; y < top; y += 3.2) {
+    for (let y = top - 3.2; y > -12.9; y -= 3.2) {
       b.box(x, y, z + 0.1, w + 0.08, 0.172, 0.39, slate, M.Plaster);
       b.box(x, y + 0.085, z + 0.29, w + 0.11, 0.047, 0.035, iron, M.Steel);
     }
@@ -220,36 +222,33 @@ export function district(b: Mesh) {
     b.box(x, 2.94, z + 0.15, 0.085, i % 3 ? 0.47 : 0.87, 0.07, 0xf19548, M.Light);
   }
 
-  // A glazed ambulance bridge into Mercy, with illuminated expansion
-  // joints, lower cable trays and an open truss casting a broken silhouette.
+  // A glazed bridge into Mercy. The interior crosses the full span
+  // behind the mullions, truss bays and low protective rail.
   b.fx = Fx.Mercy;
-  b.box(21.737, 6.43, -26.91, 11.784, 2.6, 2.24, iron, M.Steel);
-  for (const y of [4.78, 5.05, 7.82]) b.box(21.735, y, -26.77, 11.867, 0.216, 2.64, slate, M.Steel);
-  for (let i = 0; i < 14; i++) {
-    const x = 16.429 + i * 0.822;
-    b.box(
-      x,
-      6.38,
-      -25.72,
-      0.756,
-      1.68,
-      0.112,
-      i % 5 === 1 ? iron : 0x58a7ae,
-      i % 5 === 1 ? M.Steel : M.Light,
-    );
-    b.box(x, 6.79, -25.644, 0.829, 0.111, 0.066, slate, M.Steel);
+  const floor = bridge.floor;
+  b.box(21.737, floor + 1.272, -26.91, 11.784, 2.6, 2.24, iron, M.Steel);
+  for (const y of [floor - .378, floor - .108, floor + 2.662])
+    b.box(21.735, y, -26.77, 11.867, 0.216, 2.64, slate, M.Steel);
+  b.plate([bridge.x, bridge.y, bridge.z], 14 * bridge.pitch, bridge.height, 0x58a7ae,
+    M.Windows, b.fx, [0, 0, 7, bridge.height / 3.2]);
+  b.box(bridge.x, floor + .479, -25.644, 11.59, .047, .066, slate, M.Steel);
+  for (let i = 0; i <= 14; i++) {
+    const edge = bridge.x + (i - 7) * bridge.pitch;
+    b.box(edge, bridge.y, bridge.z, .032, bridge.height, .183, iron, M.Steel);
+    if (i === 14 || i % 2 !== 0) continue;
+    const x = edge + bridge.pitch / 2;
     b.rod(
-      [x - 0.414, i % 2 ? 7.77 : 5.11, -25.5],
-      [x + 0.414, i % 2 ? 5.11 : 7.77, -25.5],
-      0.082,
+      [edge, floor + (i % 4 ? 2.612 : -.048), -25.5],
+      [edge + 2 * bridge.pitch, floor + (i % 4 ? -.048 : 2.612), -25.5],
+      .048,
       iron,
       M.Steel,
       5,
     );
-    if (!(i % 3)) b.box(x, 4.73, -25.43, 0.27, 0.11, 0.08, white, M.Light);
+    b.box(x, floor - .428, -25.43, .23, .052, .08, white, M.Light);
   }
   for (let i = 0; i < 4; i++)
-    b.box(26.084 + i * 0.123, 3.267, -25.09, 0.076, 4.13, 0.14, i % 2 ? slate : iron, M.Steel);
+    b.box(26.084 + i * 0.123, floor - 1.891, -25.09, 0.076, 4.13, 0.14, i % 2 ? slate : iron, M.Steel);
 
   // The tenements have mismatched compressor housings, drain stacks,
   // concrete patch repairs and externally rerouted cable bundles.
@@ -275,7 +274,8 @@ export function district(b: Mesh) {
       for (const dx of [-2.7, 0.98, 3.723]) {
         const Y = y - 1.11 - i * 3.2,
           X = x + dx;
-        if (rng() < 0.24 || (dx === 0.98 && i < 2)) continue;
+        // The deep credit sign takes up the last two bays on this wall.
+        if (rng() < 0.24 || (dx === 0.98 && i < 2) || (x < 0 && X > -11.2)) continue;
         b.box(X, Y, z, 0.998, 0.663, 0.77, 0x746e60, M.Steel);
         b.box(X, Y, z + 0.389, 0.852, 0.529, 0.03, slate, M.Steel);
         for (let k = 0; k < 5; k++)

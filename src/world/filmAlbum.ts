@@ -1,5 +1,6 @@
 import type { Flat } from './state';
 import { contactWidth, contactHeight, packContact } from '../game/contactPrint';
+import { validChime } from './stationChime';
 
 // The masked area, the saved frame and the physical emulsion have the
 // same aspect ratio, even on a portrait screen or a HiDPI canvas.
@@ -14,8 +15,16 @@ export function tile(i: number) {
   return { x, y, w: 240, h: 230, uv: [(x + .5) / 2048, (y + 229.5) / 1600, (x + 239.5) / 2048, (y + .5) / 1600] };
 }
 
-interface Negative { serial: number; label: string; jpeg: Blob }
-interface Print { serial: number; label: string; image: HTMLCanvasElement | HTMLImageElement; jpeg: Promise<Blob> }
+interface Negative { serial: number; label: string; jpeg: Blob; chime?: string }
+interface Print {
+  serial: number;
+  label: string;
+  image: HTMLCanvasElement | HTMLImageElement;
+  jpeg: Promise<Blob>;
+  contact?: Promise<string>;
+  chime?: string;
+}
+interface DevelopedPrint { jpeg: Blob; contact: string }
 
 // Copy the actual exposed area, leaving the serial and time in the file
 // caption. A missing readback must never discard the original print.
@@ -61,6 +70,42 @@ function develop(source: HTMLCanvasElement, stamp: string, label: string, serial
   return stock;
 }
 
+// Keep the gate and lettering on the GPU for the physical print. Forcing
+// a CPU JPEG readback and a second canvas copy on the exposure frame can
+// take three frames on a tiler. The lab works from a transferable snapshot.
+async function encode(stock: HTMLCanvasElement, evidence: boolean): Promise<DevelopedPrint> {
+  if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap === 'function') {
+    let worker: Worker | undefined, image: ImageBitmap | undefined, timer: number | undefined;
+    try {
+      // The snapshot is immutable. Let the browser submit the shutter
+      // frame before transferring it across the worker boundary.
+      await new Promise<void>(resolve => setTimeout(resolve, 32));
+      image = await createImageBitmap(stock);
+      worker = new Worker(new URL('./darkroom.worker.ts', import.meta.url), { type: 'module' });
+      return await new Promise<DevelopedPrint>((resolve, reject) => {
+        timer = window.setTimeout(reject, 3000);
+        const fail = (e: Event) => { e.preventDefault(); reject(); };
+        worker!.onerror = fail;
+        worker!.onmessageerror = fail;
+        worker!.onmessage = ({ data }: MessageEvent<DevelopedPrint | null>) => {
+          if (data?.jpeg instanceof Blob && data.jpeg.size > 0) resolve(data);
+          else reject();
+        };
+        worker!.postMessage({ image, evidence }, [image!]);
+      });
+    } catch {
+      // A blocked worker or a lost context must not cost an exposure.
+    } finally {
+      window.clearTimeout(timer);
+      worker?.terminate();
+      image?.close();
+    }
+  }
+  const contact = evidence ? contactPrint(stock) : '';
+  return new Promise<DevelopedPrint>((resolve, reject) =>
+    stock.toBlob(jpeg => jpeg ? resolve({ jpeg, contact }) : reject(new Error('Encoding failed')), 'image/jpeg', .952));
+}
+
 // A bounded set of binary images, independent from editor buffers and
 // campaign checkpoints. A private window without IndexedDB keeps a live
 // album in this tab, including the ability to save a single photograph.
@@ -89,7 +134,8 @@ async function unpack(frame: Negative): Promise<Print> {
   image.src = URL.createObjectURL(frame.jpeg);
   try {
     await image.decode();
-    return { image, label: frame.label, serial: frame.serial, jpeg: Promise.resolve(frame.jpeg) };
+    return { image, label: frame.label, serial: frame.serial, jpeg: Promise.resolve(frame.jpeg),
+      chime: validChime(frame.chime) ? frame.chime : undefined };
   } finally { URL.revokeObjectURL(image.src); }
 }
 
@@ -124,21 +170,26 @@ export class FilmAlbum {
     }
   }
 
-  expose(s: Flat, source: HTMLCanvasElement, stamp: string, label: string) {
+  expose(s: Flat, source: HTMLCanvasElement, stamp: string, label: string, evidence = false, chime?: string) {
     if (!s.album) {
       this.key = s.album = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
     }
     const serial = (this.frames.at(-1)?.serial ?? 0) + 1;
     const image = develop(source, stamp, label, serial);
-    const jpeg = new Promise<Blob>((resolve, reject) =>
-      image.toBlob(blob => blob ? resolve(blob) : reject(new Error('Encoding failed')), 'image/jpeg', .952));
-    const next = [...this.frames, { image, serial, label, jpeg }].slice(-slots);
+    const lab = encode(image, evidence);
+    const jpeg = lab.then(p => p.jpeg);
+    const contact = evidence ? lab.then(p => p.contact, () => contactPrint(image)) : undefined;
+    // A reply stores a short score derived from the trace. Keep it with
+    // this exposure even if a different shape is drawn tomorrow.
+    const next = [...this.frames, { image, serial, label, jpeg, contact, chime }].slice(-slots);
     this.frames = next;
     this.revision++;
     const key = this.key;
     // Serialize writes so closing the shutter twice cannot resurrect the
     // older set. Every write is one atomic row, even when the roll wraps.
-    const roll = Promise.all(next.map(async p => ({ label: p.label, serial: p.serial, jpeg: await p.jpeg })));
+    const roll = Promise.all(next.map(async p => ({
+      label: p.label, serial: p.serial, jpeg: await p.jpeg, chime: p.chime,
+    })));
     this.pending = Promise.all([this.pending, roll]).then(async ([, prints]) => {
       await storage(key, prints);
       if (key === this.key) this.temporary = false;

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { watchCat, catFocus } from '../world/sillCamera';
 import { catBed } from '../world/catMotion';
+import { invitation } from '../world/catPaw';
 import { lampOptics } from '../world/softShadows';
 import { sillCasters, sillTile } from '../world/surfaces';
 import { catBox, seesSector, WindowProjection, windowRectsInto } from '../world/visibility';
 import { Fx } from '../world/mesh';
 import { quadrantX, quadrantY, patchArea } from '../world/panelLight';
-import { pick, sub, tubeSize, type Vec } from '../world/space';
+import { add, dot, pick, sub, tubeSize, type Vec } from '../world/space';
 import { targets } from '../world/walk';
 import { locations } from '../world/state';
 
@@ -25,6 +26,14 @@ describe('the sill camera', () => {
       expect(Math.sign(pose.yaw)).toBe(Math.sign(catBed[0] + .04 - x));
       expect(pose.eye[2]).toBeGreaterThan(-2.39);
       expect(pick(pose, targets)).toBe('cat');
+      const portrait = watchCat(eye, 390 / 844);
+      expect(pick(portrait, targets)).toBe('cat');
+      expect(portrait.eye[2]).toBeGreaterThan(-2.39);
+      const frame = new WindowProjection();
+      windowRectsInto(frame, portrait, 390 / 844, 1.65);
+      const finger = sub(add(catBed, invitation), portrait.eye);
+      const u = dot(finger, frame.right) * 1.65 / (dot(finger, frame.look) * (390 / 844));
+      expect(Math.abs(u)).toBeLessThan(.82);
       const p = new WindowProjection();
       windowRectsInto(p, pose, 1.72, 1.54);
       expect(seesSector(catBox, p, pose.eye, 1.72, 1.54)).toBe(true);

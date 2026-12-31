@@ -30,6 +30,8 @@ class Neck {
 export class Presence {
   private x = new Neck();
   private z = new Neck();
+  private y = new Neck();
+  private turn = new Neck();
   private previous?: Pose;
   private time = 0;
   private phase = .56;
@@ -47,6 +49,8 @@ export class Presence {
     this.inhale = false;
     this.x.reset();
     this.z.reset();
+    this.y.reset();
+    this.turn.reset();
   }
 
   advance(pose: Pose, dt: number, state: 'stand' | 'rest' | 'steady', reduced: boolean): Pose {
@@ -56,6 +60,8 @@ export class Presence {
     if (dt <= 0 || !prior || dt > .18 || state === 'steady') {
       this.x.reset();
       this.z.reset();
+      this.y.reset();
+      this.turn.reset();
       this.settled = 0;
       return pose;
     }
@@ -75,18 +81,27 @@ export class Presence {
     if (reduced) {
       this.x.reset();
       this.z.reset();
+      this.y.reset();
+      this.turn.reset();
       this.settled = 0;
       return pose;
     }
     const cos = Math.cos(pose.yaw), sin = Math.sin(pose.yaw);
     const inertialX = this.x.advance(clamp(dx, -2.6, 2.6), dt);
     const inertialZ = this.z.advance(clamp(dz, -2.6, 2.6), dt);
+    // Let the vestibular response absorb the heel strike and the shift
+    // of the eyes around the neck. Neither term delays a change in aim.
+    const dy = (pose.eye[1] - prior.eye[1]) / dt;
+    const yaw = pose.yaw - prior.yaw;
+    const angular = clamp(Math.atan2(Math.sin(yaw), Math.cos(yaw)) / dt, -4, 4);
+    const pivot = this.turn.advance(.112 * angular, dt);
+    const vertical = this.y.advance(clamp(dy, -1.6, 1.6), dt);
     const chest = range(this.phase, 0, .38) - range(this.phase, .39, .923) - .42;
     this.settled += (1 - this.settled) * (1 - Math.exp(-dt * 5.2));
     const weight = this.settled * (rest ? .45 : 1 - .67 * load);
-    const lateral = weight * (.00165 * Math.sin(.97 * t) + .00049 * Math.sin(2.24 * t + .53));
+    const lateral = weight * (.00165 * Math.sin(.97 * t) + .00049 * Math.sin(2.24 * t + .53)) + pivot;
     const reach = weight * (.00132 * Math.sin(1.29 * t + .76) + .00175 * chest);
-    const lift = weight * (.00318 * chest + .00033 * Math.sin(.62 * t));
+    const lift = weight * (.00318 * chest + .00033 * Math.sin(.62 * t)) + vertical;
     const tracking = rest ? 1.28 : .34;
     // Keep voluntary changes in aim one-to-one with the controls.
     return {

@@ -148,7 +148,7 @@ describe('frame data layout and reuse', () => {
       }
     }
     expect(seen).toEqual(Object.keys(offsets));
-    expect(bytes).toBe(800);
+    expect(bytes).toBe(1072);
     expect(frameFloats * Float32Array.BYTES_PER_ELEMENT).toBe(bytes);
   });
 

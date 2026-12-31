@@ -232,7 +232,7 @@ export function room(b: Mesh) {
   b.box(...pilot, 0.103, 0.009, 0.032, 0xff9842, M.Light, 0, Fx.String);
   // Deeper ends of the window seat support the clay saucers.
   for (const [x, width, scale] of [
-    [-2.047, 0.566, 1.58],
+    [-2.028, .976, 1.28],
     [3.376, 0.69, 2.08],
   ] as const) {
     b.box(x, 0.536, -2.493, width, 0.068, 0.45, 0x62412b, M.Wood, 0.008);
@@ -241,7 +241,7 @@ export function room(b: Mesh) {
       b.box(cx, 0.489, -2.523, 0.028, 0.027, 0.452, 0x806248, M.Steel);
       b.rod([cx, 0.185, -2.842], [cx, 0.48, -2.34], 0.014, 0x725335, M.Steel, 7);
     }
-    plant(b, [x, 0.573, -2.572], scale);
+    plant(b, [x < 0 ? -2.281 : x, 0.573, -2.572], scale);
   }
   b.box(-2.89, 0.384, -2.14, 0.783, 0.274, 0.721, 0x68412a, M.Leather, 0.117);
   b.box(-2.89, 0.807, -2.447, 0.762, 0.674, 0.206, 0x643a2c, M.Leather, 0.091);

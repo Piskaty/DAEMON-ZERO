@@ -1,192 +1,32 @@
-import { Fx, M, Tile } from './mesh';
+import { handover } from './benchSeat';
+import { benchShade } from './boardingShader';
+import { Fx, M } from './mesh';
+import { windowShader } from './windowShader';
+import { witnessWindow } from './westHouse';
+import { bridgeLights } from './mercy';
 import { vents } from './district';
-import { trackHeight } from './space';
+import { railFinish } from './railFinish';
 import { platformEdge, platformHeight } from './railEvents';
+import { trackHeight } from './space';
+import { waitingDeck } from './stationFurniture';
 // Geometry, wet road and headlight mist all use the same return portals.
 export const cabPosition = '(96.-mod(time*5.2+48.,192.))';
 // A room behind each lit bay. Use a short ray into the facade instead of a
 // painted rectangle. The silhouettes shift against the frames on a walk past.
 export const streets = `
-// Across the river, light runs through banks of offices on one lease.
-// The lifted blind, fluorescent strip and dark partitions are still large
-// enough to resolve at 90 m. Skip the near apartment's furniture rays.
-vec3 officeBank(vec2 a,vec3 n,vec3 v,float lit){
- float key=floor(dot(P.xz,n.xz)*3.1);
- vec2 p=a/vec2(1.49,3.2)+vec2(fract(key*.141),.023);
- vec2 cell=floor(p);
- vec2 q=fract(p)-.5;
- float seed=hash(vec2(key,cell.y));
- float pane=hash(cell+key);
- float suite=hash(vec2(floor((cell.x+seed*3.)*.28),cell.y+key));
- float broad=step(.49,fract(key*.719));
- float occupied=step(.65+.16*step(seed,.26),suite);
- float lightRow=step(.88,seed)*step(.25,suite);
- vec2 opening=vec2(.332+.078*broad,.19+.082*broad);
- vec2 mask=1.-smoothstep(opening-vec2(.044,.018),opening+vec2(.044,.022),abs(q));
- float frame=mask.x*mask.y;
- float shutter=mix(.22,1.,smoothstep(.0,.062,pane-.14-q.y));
- float strip=1.-smoothstep(.017,.046,abs(q.y-opening.y+.048));
- float shade=.74+.26*smoothstep(-.19,.18,q.y);
- float mullion=.44+.56*smoothstep(.017,.081,abs(q.x+.133));
- float divider=step(.75,pane)*step(.0,q.x)*step(q.y,.082);
- vec3 tint=mix(vec3(.32,.68,.91),vec3(.94,.508,.26),step(.74,fract(suite*6.+key*.076)));
- vec3 emission=tint*(occupied*.61+lightRow*.39)*(.26+.97*seed)*shutter;
- emission*=shade*mullion*(.19+strip*.91)*(1.-.84*divider);
- float ledge=smoothstep(.408,.482,-q.y);
- float side=.49+.51*abs(n.z);
- vec3 wall=C*C*(.12+.09*pane+.23*ledge)*side;
- vec3 sky=vec3(.026,.078,.118)*(.23+.68*side+.24*dot(v,n));
- vec3 glass=sky*(.5+.69*pane)+emission*3.1;
- return mix(wall,glass,frame)*lit+wall*dawn;
+// Signed profiles are evaluated in the local plane behind the glazing.
+// The same metre scale applies to a window, coach or hospital corridor.
+float strokeDistance(vec2 p,vec2 start,vec2 finish){
+ vec2 v=finish-start;
+ return length(p-start-v*sat(dot(p-start,v)/max(dot(v,v),.0001)));
 }
-
-vec3 windows(vec3 n,float lit,vec3 v){
- bool frontFace=abs(n.z)>.5;
- vec2 a=vec2(frontFace?P.x:P.z,P.y);
- if(fx==${Fx.Office}&&dot(P.xz,P.xz)>1800.)return officeBank(a,n,v,lit);
- vec2 id=a/vec2(1.47,3.2);
- id.y+=.032;
- vec2 q=fract(id)-.5;
- vec2 room=floor(id)+floor(P.xz*abs(n.xz))*.31;
- float h=hash(room),seed=hash(room+5.);
- float row=hash(vec2(floor(id.y),floor(P.x*.045+P.z*.077)));
- float occupied=step(.52,h);
- // Warm, shorter windows in the low walk-ups under the roof antennas.
- bool walkup=fx==21 && (P.z> -19.8 || (P.z> -22.6 && P.x> -7.5 && P.x<1.));
- if(fx==37&&op==10.&&P.x>22.)occupied=step(.53,fract(floor(id.y)*.17+floor(mod(time*.7,6.))*.17));
- vec2 size=walkup?vec2(.283,.172):vec2(.316,.218);
- if(fx==36){
-   size=mix(size,vec2(.406,.276),step(.62,row));
-   occupied*=.23+.77*step(.29,row);
- }
- if(fx==37&&op==16.)occupied=mix(occupied,step(.44,sin(time*3.+mod(floor(id.x),3.)*(1.-beat)*2.1)),.86);
- if(fx==21&&id.x< -6.&&id.x> -9.&&floor(id.y)==0.)occupied=1.-abs(step(-8.,id.x)-step(.5,fract(time*.017)));
- vec2 margin=abs(q)-size;
- float opening=max(margin.x,margin.y);
- float win=1.-smoothstep(-.008,.009,opening);
- // Recesses, lintels, alternating brickwork and rain running off the sill.
- float stain=noise(a*vec2(4.,.23));
- vec3 tint=mix(vec3(.28,.557,.636),vec3(1.,.482,.142),step(.72,h));
- if(seed<.17)tint=mix(vec3(.55,.85,.82),vec3(1.,.27,.063),step(.94,h));
- if(walkup)tint=mix(vec3(.26,.65,.76),vec3(1.,.47,.125),step(.27,seed));
- vec3 wall=vec3(0.);
- if(win<.999){
-   wall=C*C*(.057+.058*stain)*(.14+.86*lit+dawn);
-   if(fx==21){
-     vec2 brick=a*vec2(2.5,7.5); brick.x+=floor(brick.y)*.5;
-     vec2 grout=smoothstep(vec2(.433),vec2(.49),abs(fract(brick)-.5));
-     wall*=.64+.81*hash(floor(brick))-.29*max(grout.x,grout.y);
-   }
-   wall*=.48+.52*smoothstep(.03,.13,opening);
-   wall+=vec3(.029,.059,.071)*lit*(1.-smoothstep(.0,.018,abs(q.y+size.y+.017)))*step(abs(q.x),size.x+.03);
-   float lintel=exp(-19.*abs(q.y-size.y-.011))*smoothstep(-.03,.01,size.x-abs(q.x));
-   wall+=tint*lit*occupied*lintel*.049;
-   wall+=vec3(.018,.034,.047)*lit*weather.w*(.14+.38*seed)*smoothstep(.29,.47,q.y)*stain;
-   wall*=.64+.36*smoothstep(.0,.055,abs(q.x+.492));
- }
- if(win<=.001)return wall;
- vec2 ray=vec2(frontFace?v.x:v.z,v.y)/max(.21,dot(n,v))*vec2(.68,.313);
- // Intersect a recessed box, sharing the camera ray at the reveal,
- // blinds, furniture and back wall. Each layer has different parallax.
- float end=.99+seed*1.72;
- vec2 farPlane=vec2(.997,.417)+sign(ray)*q;
- vec2 limit=farPlane/max(vec2(.001),abs(ray));
- float hit=min(end,min(limit.x,limit.y));
- vec2 back=q-ray*hit;
- vec2 inner=q-ray*.19;
- float frame=step(.016,abs(q.x+.026))*step(.012,abs(q.y-.119));
- float reveal=smoothstep(.0,.034,min(size.x-abs(inner.x),size.y-abs(inner.y)));
- float louvre=step(.26,seed)*step(.15-.21*seed,inner.y);
- float curtain=step(.55,seed)*smoothstep(.16,.29,abs(inner.x+.12*h));
- float blinds=mix(1.,.18+.59*step(.18,fract(inner.y*21.+h)),louvre);
- float ceiling=smoothstep(.22,.38,back.y);
- // Inset the atlas by a texel at each edge. Explicit LOD keeps adjacent
- // apartments separate even for fragments at a window boundary.
- float idRoom=floor(seed*16.);
- vec2 tile=vec2(mod(idRoom,4.),floor(idRoom*.25))*.25;
- vec2 desk=q-ray*min(hit,.35+.19*seed);
- vec2 furniture=textureLod(materials,vec3(tile+.125+clamp(desk,vec2(-.49),vec2(.49))*.238,${Tile.Rooms}.),0.).ba;
- vec2 wallLamp=textureLod(materials,vec3(tile+.125+clamp(back*vec2(.5,1.14),vec2(-.49),vec2(.49))*.238,${Tile.Rooms}.),0.).rg;
- float screen=furniture.y;
- float shade=(.09+.42*ceiling+.81*wallLamp.r+wallLamp.g*3.23)*(1.-furniture.x)*
-   (1.-curtain*(.61+.23*cos(84.*inner.x)))*blinds;
- shade*=mix(.67,1.,step(end,hit))*(.21+.79*reveal);
- // Occasionally somebody passes between the curtains and the lamp.
- if(seed>.72&&fx==21){
-   vec2 person=inner-vec2(sin(time*.28+h*271.)*.67,-.056);
-   float shape=min(length(person*vec2(.52,1.))-.039,length((person+vec2(0.,.133))*vec2(.79,.49))-.088);
-   shade*=.13+.87*smoothstep(-.014,.009,shape);
- }
- float h2=h*h;float h4=h2*h2;float h8=h4*h4;
- vec3 light=tint*lit*occupied*(.139+1.38*h8)*shade*frame;
- if(walkup)light*=2.15;
- // Some tenements have sodium walls and the occasional cool TV. Offices
- // have long ceiling fittings, a dark bank of cabinets and late cleaners.
- float tv=step(.81,seed)*step(.19,h)*step(h,.55);
- float flicker=.88+.12*sin((1.-calm)*time*2.7+h*21.);
- light+=vec3(.012,.112,.279)*tv*flicker*frame*blinds*lit*reveal*(.4+ceiling);
- float valance=1.-smoothstep(.0,.029,abs(inner.y-size.y+.052));
- light+=tint*valance*lit*occupied*reveal*frame*(.32+.51*seed);
- if(fx==36||fx==37){
-   float roomLight=step(.68,row)*step(.39,seed);
-   light+=lit*roomLight*vec3(.11,.29,.43)*reveal*frame*blinds*shade;
- }
- light+=vec3(.039,.24,.31)*screen*lit*occupied*blinds*frame*.61;
- vec3 glazing=vec3(.007,.026,.043)*stain*lit*(.35+.65*frame);
- // Narrow reflected strips travel across unoccupied windows as the viewer
- // moves. Broad fascia seams and uneven dirt distinguish the upper floors.
- vec3 reflected=reflect(-v,n);
- float rc=max(0.,cos(reflected.x*12.+reflected.y*.4));
- float rc2=rc*rc;float rc4=rc2*rc2;float rc8=rc4*rc4;
- float strip=rc8*rc8*rc2;
- glazing+=vec3(.015,.048,.067)*strip*lit*frame*(.13+.48*seed);
- light*=.42+.58*smoothstep(.0,.065,-opening);
- if(detail>=.8){
-   // Wet glazing picks up the metro board and the train in long broken
-   // strips. Keep all reflections on the same circuits as their sources.
-   float path=(-12.93-P.z)/max(.21,reflected.z);
-   vec2 reflectedAt=P.xy+reflected.xy*path;
-   float rail=exp(-abs(reflectedAt.y-1.42)*.96)*smoothstep(.0,5.,path);
-   float board=exp(-abs(reflectedAt.x-1.84)*.34);
-   vec3 pigment=mix(vec3(.59,.072,.013),vec3(.072,.55,.72),fixedSign);
-   glazing+=(vec3(.06,.14,.21)+pigment*board)*rail*frame*power.x*weather.w*(stain+.16);
- }
- return mix(wall,light+glazing,win);
+float oval(vec2 p,vec2 radii){
+ return (length(p/radii)-1.)*min(radii.x,radii.y);
 }
-
-// The two amber flats on West House run on different circuits. Keep the
-// curtains, empty shelves and desk frame at distinct depths behind the
-// window so the view shifts naturally across the sill.
-vec3 westHouse(vec3 base,vec3 v){
- bool upper=fx==${Fx.Vacant};
- vec2 p=P.xy-vec2(10.67,upper?8.29:5.09);
- vec2 slope=v.xy/max(.32,v.z);
- vec2 cloth=p-slope*.13;
- vec2 room=p-slope*.71;
- float fold=cos(cloth.x*34.+.75*cloth.y);
- float gathered=smoothstep(.71,.81,abs(cloth.x+.061*cloth.y-.088));
- float fabric=mix(1.,.52+.22*fold,gathered);
- float blindY=upper?.203:.529;
- float blind=smoothstep(blindY,blindY+.023,cloth.y);
- fabric*=1.-blind*(.62+.23*cos(70.*cloth.y));
- float shade=.68+.29*room.y;
- if(upper){
-   float shelving=step(.49,room.x)*step(room.y,.189);
-   float back=step(.57,abs(room.x-.143))*step(room.y,-.32);
-   shade*=1.-.71*max(shelving,back);
-   shade+=.63*exp(-length((room-vec2(-.26,.29))*vec2(1.38,1.9)));
- }else{
-   float desk=step(-.431,room.x)*step(room.y,-.274);
-   float monitor=step(abs(room.x-.176),.214)*step(abs(room.y+.084),.134);
-   float stem=step(abs(room.x-.176),.029)*step(room.y,-.107);
-   shade*=1.-.89*max(max(desk,monitor),stem);
-   shade+=.71*exp(-length((room-vec2(.73,.071))*vec2(1.8,2.1)));
- }
- vec2 frame=smoothstep(vec2(.0),vec2(.084),vec2(1.28,.765)-abs(p));
- float wet=noise(P.xy*vec2(41.,2.8));
- return base*shade*fabric*(.26+.87*frame.x*frame.y)*(.9+.16*wet)
-   +vec3(.014,.036,.048)*weather.w*power.x*wet;
-}
+${bridgeLights}
+${windowShader}
+${witnessWindow}
+${railFinish}
 
 // Ribbed cast glass at the exchanger control room. Each hollow block
 // distorts the light behind it. Retain the joints when the lamps come on.
@@ -228,20 +68,107 @@ vec3 station(vec3 base,vec3 n,vec3 v,float lit){
     float overhead=(.21+.79*facing)/(1.+.82*d2);
     vec3 cyan=vec3(.062,.336,.411)*lit;
     base+=cyan*overhead*smoothstep(.0,.33,1.55-P.y);
-    if(n.y>.9 && P.y< -1.87 && P.y> -1.92){
+    bool deck=n.y>.9 && abs(P.y+${-platformHeight})<.006;
+    if(deck){
       vec2 tile=P.xz*vec2(1.72,2.13);
       vec2 seam=smoothstep(vec2(.437),vec2(.499),abs(fract(tile)-.5));
       float oil=noise(P.xz*vec2(4.5,2.1));
       float puddle=noise(P.xz*vec2(7.,19.)+time*.24*(1.-calm));
-      float shadow=1.-.88*exp(-square(bay-.96)-square((P.z+14.37)*3.1));
+      float column=exp(-square(bay*3.1)-square((P.z+14.85)*3.3));
+      float shadow=1.-.86*column;
+      float support=abs(bay-.96);
+      float x=P.x-bay;
+      if(x<12.&&abs(x+2.)>1.){
+        float shade=exp(-square(support)-square((P.z+14.37)*3.1));
+        float foot=exp(-square((support-.723)*9.1)-square((P.z+14.354)*4.4));
+        shadow*=1.-max(.81*shade,.95*foot);
+      }
+      if(P.x>1.3&&P.x<3.86&&passengerClock()<=${handover.covered}&&passengerStyle(passengerRun())>.0){
+        float t=standTime();
+        vec2 drift=P.xz-boardingHip(t).xz;
+        shadow*=1.-.68*exp(-dot(drift,drift)*6.8);
+        for(int i=0;i<2;i++){
+          vec4 heel=boardingFoot(t,i==0?-1.:1.);
+          vec2 heelAt=transpose(yawRail(heel.w))*(P.xz-heel.xy)-vec2(.0,.047);
+          shadow*=1.-(.93-5.*heel.z)*exp(-square(heelAt.x*9.)-square(heelAt.y*5.));
+        }
+      }
       float reflected=exp(-abs(bay+.42*(oil-.5))*1.68)*(.19+.92*puddle);
-      base+=cyan*reflected*weather.w*(.51+.58*square(1.-v.y));
+      base+=cyan*reflected*weather.w*(.43+.58*square(1.-v.y));
+      if(abs(x-6.)<1.){
+        float lcd=exp(-square((bay-.764)*1.94)-square((P.z+13.628)*2.1));
+        base+=lit*vec3(.034,.256,.153)*lcd*weather.w*puddle;
+      }
       base*=shadow*(.66+.6*oil-.55*max(seam.x,seam.y));
-      float hazard=step(P.z,-13.57)*step(-13.71,P.z)*step(.26,fract(P.x*5.-P.z*4.));
-      base+=vec3(.48,.257,.034)*lit*hazard;
+      float strip=P.z+${-waitingDeck.front};
+      float hazard=step(strip,-.45)*step(-.59,strip)*step(.26,fract(P.x*5.-strip*4.));
+      float chipped=noise(P.xz*48.);
+      base+=vec3(.48,.257,.034)*lit*hazard*smoothstep(.22,.62,chipped+.31*oil);
     }
-    if(abs(P.z+14.39)<.36 && P.y<-.93 && P.y> -1.47){
-      base*=.43+.75*smoothstep(.04,.087,abs(fract(P.x*3.)-.5));
+    if(mat==${M.Wood}){
+      // Worn teak with lighter end grain and dished board edges.
+      bool seat=P.y< -1.341;
+      float transverse=seat?(P.z+14.18)/.093:(P.y+1.28)/.099;
+      float groove=abs(fract(transverse+.5)-.5);
+      float grain=noise(vec2(.91*P.x,transverse*14.1));
+      float lip=smoothstep(.251,.424,groove);
+      float bolt=length(vec2(abs(bay-.96)-.723,.096*groove));
+      float fastener=1.-smoothstep(.007,.015,bolt);
+      float warp=.041*grain+.033*sin(P.x*3.4);
+      float wear=exp(-square((abs(bay-1.)-.37+warp)*4.17));
+      float varnish=(.49+.42*grain+.15*lip)*(1.-.53*fastener);
+      vec3 teak=C*C*(.29+.17*n.y+.11*wear+.079*lip);
+      base+=lit*teak*varnish;
+      base+=cyan*(.081*weather.w*grain*(1.+lip)+fastener*.44);
+      if(P.x< -4.1&&P.x> -5.9&&seat){
+        vec2 paper=max(abs(P.xz+vec2(4.68,14.31))-vec2(.21,.175),vec2(.0));
+        base*=1.-.78*exp(-dot(paper,paper)*318.);
+      }
+    }else if(mat==${M.Board}){
+      vec2 paper=uv*vec2(3.,25.);
+      float column=step(.127,fract(paper.x));
+      float press=step(.35,fract(paper.y))*step(.15,hash(floor(paper)));
+      float photo=step(1.,paper.x)*step(paper.y,7.);
+      float fold=smoothstep(.63,.82,uv.y);
+      float shade=exp(-length(P.xz+vec2(4.541,14.412))*11.);
+      float ring=abs(length(P.xz+vec2(4.605,14.28))-.038);
+      float stain=1.-smoothstep(.0,.014,ring);
+      vec3 sheet=mix(vec3(.33,.31,.259),vec3(.226,.111,.038),stain);
+      base+=lit*sheet*(1.-column*max(.48*press,.78*photo))*
+        (1.-.31*fold-.62*shade);
+    }else if(mat==${M.Steel}&&!deck){
+      vec3 h=normalize(v+normalize(delta+vec3(.0,.001,.0)));
+      float glint=pow(sat(dot(n,h)),22.);
+      float rolled=pow(1.-sat(dot(v,n)),3.);
+      float rough=noise(P.xy*vec2(51.,2.8));
+      base+=cyan*(.69+.38*rough)*(.246*glint+.116*rolled);
+      base+=lit*C*C*(.079+.064*rough)*(.69+.81*facing);
+      float foot=exp(-square((P.z+14.35)*5.)-square((P.y+1.558)*5.));
+      base+=cyan*.163*foot;
+      float contact=exp(-abs(P.y+${-platformHeight})*13.);
+      base*=1.-.68*contact;
+    }else if(mat==${M.Enamel}){
+      base+=lit*C*C*(.34+.16*facing+.117*weather.w*sat(n.y));
+    }else if(mat==${M.Glass}){
+      // Route diagram on the fare terminal. The cross at this stop
+      // clears on the same reboot as the overhead service display.
+      vec2 p=P.xy-vec2(6.764,-.192);
+      float line=abs(p.y-.047*clamp((abs(p.x)-.068)/.051,.0,1.));
+      vec2 node=vec2(mod(p.x+.045,.09)-.045,line);
+      float path=1.-smoothstep(.003,.012,line);
+      float stopMark=1.-smoothstep(.011,.018,length(node));
+      vec2 leg=abs(p);
+      float crossbar=1.-smoothstep(.006,.016,abs(leg.x-leg.y));
+      crossbar*=1.-smoothstep(.045,.054,max(leg.x,leg.y));
+      float block=1.-smoothstep(.043,.061,length(p));
+      float receipt=step(.341,abs(fract(p.y*47.)-.5))*step(.0,p.x+.179);
+      receipt*=step(-.144,p.y)*step(p.y,-.087)*step(p.x,.056+.058*cos(p.y*126.));
+      float ready=smoothstep(.72,.93,fixedSign);
+      float pulse=1.-smoothstep(.02,.08,fixedSign)+ready;
+      vec3 dots=vec3(.14,1.12,.84)*max(stopMark,path)*(1.-block);
+      dots+=mix(vec3(2.49,.253,.03)*crossbar,vec3(.21,1.5,.51)*block,ready);
+      dots+=vec3(.08,.38,.32)*receipt;
+      base+=lit*pulse*(vec3(.026,.11,.083)+dots)*(.79+.12*cos(P.y*417.));
     }
  }
  if(P.z> -10.16 && P.y< -2.61 && P.y> -3.58){
@@ -354,7 +281,18 @@ vec3 platformSurface(vec3 base,vec3 n,vec3 v,float lit){
       exp(-opening*4.68-abs(rz-1.83)*2.1);
     shine+=vec3(.84,.039,.004)*exp(-abs(rz-.625)*9.);
     shine+=ice*.34*exp(-abs(rz-1.878)*7.);
+    if(relayImage.x>.0&&abs(rx-3.98)<.64){
+      vec2 marked=hit+vec2(-v.x,v.y)*(.094/max(.21,v.z));
+      shine+=motorWindow(marked-vec2(train+3.98,${trackHeight - .87}))*.81;
+    }
     shine*=inside*glaze*specular;
+    if(inside<.999){
+      // Between services the line lights reappear in the puddles.
+      // Moving cars progressively block the sightline to the canopy.
+      vec2 warp=vec2(jolt*1.54,jolt*2.7+.61*(oil-.5));
+      vec3 mirror=berthMirrors(v,warp,.226+.23*(1.-water));
+      shine+=mirror*(1.-inside)*glaze*specular*1.24;
+    }
     base+=lit*(lamp*(.23+glaze)+amber*spill*(.48+.38*grit)+shine);
     vec2 puddle=p*vec2(3.65,4.307);
     float ringAge=fract(hash(floor(puddle))+t*1.573);
@@ -429,7 +367,16 @@ vec3 wetClothing(vec3 n,vec3 v,vec3 albedo,float lit){
   vec3 fill=ice*(.23+.82*sat(dot(n,normalize(low))))/(1.+.94*dot(low,low));
   vec3 colour=albedo*(sky*(.56+.86*dawn)+fill+amber*warm*(.62+2.5*sat(dot(n,normalize(key)))));
   float wrinkle=sin(restP.y*56.+restP.x*15.+weave*4.);
-  colour*=.77+.39*weave+.084*wrinkle;
+  float grain=noise(restP.xz*vec2(163.,181.)+restP.y*173.);
+  colour*=.731+.305*weave+.182*grain+.084*wrinkle;
+  if(mat==${M.Cloth} && abs(uv.x)<=2.){
+    float angle=restP.y*115.+restP.x*35.+restP.z*54.+weave*2.7;
+    float fold=cos(angle);
+    float creases=uv.x==.0?.047:.146*exp(-abs(restP.y-(abs(uv.x)>1.?1.097:.472))*5.71);
+    float dark=1.-smoothstep(.0,.11,abs(restP.y-.854));
+    colour*=1.+creases*fold-.21*dark;
+    colour+=weather.w*vec3(.039,.078,.096)*smoothstep(.19,.8,n.y)*(.51+.47*grain);
+  }
   colour+=rim*(ice*.137+amber*warm*.83);
   if(uv.x==.0){
     float seam=abs(restP.y-1.035);
@@ -439,22 +386,75 @@ vec3 wetClothing(vec3 n,vec3 v,vec3 albedo,float lit){
   if(mat==${M.Steel}){
     // Narrow bright edge on the wet umbrella shaft, including where it
     // passes in front of the dark jacket and the inter-car gangway.
-    colour+=vec3(.315,.43,.476)*(.42+.68*edge);
+    colour+=vec3(.315,.43,.476)*(.116+.68*edge);
+    colour+=amber*warm*(.038+.28*sat(n.z));
   }
+  ${benchShade}
   if(mat==${M.Skin}){
-    colour+=vec3(.123,.057,.024)*(.32+.68*sat(n.z));
+    vec3 fillLight=vec3(.118,.06,.037)*(.19+.62*sat(n.z)+.23*sat(n.y));
+    colour+=fillLight;
+    // At 105 mm the near eye is still only a dozen pixels across.
+    // Fit an almond-shaped opening, shadowed upper lid and a single
+    // practical catchlight to the cheek contour on either side.
     if(uv.x==3.){
       vec2 face=vec2(abs(restP.x),restP.y);
-      float eyes=1.-smoothstep(.41,1.,length((face-vec2(.04,1.624))*vec2(38.,102.)));
-      float brow=1.-smoothstep(.4,1.,length((face-vec2(.041,1.639))*vec2(32.,121.)));
-      float lips=1.-smoothstep(.53,1.,length((face-vec2(.0,1.573))*vec2(31.,139.)));
-      colour*=1.-(.88*eyes+.62*brow+.46*lips)*smoothstep(.113,.149,restP.z);
-      colour*=.49+.51*smoothstep(1.507,1.584,restP.y);
+      vec2 eyePos=face-vec2(.033,1.623);
+      float x=eyePos.x/.016;
+      float rise=eyePos.y-.0013*x;
+      float width=max(.0,1.-x*x);
+      float blink=1.-smoothstep(.0,.08,abs(mod(time+(fx==${Fx.Courier}?.083:.944),4.73)-2.36));
+      float lip=abs(rise)-.0047*width*(1.-blink*(1.-calm));
+      float shape=(1.-smoothstep(-.001,.001,lip))*(1.-smoothstep(.85,1.04,abs(x)));
+      float iris=1.-smoothstep(.0059,.0071,length(vec2(eyePos.x,rise+.001)));
+      float lid=exp(-328.*abs(rise-.004*width))*(1.-smoothstep(.78,1.21,abs(x)));
+      float browHeight=.0159+.004*width+.0006*x;
+      float brow=exp(-296.*abs(rise-browHeight))*(1.-smoothstep(.69,1.55,abs(x)));
+      float orbital=exp(-42.*length(eyePos*vec2(.92,1.53)));
+      float mouth=abs(face.y-1.573-.003*smoothstep(.011,.026,face.x));
+      float lips=exp(-288.*mouth)*(1.-smoothstep(.017,.029,face.x));
+      float jaw=smoothstep(1.515,1.578,restP.y);
+      float nose=exp(-133.*abs(face.x-.012)-211.*abs(face.y-1.595));
+      float onFace=smoothstep(.081,.128,restP.z);
+      float hood=fx==${Fx.Traveller}?.47:.19;
+      float brim=hood*smoothstep(1.552,1.68,restP.y);
+      colour*=mix(.67,1.,jaw)*(1.-brim);
+      colour*=1.-onFace*sat(.87*brow+.61*orbital+.79*lid+.83*nose+.7*lips);
+      vec3 sclera=vec3(.139,.099,.074)*(.47+.57*sat(n.z));
+      colour=mix(colour,mix(sclera,vec3(.011,.007,.004),iris),onFace*shape);
+      float catchLight=exp(-714.*length(eyePos-vec2(.002,.001)));
+      colour+=vec3(.19,.211,.204)*onFace*catchLight*shape;
     }
   }
   if(uv.x==4.){
-    float glint=pow(sat(dot(normalize(v+vec3(.23,.76,-.77)),n)),24.);
-    colour+=weather.w*vec3(.36,.488,.56)*(.47*glint+.23*edge)*weave;
+    float angle=atan(restP.x,restP.z);
+    float seam=abs(sin(4.*angle));
+    float spec=pow(sat(dot(normalize(v+vec3(.23,.76,-.77)),n)),24.);
+    float droplet=smoothstep(.77,.94,noise(restP.xz*127.));
+    float rim=smoothstep(.43,.58,uv.y);
+    colour*=.78+.22*smoothstep(.01,.08,seam);
+    colour+=weather.w*vec3(.36,.488,.56)*(.57*spec+.31*edge+.08*droplet)*weave;
+    colour+=amber*warm*(.092+.18*rim)*(.73+.27*seam);
+  }
+  if(uv.x==3.&&mat==${M.Cloth}){
+    // A soft line from the open door across slicked-back hair or
+    // the hood, broken by the loose strands tucked behind each ear.
+    float nap=noise(restP.xz*vec2(273.,144.)+restP.y*112.);
+    float sheen=smoothstep(.19,.89,abs(n.y));
+    colour+=vec3(.036,.054,.072)*sheen*(.26+.73*nap);
+    colour*=.79+.41*nap;
+  }
+  if(mat==${M.Leather}){
+    float fold=noise(restP.yz*vec2(43.,103.));
+    float wear=step(.73,fold);
+    colour*=.79+.48*fold;
+    colour+=ice*edge*(.037+.186*wear)*weather.w;
+    if(uv.x== -6.){
+      float top=exp(-abs(restP.y-.662)*89.);
+      float edging=abs(abs(restP.z-.096)-.19);
+      float seam=(1.-smoothstep(.002,.005,edging))*step(.35,fract(restP.y*94.));
+      colour+=amber*(.062*top+.069*seam);
+      colour*=.57+.43*smoothstep(.0,.049,abs(restP.y-.537));
+    }
   }
   return colour*(.067+.933*lit);
 }
@@ -488,30 +488,6 @@ vec3 arcRadiance(vec3 n,vec3 v,float distanceToEye,vec3 albedo){
   return bounce+ice*(halo+exp(-core*21.84)*4.1)+vec3(17.,22.,37.)*exp(-core*57.);
 }
 
-vec3 trainShell(vec3 base,vec3 n,vec3 v,float lit){
- float height=P.y-${trackHeight};
- vec2 face=vec2(P.x-train,height);
- float streak=noise(face*vec2(23.,.86));
- float seam=smoothstep(.4,.487,abs(fract(face.x)-.5));
- float grime=noise(face*vec2(3.1,5.6));
- float coat=weather.w*(.14+.79*streak)*sat(n.z);
- float seal=exp(-abs(height+1.363)*35.);
- float reflection=exp(-abs(height+.374-.157*v.y)*8.71);
- vec3 sign=mix(vec3(.65,.053,.009),vec3(.04,.48,.54),fixedSign);
- float signal=exp(-abs(P.x+v.x*5.7-1.84)*.44-abs(height+1.72)*2.9);
- base*=.79+.41*grime-.16*seam-.36*seal;
- base+=lit*vec3(.22,.021,.004)*sat(C.r-C.b)*smoothstep(.0,.04,height+1.576);
- float bay=abs(mod(P.x-v.x*.9,4.)-2.);
- float fixture=.18+.82*(1.-smoothstep(.75,1.74,bay));
- base+=lit*coat*(vec3(.073,.236,.297)*reflection*fixture+sign*signal*.19);
- // Fine cold reflections along the rolled steel edge, with the station
- // luminaires reflected in the shoulders between the doors.
- float rim=exp(-abs(height+.324)*52.)+.55*exp(-abs(height+1.396)*95.);
- base+=lit*coat*vec3(.36,.73,.77)*(.05+rim)*(.16+.84*exp(-bay*3.1));
- base+=lit*vec3(.058,.093,.092)*exp(-abs(height+1.69)*62.)*streak;
- return base;
-
-}
 // An oblique slice through hot exhaust. The root is fixed to the outlet,
 // but the body expands and bends as it rises through the crosswind.
 float exhaust(vec3 base,vec3 v,float dist){
@@ -594,7 +570,7 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  }
  // Light scattered around platform strips, the red letter board and Mercy.
  vec2 street=eye.xy-v.xy*(eye.z+13.)/max(.12,v.z);
- float line=exp(-abs(street.y-1.36)*2.74)*smoothstep(15.,17.,dist)*(1.-smoothstep(10.,14.,abs(street.x-2.)));
+ float line=exp(-abs(street.y-1.36)*2.74)*smoothstep(15.,17.,dist)*(1.-smoothstep(12.,16.,abs(street.x)));
  line*=1.-.86*smoothstep(.91,1.94,abs(mod(street.x,4.)-2.));
  fog+=vec3(.006,.104,.126)*line*power.x;
  float sign=length((street-vec2(1.84,2.1))*vec2(.39,.91));
@@ -626,7 +602,7 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
    float apron=1.-smoothstep(1.31-spread,1.31+spread,streak);
    vec2 spray=near*vec2(2.4,.88)+time*vec2(.16,.61)*(1.-calm);
    float rain=noise(spray)*.44+noise(spray*2.7)*.18+.061;
-   float cone=gate*apron*(1.-smoothstep(11.,14.,abs(near.x-2.)))*rain;
+   float cone=gate*apron*(1.-smoothstep(13.,16.,abs(near.x)))*rain;
    // The lens of the tube is brightest down its centreline. Shallow
    // cones overlap at shoe level and leave a dark notch at the eaves.
    float shaft=(.19+.81*exp(-.95*streak*streak))/(1.+1.38*drop*drop);
@@ -635,7 +611,7 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
    // behind it. Clip the glow against the moving car and overhead cables.
    float span=abs(mod(near.x,4.)-2.);
    float bulb=smoothstep(t-.48,t-.04,dist)*(1.-smoothstep(1.02,1.66,span));
-   bulb*=1.-smoothstep(12.,14.,abs(near.x-2.));
+   bulb*=1.-smoothstep(14.,16.,abs(near.x));
    light+=vec3(.067,.454,.538)*power.x*bulb*exp(-abs(depth)*11.8)*rain;
    // Light scattered by mist directly in front of the departure board.
    // The letters extinguish briefly when the line comes back online.
@@ -667,7 +643,8 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
  // Extinction must also dim the distant neon behind a bank of smog.
  // The local beacons stay hot but the surrounding advertising recedes.
  if(fx==45)light*=.56+.16*fixedSign;
- if(mat==6)light*=1.-.31*dusk*smoothstep(13.,31.,dist);
+ // Window lights already travel through the same air as the facade.
+ // Keep the weakening of distant advertising separate from occupancy.
  // Let the nearest office blocks bite into the inversion. Their shaded
  // returns take less of the blue skylight than the broad river faces.
  if(fx==${Fx.Office}&&dist>40.){
@@ -675,7 +652,7 @@ vec3 cityAir(vec3 light,vec3 v,float dist,float yard){
    fog*=1.-high*(.13+.28*abs(N.x))*(1.-dawn);
    haze*=1.-high*(.12+.09*abs(N.x))*(1.-dawn);
  }
- if(fx!=35 && fx!=48 && fx!=25 && fx!=26)
+ if(mat!=${M.Windows} && fx!=35 && fx!=48 && fx!=25 && fx!=26)
    light*=1.-deep*(.49+.32*weather.y)*dusk;
  float strength=max(light.x,max(light.y,light.z));
  float litFog=min(.135,strength*.051)*(1.-deep);

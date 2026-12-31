@@ -1,8 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { M } from '../world/mesh';
+import { Fx, M } from '../world/mesh';
 import { reversedTriangles, surfaceBatches, surfaceKinds } from '../world/surfaces';
 
 describe('opaque surface batches', () => {
+  it('keeps animated grips in a per-material tail and leaves the cat last for the depth pass', () => {
+    const actors = [
+      [M.Enamel, Fx.Hand], [M.Print, Fx.InstantPrint], [M.Fur, Fx.None],
+      [M.Cloth, Fx.WindowCuff], [M.Print, Fx.None], [M.Cloth, Fx.None], [M.Enamel, Fx.None],
+    ] as const;
+    const vertices = new ArrayBuffer(actors.length * 4 * 28);
+    const bytes = new Uint8Array(vertices);
+    const indices = new Uint32Array(actors.length * 6);
+    actors.forEach(([kind, fx], i) => {
+      const a = i * 4;
+      for (let j = a; j < a + 4; j++) {
+        bytes[j * 28 + 15] = kind;
+        bytes[j * 28 + 27] = fx;
+      }
+      indices.set([a, a + 1, a + 2, a, a + 2, a + 3], i * 6);
+    });
+    const { ranges, output } = surfaceBatches({
+      vertices, indices, roomSplit: 18, interior: indices.length,
+      sectors: { leftSolid: 6, rightSolid: 12, leftSheet: 24, rightSheet: 30 },
+    });
+    expect(surfaceKinds.slice(-2)).toEqual([undefined, M.Fur]);
+    for (const [kind, animated, fixed] of [[M.Enamel, 0, 6], [undefined, 1, 4], [M.Cloth, 3, 5]] as const) {
+      const group = ranges[surfaceKinds.indexOf(kind)]!;
+      expect(output[group.first]).toBe(fixed * 4);
+      expect(group.end - group.first).toBe(12);
+      expect(output[group.end]).toBe(animated * 4);
+      expect(group.held - group.end).toBe(animated === 3 ? 12 : 6);
+    }
+    expect(output.at(-6)).toBe(8);
+  });
   it('preserves sector culling, two-sided sheets and the order of decals within each material', () => {
     const kinds = [M.Wood, M.Steel, M.Cloth, M.Enamel, M.Tube, M.Floor, M.Wall, M.Wood, M.Print];
     const vertices = new ArrayBuffer(6 * kinds.length * 4 * 28);

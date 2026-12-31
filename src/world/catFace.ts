@@ -56,6 +56,12 @@ function head(b: Mesh) {
     if (y > 24 || y < -47 || z > -3) return;
     return [x / 91, -1.2, -.94];
   }, 17.45, 5.53, .49);
+  // The two cheek ruffs flare back across the nape, but leave the
+  // tear ducts and whisker pads clear.
+  groom(b, skull, 9320, 4840, ([x,y,z]) => {
+    if (Math.abs(x) < 43 || y > 26 || y < -33 || z < -22 || z > 43) return;
+    return [x / 39, -.78, -1.15];
+  }, 12.37, 5.74, .36);
   return skull;
 }
 
@@ -133,19 +139,19 @@ function ear(b: Mesh, sign: number) {
   // Fine, curved fans grow in groups. The longer hairs point out from
   // the inner helix, with short, opposing tufts above the notch.
   const rng = random(2130 + sign);
-  for (let group = 0; group < 47; group++) {
-    const outside = group < 13;
-    const j = outside ? 10 + Math.floor(rng() * 5) : 8 + Math.floor(rng() * 15);
+  for (let group = 0; group < 56; group++) {
+    const outside = group < 16;
+    const j = outside ? 9 + Math.floor(rng() * 8) : 8 + Math.floor(rng() * 16);
     const index = outside ? 24 + Math.floor(rng() * 2) : 13 + Math.floor(rng() * 3);
     const i = sign > 0 ? index : 39 - index;
     const row = shell[j]!, next = shell[j + 1]!, f = rng(), h = j / (shell.length - 1);
-    const reach = (outside ? -16.8 : 33.7) * Math.sqrt(1 - h) * (0.54 + 0.38 * rng());
-    const slope = 0.48 * rng() - 0.33;
+    const reach = (outside ? -17.9 : 27.1) * Math.sqrt(1 - h) * (0.36 + 0.62 * rng());
+    const slope = (outside ? -1 : 1) * (1.01 * rng() - .22 + .29 * (1 - h));
     for (let hair = 0; hair < 4; hair++) {
       const u = f * 0.54 + rng() * 0.46;
       const base = lerp(lerp(row[i]!.p, row[i + 1]!.p, u), lerp(next[i]!.p, next[i + 1]!.p, u), rng());
-      const length = reach * (0.67 + 0.61 * rng()), tip = 1.23 * (hair - 1.5) + length * slope;
-      const width = 0.18 + 0.19 * rng();
+      const length = reach * (0.67 + 0.61 * rng()), tip = 1.83 * (hair - 1.5) + length * slope;
+      const width = 0.13 + 0.17 * rng();
       const tint = 0xffcc00 | Math.round(63 + 183 * rng());
       skin(b, 1, 2, (s,t) => {
         const w = (s - 0.5) * width * (1 - t * 0.94);
@@ -168,13 +174,14 @@ const leather = [
 ];
 function nose(b: Mesh) {
   b.fx = Fx.CatFace;
-  skin(b, 26, 12, (s,t) => {
+  skin(b, 36, 18, (s,t) => {
     const r = t * (leather.length - 1), a = tau * (s - 0.5);
     const y = spline(leather, r, 0), x = spline(leather, r, 1) * Math.sin(a);
     const rear = spline(leather, r, 3), front = spline(leather, r, 2);
     const wing = bell((Math.abs(x) - 7.74) / 2.51) * bell((y + 26) / 1.88);
-    const cleft = bell(x / 0.91);
-    return [x, y, rear + (front - rear) * (0.5 + 0.5 * Math.cos(a)) + 1.25 * wing - 0.47 * cleft];
+    const cleft = bell(x / 0.86);
+    const nares = bell((Math.abs(x) - 6.4) / 2.38) * bell((y + 29.8 - .57 * (Math.abs(x) - 5)) / 1.28);
+    return [x, y, rear + (front - rear) * (0.5 + 0.5 * Math.cos(a)) + 1.25 * wing - .62 * cleft - 1.44 * nares];
   }, 0xd37f65);
   for (const sign of [-1, 1]) {
     skin(b, 9, 3, (s,t) => {

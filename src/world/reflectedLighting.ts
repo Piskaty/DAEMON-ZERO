@@ -23,6 +23,8 @@ vec3 shadeInterior(vec3 albedo,vec3 n,vec3 v,float yard,float lit){
    albedo*=max(.25,grain.b*2.);
    rough=mix(rough,grain.a,.43);
  }
+ // Skin pigment channels on articulated digits store nail coordinates.
+ if(mat==${M.Skin}&&uv.x>.5)albedo=vec3(.55,.25,.15);
  vec3 diffuse=albedo*(steel?.4:1.);
  vec3 f0=steel?mix(vec3(.05),albedo,.72):vec3(.044);
  vec3 incoming=bakedIndirect(coord3,n)+vec3(.012,.024,.038)*(.28+.72*yard);
@@ -82,6 +84,8 @@ vec3 shadeInterior(vec3 albedo,vec3 n,vec3 v,float yard,float lit){
  if(mat==${M.Leaf})incoming+=window*(.18+.48*field.g)*sky;
  if(mat==${M.Skin})incoming+=vec3(.246,.125,.061)*(.29+sky*yard);
  if(fx==${Fx.Bedside})incoming+=vec3(.71,.32,.11)*lit;
+ if(projector.x>.0001 && dot(projectionOrigin-P,n)>0.)
+   reflected+=projectorLight(P,n)*surfaceLight(projectionOrigin-P,n,v,diffuse,f0,max(.38,rough));
  return diffuse*incoming*ao+reflected*(.58+.42*ao);
 }
 `;

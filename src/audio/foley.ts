@@ -10,15 +10,96 @@ const cues = {
   cup: [0.5, 0.204], lift: [0.35, 0.134], pot: [0.4, 0.172],
   sip: [0.91, 0.103], pour: [0.86, 0.172], drip: [0.13, 0.067],
   pane: [0.105, 0.069], wheel: [0.201, 0.262], doors: [1.09, 0.231],
-  brake: [1.27, 0.188], warning: [0.206, 0.079], arc: [0.284, 0.217],
+  brake: [1.27, 0.188], disc: [1.37, .116], warning: [0.206, 0.079], arc: [0.284, 0.217],
+  bell: [.726, .109],
+  print: [.536, .115], pressure: [.776, .174], spray: [2.91, .158],
+  creak: [.532, .062], sash: [.713, .083], pads: [.296, .084],
+  wetpad: [.164, .173], drypad: [.172, .142], detent: [.137, .213],
+  paw: [.234, .097], settle: [.328, .123],
+  slosh: [.41, .083], spill: [.234, .129], soak: [.19, .075],
+  tip: [1.71, .154], wash: [.464, .124],
+  toggle: [.232, .189], iris: [.219, .103], load: [.536, .133], unload: [.496, .118],
 } as const;
 export type Foley = keyof typeof cues;
 export const foleyRate = 24000;
+export const foleyCues = Object.keys(cues) as Foley[];
+export function variations(name: Foley) {
+  switch (name) {
+    case 'wood': case 'rug': case 'mat': case 'cloth': case 'breath': case 'purr':
+    case 'blinds': case 'pane': case 'drip': case 'sip': case 'print': case 'creak':
+    case 'sash': case 'switch': case 'wheel': case 'cup': case 'wetpad': case 'drypad': case 'detent':
+      return 3;
+    case 'brush': case 'pressure': case 'spray': case 'disc': case 'paw': case 'settle':
+    case 'slosh': case 'spill': case 'soak': case 'wash':
+      return 2;
+    default: return 1;
+  }
+}
+
+// Continue the same deterministic stream for later rain and contact
+// variations. Returning the seed avoids a second pass on the UI thread.
+export function roomNoise(rate: number) {
+  const pcm = new Float32Array(rate * 8);
+  let seed = 307;
+  for (let i = 0; i < pcm.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    pcm[i] = seed / 2147483648 - 1;
+  }
+  return { pcm, seed };
+}
+
 const tau = Math.PI * 2;
+
+function variation(seed: number) {
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+}
+
+// A dry fingertip catches and releases in short trains of pulses. The
+// surface is not periodic enough to sustain a single pitched oscillator.
+// Excite two broad resonances and keep the high-frequency sliding layer
+// decorrelated. A stopped finger makes no sound.
+export function skinGrain(seed = 3017) {
+  const rng = variation(seed), length = Math.round(foleyRate * 2.371);
+  const data = new Float32Array(length);
+  const mode = (hz: number, damping: number) => {
+    let a = 0, b = 0;
+    const r = Math.exp(-damping / foleyRate);
+    const k = 2 * r * Math.cos(2 * Math.PI * hz / foleyRate);
+    return (impulse: number) => {
+      const next = k * a - r * r * b + impulse;
+      b = a;
+      a = next;
+      return next - b;
+    };
+  };
+  const pad = mode(378, 481), plate = mode(1151, 686);
+  let interval = 0, period = 0, hold = 0, adhesion = 0, load = 0, low = 0, high = 0;
+  for (let i = 0; i < length; i++) {
+    if (--hold <= 0) {
+      hold = foleyRate * (.013 + rng() * .113);
+      period = foleyRate / (213 + 237 * rng());
+      adhesion = rng() ** 2;
+    }
+    load += .007 * (adhesion - load);
+    const grit = rng() - .5;
+    low += .061 * (grit - low);
+    high += .62 * (grit - high);
+    let spike = 0;
+    if (--interval <= 0) {
+      interval = period * (.79 + rng() * (.64 - .39 * load));
+      spike = (.33 + rng() * .67) * (.09 + .91 * load);
+    }
+    const dry = pad(spike + .11 * grit) + .47 * plate(spike + .13 * grit);
+    const wet = (high - low) * (.36 + .42 * load);
+    const fade = Math.min(1, i / 123, (length - 1 - i) / 123);
+    data[i] = Math.max(-.92, Math.min(.92, (.53 * dry + wet) * fade));
+  }
+  return data;
+}
 
 export function excitation(name: Foley, seed = 0) {
   const [length, peak] = cues[name];
-  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const random = variation(seed);
   const sr = foleyRate;
   const data = new Float32Array(Math.round(length * sr));
 
@@ -88,6 +169,65 @@ export function excitation(name: Foley, seed = 0) {
       break;
     }
     case 'cloth': fabric(0); break;
+    case 'detent': {
+      // The ventilator's spring first seats the switch, then a smaller
+      // contact inside the housing snaps over centre.
+      const lag = .016 + .004 * random();
+      hard(0, 352, .42, .94);
+      hard(lag, 1491, .53, .41);
+      mode(lag, 2476, .64, .012, -.021);
+      mode(lag + .001, 3241, .424, .015);
+      mode(lag + .002, 172, .417, .031, .181);
+      scrape(lag, lag + .026, 1640, 9220, 1.21, .0007);
+      mode(.046, 1417, .163, .008);
+      break;
+    }
+    case 'drypad': {
+      // On an already cleared part of the window the pad repeatedly
+      // sticks and releases before it starts to slide.
+      const base = 1360 + 312 * random();
+      let t = .001;
+      for (let i = 0; i < 10; i++) {
+        const w = Math.sin((i + 1) * Math.PI / 11);
+        mode(t, base * (.76 + .29 * w), .314 * w, .011, -.28, .0019);
+        scrape(t, t + .027, 363, 5416, .64 * w, .0014);
+        t += .0027 + .0094 * random();
+      }
+      mode(.006, 418, .313, .021, -.034);
+      scrape(.017, .171, 1266, 3844, .292, .0081, .98);
+      break;
+    }
+    case 'wetpad':
+      // The meniscus breaks as the fingertip starts to move.
+      mode(.003, 439, .275, .017, .094, .002);
+      mode(.002, 2130, .14, .011, -.21, .0016);
+      scrape(0, .146, 418, 5118, .91, .009, 1.56);
+      mode(.006, 1112 + 176 * random(), .19, .026, -.44, .009);
+      for (let i = 0; i < 7; i++) {
+        const t = .003 + .074 * random();
+        bubble(t, 1689 + 1730 * random(), .074 * random());
+      }
+      break;
+    case 'pads':
+      scrape(0, .254, 89, 1750, .42, .047, 1.23);
+      mode(.025, 117, .26, .032, -.31, .012);
+      mode(.047, 62, .55, .064, .33, .022);
+      hard(.078, 263, .17);
+      break;
+    case 'creak': {
+      // Separate a yielding joint from the initial heel impact. A board
+      // sticks for a moment, then slips in a cluster of short impulses.
+      const tone = 282 + 141 * random();
+      let t = .015;
+      for (let i = 0; i < 17; i++) {
+        const load = Math.sin(Math.PI * i / 17);
+        mode(t, tone * (.86 + .24 * load), load * (.29 + .36 * random()), .023);
+        mode(t, 136, .38 * load, .039);
+        scrape(t, t + .017, 194, 1852, load * .37, .0013);
+        t += .004 + .029 * (1 - load) + .008 * random();
+      }
+      break;
+    }
     case 'breath': {
       // Turbulent airflow rises gently, pauses at the top of the breath
       // and falls into a longer, lower exhalation. Vary the nasal resonance.
@@ -190,6 +330,46 @@ export function excitation(name: Foley, seed = 0) {
       }
       hard(0.493, 199, 0.63); hard(0.555, 283, 0.24);
       break;
+    case 'sash': {
+      // The glass moves first. The metal catch begins to chatter after
+      // the frame has taken up the play in the joint.
+      mode(0, 76, .58, .109, .08, .011);
+      mode(.002, 131, .38, .093, .05, .006);
+      let t = .022;
+      for (let i = 0; i < 7; i++) {
+        const level = Math.sin(Math.PI * (i + 1) / 8) * (1 - i * .118);
+        hard(t, 314 + 24 * random(), level * .41, .83);
+        mode(t, 883, level * .16, .052);
+        t += .009 + .014 * random() + .006 * i;
+      }
+      break;
+    }
+    case 'toggle':
+      hard(.003, 372, .77, 1.53);
+      mode(.007, 1127, .23, .052);
+      hard(.034, 634, .42, .47);
+      mode(.038, 126, .47, .049, .13);
+      break;
+    case 'iris':
+      scrape(0, .151, 522, 6710, 1.44, .029, .93);
+      for (let i = 0; i < 7; i++) hard(.01 * i, 1086 - 72 * i, .182, .42);
+      hard(.091, 295, .63, .93);
+      break;
+    case 'load':
+    case 'unload': {
+      const load = name === 'load';
+      hard(.003, load ? 714 : 405, load ? .32 : .87);
+      scrape(.017, .314, 236, 4459, .92, .107, 1.74);
+      mode(.073, 463, .146, .136, -.26, .078);
+      hard(load ? .288 : .11, 233, .71);
+      hard(load ? .391 : .34, 431, load ? 1 : .47);
+      break;
+    }
+    case 'print':
+      scrape(.014, .26, 1220, 7140, .94, .031, 1.64);
+      scrape(.129, .47, 618, 3543, .61, .012, 1.42);
+      mode(.145, 196 + random() * 86, .39, .027, -.43);
+      break;
     case 'glass':
     case 'pane':
     case 'swipe': {
@@ -212,19 +392,39 @@ export function excitation(name: Foley, seed = 0) {
       scrape(.14, .825, 627, 3230, .25, .143, .72);
       scrape(.42, .87, 390, 1689, .16, .081, .97);
       break;
+    case 'paw':
+    case 'settle': {
+      // Soft pads meet the hand one after another. On the way down
+      // the sill carries a little more weight and rings under the paw.
+      const down = name === 'settle';
+      for (let i = 0; i < 4; i++) {
+        const t = i * .0086 + random() * .004;
+        scrape(t, t + .092, 141, 1184 + 816 * random(), .53 - i * .061, .0037);
+        mode(t, 182 + random() * 167, .25, .011, .38, .003);
+      }
+      mode(.011, down ? 113 : 157, .51, down ? .034 : .023, .34, .007);
+      if (down) mode(.014, 421, .15, .043, -.061);
+      scrape(.017, down ? .327 : .221, 467, 3631, .32, .049, 1.41);
+      break;
+    }
     case 'purr': {
       // Pressure pulses continue on both halves of a breath. Their
       // harmonics carry the rhythm on speakers with little bass extension.
-      let phase = 0, air = 0;
+      let phase = 0, air = 0, throat = 0, breath = 0;
       const pitch = 25.8 + random() * 1.31;
       for (let i = 0; i < data.length; i++) {
-        const t = i / sr, lungs = Math.sin(t * 3.49);
+        const t = i / sr, lungs = Math.sin(t * 3.49 + .19 * Math.sin(t * 2.94));
         phase += tau / sr * (pitch - .89 * lungs + .36 * Math.sin(t * 7.12));
-        air += .14 * (random() - .5 - air);
-        const pulse = .29 * Math.sin(phase) + .36 * Math.sin(2 * phase + .34)
-          + .36 * Math.sin(3 * phase) + .21 * Math.sin(4 * phase + .43) + .12 * Math.sin(6 * phase);
+        air += .28 * (random() - .5 - air);
+        throat += .127 * (air - throat);
+        breath += .036 * (throat - breath);
+        const pulse = .19 * Math.sin(phase) + .29 * Math.sin(2 * phase + .34)
+          + .36 * Math.sin(3 * phase) + .32 * Math.sin(4 * phase + .43) + .21 * Math.sin(6 * phase)
+          + .13 * Math.sin(8 * phase + .39 * lungs) + .08 * Math.sin(11 * phase + .64);
         const weight = (.27 + .73 * Math.abs(lungs)) * Math.min(1, t / .29, (length - t) / .31);
-        data[i] = weight * (pulse + air * (1.72 + .94 * Math.sin(phase)));
+        const opening = (.5 + .5 * Math.sin(phase)) ** 4;
+        const rasp = (.73 * (air - throat) + 2.82 * (throat - breath)) * (.56 + 2.61 * opening);
+        data[i] = weight * (pulse + rasp + 1.21 * breath);
       }
       break;
     }
@@ -235,10 +435,11 @@ export function excitation(name: Foley, seed = 0) {
       const at = lift ? 0.093 : 0.009;
       scrape(0, lift ? 0.183 : 0.109, 373, 3298, 0.83, lift ? 0.027 : 0.004, 1.71);
       hard(at, glass ? 264 : 192, 0.84, 1.12);
-      hard(at + 0.029, 385, 0.22, 0.7);
-      mode(at, glass ? 941 : 1182, 0.374, lift ? 0.021 : 0.073);
+      hard(at + 0.021 + .014 * random(), 385, 0.22, 0.7);
+      mode(at, glass ? 941 : 1182, 0.276, lift ? 0.021 : 0.057);
       mode(at, glass ? 2125 : 2497, 0.171, 0.043);
       mode(at, glass ? 3289 : 4419, 0.091, 0.053);
+      mode(at, glass ? 124 : 102, lift ? .13 : .46, .049, .24, .004);
       break;
     }
     case 'drip':
@@ -246,6 +447,46 @@ export function excitation(name: Foley, seed = 0) {
       bubble(0.021, 508, 0.324);
       scrape(0, 0.074, 1026, 3700, 0.72, 0.002);
       break;
+    case 'tip':
+    case 'wash': {
+      // The first contact rings the same two modes as the tap impact
+      // in sinkWave. Water rinsing the film softens both resonances.
+      const bare = name === 'tip';
+      const steel = bare ? .921 : .29;
+      mode(.003, 427, .313 * steel, .031, -.01, .003);
+      mode(.001, 673, .297 * steel, .029, .006, .004);
+      mode(.005, 1936, .124 * steel, .033, 0, .002);
+      scrape(0, bare ? .247 : .46, 495, 5298, .83, .013, .81);
+      for (let t = .003; t < length - .026; t += .0024 + random() * .0094) {
+        const weight = (.56 + .48 * random()) * (bare ? 1 : 1 - t / length);
+        const band = .54 + .46 * random();
+        bubble(t, 624 + 3546 * random() ** 1.53, weight * band * .337);
+        scrape(t, t + .046, 411, 6919, weight * .596, .0018, .61);
+        if (bare && random() < .241) mode(t, random() > .5 ? 673 : 427, weight * .082, .024);
+      }
+      break;
+    }
+    case 'slosh':
+      // A wave climbs the inner wall of the cup, breaking into a few
+      // small bubbles as it falls back into the drink.
+      scrape(0, .321, 131, 1671, 1.06, .041, 1.4);
+      scrape(.053, .371, 433, 2917, .316, .063, 1.12);
+      for (let i = 0; i < 9; i++) bubble(.047 + random() * .16, 571 + 1382 * random() ** 2, .044 + .119 * random());
+      mode(.048, 329, .083, .042, -.11, .016);
+      mode(.079, 892, .028, .077, -.051, .012);
+      break;
+    case 'spill':
+    case 'soak': {
+      const soft = name === 'soak';
+      scrape(0, .126, 481, soft ? 1860 : 5381, .82, .0021, 1.44);
+      mode(.003, soft ? 124 : 238, .21, .018, -.18, .002);
+      for (let i = 0; i < 9; i++) {
+        const t = .003 + .131 * random() ** 2;
+        scrape(t, t + .054, 753, soft ? 2231 : 6107, .43, .0014);
+        if (!soft) bubble(t, 962 + 2337 * random(), .15 + .18 * random());
+      }
+      break;
+    }
     case 'pour':
       // The jet is a continuous turbulent patter. A few air pockets
       // ring briefly against the side of the cup.
@@ -281,6 +522,63 @@ export function excitation(name: Foley, seed = 0) {
       scrape(0, 0.922, 702, 3005, 1.4, 0.091, 0.69);
       scrape(0.212, 1.25, 173, 1361, 1.21, 0.103, 1.08);
       mode(0.021, 1223, 0.139, 0.147, 0.037, 0.044);
+      break;
+    case 'disc': {
+      // Low-speed brake squeal. Pressure between pad and disc fluctuates
+      // just enough for the ringing to die out and catch again.
+      const tone = 1529 + 173 * random();
+      const mode = (decay: number) => {
+        let a = 0, b = 0;
+        return (frequency: number, pressure: number) => {
+          const next = 2 * decay * Math.cos(frequency) * a - decay * decay * b + pressure;
+          b = a;
+          a = next;
+          return a - b;
+        };
+      };
+      const disc = mode(.988), pad = mode(.969);
+      let phase = 0, other = 0, contact = 0, wobble = 0, pressure = 0;
+      for (let i = 0; i < data.length; i++) {
+        const t = i / sr;
+        wobble += .027 * (random() - .5 - wobble);
+        pressure += .17 * (random() - .5 - pressure);
+        const load = .51 - .09 * Math.sin(t * 13.8) + .14 * Math.sin(t * 21.81) + .18 * Math.cos(t * 37.55);
+        contact += .021 * (Math.max(0, load + wobble * 10) - contact);
+        const bend = 1.061 - .092 * t + .427 * wobble - .094 * Math.exp((t - length) * 11.45);
+        const frequency = tau * tone / sr * bend;
+        phase += frequency;
+        other += tau * 1346 / sr * (1.008 + .015 * Math.sin(t * 17) + .066 * pressure);
+        const ring = Math.sin(phase) + .27 * Math.sin(phase * 2) + .32 * Math.sin(phase * 2.7) + .63 * Math.sin(other);
+        const rough = .19 * disc(frequency, pressure) + .34 * pad(frequency * 1.77, pressure) + pressure * .87;
+        data[i] = (rough + .235 * ring) * contact * Math.min(1, t / .42, (length - t) / .107);
+      }
+      break;
+    }
+    case 'pressure':
+      hard(.013, 249, .61);
+      mode(.033, 113, .39, .155, .13);
+      scrape(.046, .637, 157, 3686, 1.44, .053, 1.64);
+      scrape(.075, .752, 431, 1622, 1.52, .124, 1.44);
+      hard(.446, 334, .29);
+      break;
+    case 'spray':
+      scrape(.017, 2.85, 140, 3206, .69, .237, 1.46);
+      for (let i = 0; i < 18; i++) {
+        const t = .028 + random() * 2.21;
+        const load = Math.sin(t * 1.38);
+        scrape(t, t + .284, 97, 1241 + random() * 3547, load, .033 + .072 * random(), 1.47);
+      }
+      break;
+    case 'bell':
+      // The soft mallet excites two closely coupled modes. The higher
+      // inharmonic partials ring only at the very start of each strike.
+      mode(0, 740, .634, .197, 0, .0037);
+      mode(.001, 743.71, .311, .142, 0, .0067);
+      mode(.001, 1508, .241, .048, .014, .0017);
+      mode(.003, 2043, .142, .037);
+      mode(.001, 3218, .08, .027);
+      mode(.004, 377, .081, .081);
+      hard(0, 483, .132);
       break;
     case 'warning':
       mode(0, 944, 0.63, 0.091, 0, 0.012);

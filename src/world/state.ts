@@ -7,6 +7,12 @@ export const locations = {
   hand: [0, -6, 0] as Vec,
 };
 export type Place = keyof typeof locations;
+export interface CoffeeSpill {
+  at: number;
+  ml: number;
+  from: Vec;
+  to: Vec;
+}
 export type Order = 'homes' | 'rail';
 export type Phase =
   'idle' | 'compare' | 'armed' | 'wave' | 'dark' | 'recover' | 'held' | 'restored' | 'retained';
@@ -40,6 +46,7 @@ export function apartment() {
     rail: 4.8,
     seed: 417,
     lamp: true,
+    fanOn: true,
     roomLight: 100,
     blinds: 0,
     radio: 0,
@@ -52,8 +59,17 @@ export function apartment() {
     stamp: '',
     // Photos are local binary objects. Keep just the album key in the save.
     album: '',
+    framing: [0, 0, 1] as Vec,
     sips: 0,
+    // Fraction of a pot drawn into the cup, and of a serving missing
+    // from it. Old games always finished the pour before walking away.
+    drawn: 1,
+    shortfall: 0,
+    spill: null as CoffeeSpill | null,
+    basinFilm: 0,
+    basinAt: -200,
     cold: false,
+    windChill: 0,
     poured: -300,
     anchor: '',
     gap: '',
@@ -87,6 +103,7 @@ export function normalizeFlat(raw: unknown) {
   const r = raw as Record<string, unknown>;
   for (const k of [
     'lamp',
+    'fanOn',
     'cold',
     'phones',
     'dot',
@@ -110,8 +127,26 @@ export function normalizeFlat(raw: unknown) {
   s.graphics = graphicsModes.find((mode) => mode === r.graphics) ?? (r.economy === true ? 'eco' : 'auto');
   if (antialiasModes.some((mode) => mode === r.antialias)) s.antialias = r.antialias as Antialias;
   s.blinds = num('blinds', 0, 1);
+  if (Array.isArray(r.framing) && r.framing.length === 3 && r.framing.every(Number.isFinite)) {
+    const [x, y, scale] = r.framing;
+    s.framing = [clamp(x, -.409, .409), clamp(y, -.54, .54), clamp(scale, .62, 1.18)];
+  }
   s.radio = Math.floor(num('radio', 0, 3));
   s.sips = Math.floor(num('sips', 0, 4));
+  s.windChill = num('windChill', 0, 110);
+  s.drawn = num('drawn', 0, 1);
+  s.shortfall = num('shortfall', 0, 1);
+  s.basinFilm = num('basinFilm', 0, 1);
+  s.basinAt = num('basinAt', -300, s.time);
+  if (r.spill && typeof r.spill === 'object') {
+    const { at, ml, from, to } = r.spill as Partial<CoffeeSpill>;
+    const point = (p: unknown): p is Vec => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)
+      && Math.abs(p[0]) < 4 && Math.abs(p[2]) < 3 && p[1] >= 0 && p[1] < 2;
+    if (typeof at === 'number' && at >= 0 && at <= s.time && typeof ml === 'number' && ml > 0 && ml <= 18
+        && point(from) && point(to) && to[1] < from[1]) {
+      s.spill = { at, ml, from: [...from], to: [...to] };
+    }
+  }
   s.catTrust = Math.floor(num('catTrust', 0, 3));
   s.elapsed = num('elapsed', 0, 90);
   s.pending = Math.floor(num('pending', 0, 18));

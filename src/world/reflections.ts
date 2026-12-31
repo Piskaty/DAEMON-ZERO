@@ -24,16 +24,21 @@ export class MirrorMotion {
   readonly previousBasis = new Float32Array(9);
   private basis = new Float32Array(9);
   private eye: Vec = [NaN, NaN, NaN];
+  private origin: Vec = [NaN, NaN, NaN];
   private time = -1;
   private hold = 0;
   private eligible = false;
 
-  advance(p: WindowProjection, eye: Vec, time: number, bothVisible: boolean, cut: boolean) {
+  advance(p: WindowProjection, eye: Vec, time: number, bothVisible: boolean, cut: boolean, origin = eye) {
     const dt = time - this.time;
     const m = this.basis;
     const angle = 1 - (p.look[0] * m[2]! + p.look[1] * m[5]! + p.look[2] * m[8]!);
     const turning = dt > 0 && dt < .05 && angle > .5 * dt * dt && angle < .001;
-    const stationary = eye[0] === this.eye[0] && eye[1] === this.eye[1] && eye[2] === this.eye[2];
+    // Breathing moves the final lens by tens of microns per frame. Allow
+    // that only on a planted base. Walking, sway on impact and leaning still
+    // require fresh parallax, even at the same yaw speed.
+    const stationary = origin[0] === this.origin[0] && origin[1] === this.origin[1] && origin[2] === this.origin[2] &&
+      (eye[0] - this.eye[0]) ** 2 + (eye[1] - this.eye[1]) ** 2 + (eye[2] - this.eye[2]) ** 2 < .0003 ** 2;
     const canHold = this.eligible && bothVisible && !cut && stationary && turning;
     this.hold = canHold ? (this.hold === 1 ? 2 : 1) : 0;
     this.eligible = bothVisible;
@@ -41,6 +46,7 @@ export class MirrorMotion {
     if (canHold) this.previousBasis.set(m);
     for (let i = 0; i < 3; i++) {
       this.eye[i] = eye[i]!;
+      this.origin[i] = origin[i]!;
       m[i * 3] = p.right[i]!;
       m[i * 3 + 1] = p.up[i]!;
       m[i * 3 + 2] = p.look[i]!;

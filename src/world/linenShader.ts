@@ -1,3 +1,5 @@
+import { Fx } from './mesh';
+
 // The same pressure field deforms the depth, shadow and colour passes.
 // The blanket parameter is the character's weight on the mattress.
 // Offsets in X are always towards the headboard. The hem stays clear of
@@ -20,8 +22,7 @@ export const poseLinen = (depthOnly: boolean) => `
         float breathe=(1.-calm)*.0042*sin(time*1.53);
         float chest=(.143+breathe)*exp(-dot(torso,torso));
         float knee=.128*exp(-dot(leg,leg));
-        float along=coord.y<.0?clamp(-coord.y-.031,.0,6./56.):coord.y;
-        float draw=(1.-smoothstep(.0,.41,along))*smoothstep(.083,.43,coord.x);
+        float draw=(1.-smoothstep(-3.17,-2.49,P.x))*smoothstep(.083,.43,coord.x);
         float lift=blanket*(1.-smoothstep(.76,1.,coord.y));
         P.x-=.024*draw*lift;
         P.y+=lift*(chest+knee+.029*(1.-smoothstep(.0,.15,coord.x)));
@@ -36,7 +37,7 @@ export const linenFinish = `
    vec2 width=max(vec2(.0001),fwidth(uv));
    float along=pillow?uv.x-2.:uv.y;
    float aa=pillow?width.x:width.y;
-   float edge=pillow?along-.102:min(along+.138,1.-along);
+   float edge=pillow?along-.102:along<-.4?along+.505:1.-along;
    float thread=pillow?uv.y*410.:uv.x*1256.;
    float stitch=lineCover(edge-.006,.0011,aa)*smoothstep(-.4,.16,cos(thread))*
      (1.-smoothstep(.9,3.12,fwidth(thread)));
@@ -48,14 +49,64 @@ export const linenFinish = `
      albedo*=.62+.38*smoothstep(.607,.696,P.y);
      slope.x+=.09*crease*sign(edge);
    }else{
-     float stripe=lineCover(abs(along-.168)-.014,.008,aa)
+     // Four alternating wool colours run through the whole blanket. The
+     // twill angle reverses at the fold where the underside faces out.
+     vec2 plaid=vec2(uv.x*8.46,along*8.27);
+     vec2 check=abs(fract(plaid)-.5);
+     vec2 fw=max(vec2(.003),fwidth(plaid));
+     vec2 bars=smoothstep(.246-fw,.288+fw,check);
+     vec2 ply=1.-smoothstep(.007-fw,.01+fw,abs(check-.184));
+     float wovenBand=.5*(bars.x+bars.y);
+     float twill=cos((plaid.x+sign(along)*plaid.y)*214.)*(1.-smoothstep(.003,.018,max(fw.x,fw.y)));
+     albedo*=vec3(1.13,1.08,1.051)-vec3(.317,.286,.292)*wovenBand+.112*twill;
+     albedo+=vec3(.071,.041,.016)*(ply.x+ply.y);
+     slope+=vec2(.09,-.09)*twill;
+     float stripe=lineCover(abs(along-.262)-.014,.008,aa)
                  +lineCover(along-.931,.016,aa)+lineCover(along-.901,.0032,aa)
-                 +lineCover(along+.114,.004,aa);
+                 +lineCover(along+.486,.0034,aa);
      float cord=lineCover(edge-.007,.003,aa);
      albedo+=vec3(.41,.241,.077)*stripe*(.62+.67*sampleMap.b);
      albedo*=1.-.39*cord;
-     float nap=cos(471.*uv.x+abs(fract(along*29.)-.5)*7.);
-     albedo*=1.+.12*nap*(1.-smoothstep(.16,2.94,471.*width.x));
+     // Reverse the diagonal every 16 mm. Feather each yarn once the
+     // pixel footprint spans its pitch, before it aliases into bands.
+     float yarn=1279.*uv.x+abs(fract(along*106.)-.5)*17.;
+     float seen=1.-smoothstep(.71,3.14,max(1279.*width.x,1802.*width.y));
+     float nap=cos(yarn)*seen;
+     albedo*=1.+.247*nap;
+     slope.x+=.182*sin(yarn)*seen;
+     if(uv.x<.19 && abs(along-.491)<.07){
+       // A small darn through a torn check. The new weft crosses the
+       // old one diagonally and ends in alternating lock stitches.
+       vec2 q=mat2(.921,.389,-.389,.921)*(uv-vec2(.127,.491))*1.725;
+       vec2 a=max(vec2(.0001),fwidth(q));
+       vec2 border=vec2(.027,.047)-abs(q)+vec2(.006*(sampleMap.b-.5));
+       float repair=smoothstep(-a.x,a.x,border.x)*smoothstep(-a.y,a.y,border.y);
+       float yarn=cos(q.y*1440.)*(1.-smoothstep(.0008,.0023,a.y));
+       float crossThread=smoothstep(.15,.26,cos(q.y*671.+.76*sign(q.x)))*
+         (1.-smoothstep(.0012,.0047,a.y));
+       float tie=lineCover(border.x,.004,a.x)*crossThread*(1.-smoothstep(.045,.047,abs(q.y)));
+       albedo=mix(albedo,albedo*vec3(.86,1.31,1.67)+vec3(.067,.041,.016)*(.54+.54*yarn),repair);
+       albedo+=vec3(.27,.141,.04)*tie;
+       slope.y+=.16*repair*yarn;
+     }
    }
    albedo+=vec3(.203,.141,.064)*stitch;
    rough=mix(rough,.88,.61);`;
+
+// The grazing response of fibres is broadest across the warp. Evaluate
+// a Charlie distribution with inverse roughness two and the Neubelt
+// visibility term for the hanging lamp, using its measured shadow.
+export const fibreLight = `
+   if((fx==${Fx.Blanket}||fx==${Fx.Coat}) && nlBed>0.){
+     vec3 toBulb=bedside*inversesqrt(max(.0001,bed2));
+     float nl=sat(dot(n,toBulb));
+     vec3 bisector=toBulb+v;
+     bisector*=inversesqrt(max(.0001,dot(bisector,bisector)));
+     vec3 warp=fx==${Fx.Blanket}?vec3(1.,0.,0.):vec3(0.,1.,0.);
+     warp-=n*dot(warp,n);
+     warp*=inversesqrt(max(.04,dot(warp,warp)));
+     float velvet=.159155*(1.-square(dot(n,bisector)))*nl/max(.025,nl+nv-nl*nv);
+     float brushed=1.28-.78*square(dot(warp,bisector));
+     vec3 thread=sqrt(max(vec3(.003),albedo));
+     result+=bulb*lanternVis*(.187+thread*.94)*velvet*brushed*smoothstep(.22,.82,rough);
+   }`;

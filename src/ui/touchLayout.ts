@@ -124,6 +124,13 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
     else bottom(actions);
     return deck;
   }
+  if (state.framing) {
+    deck.look = true;
+    deck.message ||= 'Swipe to move the image';
+    bottom([['Reset', 'r'], ['−', '-'], ['+', '+'], ['Done', 'y', true]]);
+    deck.messageBottom = h - pad - 62;
+    return deck;
+  }
   if (state.camera !== 'away') {
     const aim = state.camera === 'aim', reviewing = state.camera === 'album';
     const actions: Action[] = [['Put away', 'f']];
@@ -134,7 +141,7 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
       actions.push(['Shutter', 'e', true]);
     } else if (!state.winding) {
       if (reviewing && state.prints > 1) actions.push(['←', 'ArrowLeft'], ['→', 'ArrowRight']);
-      actions.push(['JPG', 'y'], [reviewing ? 'Back' : 'Next shot', 'e', true]);
+      actions.push(['Project', 'o'], ['JPG', 'y'], [reviewing ? 'Back' : 'Next shot', 'e', true]);
     }
     bottom(actions);
     deck.messageBottom = h - pad - 62;
@@ -165,30 +172,49 @@ export function apartmentDeck(w: number, h: number, game: GameEngine, state: Wal
       const radius = Math.min(56, Math.round(w * 0.145), Math.round(h * 0.145));
       deck.stick = { x: pad + radius + 7, y: h - pad - radius - 7 - rise, radius };
     }
-    if (state.resting && state.hit === 'Pet cat') {
-      primary(['Pet cat', 'e', true], rise);
+    if (state.resting && ['Pet cat', 'Offer a finger', 'Another stroke'].includes(state.hit)) {
+      primary([state.hit, 'e', true], rise);
       primary(['Get up', 'Escape'], rise + 56);
-    } else if (state.resting) primary(['Get up', 'Escape', true], rise);
-    else if (state.seated) {
-      primary(['Lean in', 'F3', true], rise);
-      primary(['Stand up', ' '], rise + 56);
+    } else if (state.resting || state.seated) {
+      // The stick is absent while at rest. Put the hand action there so
+      // a moving target never displaces Stand, Lean in or a petting cue.
+      if (state.hit && !state.petting)
+        row(deck, pad, h - pad - 54 - rise, w - left - pad, [[state.hit, 'e', true]], 54);
+      if (state.resting) {
+        // Keep Get up away from the last stroke during the cat's reply.
+        primary(['Get up', 'Escape', true], rise + (state.petting ? 56 : 0));
+      } else {
+        primary(['Lean in', 'F3', !state.hit], rise);
+        primary(['Stand up', ' '], rise + 56);
+      }
     } else {
       const use: Action = [state.hit, 'e', true];
-      if (state.hit) primary(use, rise);
+      const raised = state.shadowPlay === 'raised' || state.shadowPlay === 'ears';
+      if (!ending && raised) primary(['Frame shadow', 'f', true]);
+      else if (state.hit) primary(use, rise);
       else if (!ending) primary(desk);
-      if (!ending && state.hit && state.hit !== 'Use terminal') primary(['Desk', 'F3'], 56);
+      if (!ending && !raised && state.hit && state.hit !== 'Use terminal') primary(['Desk', 'F3'], state.shadowPlay ? 112 : 56);
+      if (!ending && state.shadowPlay) {
+        const label = state.shadowPlay === 'ears' ? '↓ Open hand' :
+          state.shadowPlay === 'raised' ? '↑ Cat ears' : 'Hold for shadows';
+        primary([label, '@shadow'], 56);
+      }
     }
     if (!ending) {
       const quick: Action[] = [];
       if (n.incoming) quick.push(['Answer', 'j', true]);
-      if (s.cup === 'hand' && s.sips) quick.push(['Sip', 'c']);
+      if (s.cup === 'hand' && s.sips && !state.cupBusy) quick.push(['Sip', 'c']);
+      if (state.projecting) {
+        quick.push(['IRIS', 'o']);
+        if (!state.seated && !state.resting) quick.push(['Aim', 'y']);
+      }
       if (n.bearing >= 0) quick.push(['Clear', 'Escape']);
       if (quick.length) row(deck, pad, 10, Math.min(w - 2 * pad - 80, quick.length * 84), quick);
       if (!deck.message && !deck.title && state.learning && !state.seated && !state.resting)
         deck.message = 'Move with the stick  ·  Swipe to look';
     }
   }
-  deck.messageBottom = h - pad - 133 - rise;
+  deck.messageBottom = h - pad - (state.shadowPlay && state.hit ? 189 : 133) - rise;
   return deck;
 }
 
@@ -204,6 +230,7 @@ export function menuDeck(w: number, h: number, game: GameEngine, walking: boolea
         ['Radio', 'r'],
         ['Camera', 'f'],
         ['Prints', 't'],
+        ['Projector', 'o'],
         map,
         cases,
         kit,

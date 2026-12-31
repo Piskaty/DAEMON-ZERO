@@ -1,5 +1,5 @@
 import { Fx, M } from './mesh';
-import { collectPrint, holdCamera } from './gripMotion';
+import { collectPrint, holdCamera, thumbSlide } from './gripMotion';
 
 // Camera coordinates are right-handed with +Z along the optical axis.
 // The positive faces its owner, so its horizontal axis is reversed.
@@ -24,43 +24,54 @@ export function cameraVertex(depthOnly: boolean) {
       float a=finder.y;
       float take=rollers.y;
       float amplitude=1.-calm;
-      float pitch=(1.-a)*(.186+.117*finder.z+.016*amplitude*sin(2.07*time));
+      float withdraw=max(.0,-finder.z);
+      float pitch=(1.-a)*(.186+.117*max(0.,finder.z)+.016*amplitude*sin(2.07*time))-.16*withdraw;
       float cp=cos(pitch),sp=sin(pitch);
       vec3 axisY=cameraUp*cp+cameraLook*sp;
       vec3 axisZ=cameraLook*cp-cameraUp*sp;
       float roll=(1.-a)*(-.043+.097*take+.013*amplitude*cos(1.63*time));
       float cr=cos(roll),sr=sin(roll);
       mat3 body=mat3(-cameraRight*cr+axisY*sr,axisY*cr+cameraRight*sr,axisZ);
-      vec3 center=mix(vec3(.073+.152*take,-.204-.208*finder.z-.129*take,.36),
+      vec3 center=mix(vec3(.073+.152*take,-.204-.208*max(.0,finder.z)-.129*take,.36),
                       vec3(.065,-.098,.088),a);
       center.y+=.0014*amplitude*sin(2.07*time)*(1.-a);
+      center+=withdraw*vec3(.039,-.217,-.113);
       vec3 housing=cameraEye+mat3(cameraRight,cameraUp,cameraLook)*center;
       if(sheet){
-        // Feed at the roller speed, take the bottom left corner with the
-        // free hand, then bring the developed print into reading distance.
+        // Feed at the roller speed, take the left edge with the free
+        // hand, then bring the developed print into reading distance.
         vec3 slot=housing+body*vec3(0.,.067+.096*rollers.x,-.017);
-        float tilt=-.057+.016*amplitude*sin(1.15*time);
+        float tilt=-.057+.016*amplitude*sin(1.15*time)+.46*withdraw;
         vec3 across=cameraRight*cos(tilt)+cameraUp*sin(tilt);
         vec3 high=cameraUp*cos(tilt)-cameraRight*sin(tilt);
-        float aim=.076+.017*amplitude*cos(time*1.76);
+        float aim=.076+.017*amplitude*cos(time*1.76)+.49*withdraw;
         vec3 h=normalize(mix(body[1],normalize(high+cameraLook*aim),take));
         vec3 side=mix(-body[0],across,take);
         vec3 outwards=normalize(cross(side,h));
         mat3 paperBasis=mat3(cross(h,outwards),h,outwards);
         float dist=max(.14,.077*max(lens.x,lens.y));
         vec3 home=cameraEye+cameraLook*dist+cameraUp*(-.004+.0018*amplitude*sin(time*1.83));
+        home+=withdraw*(cameraUp*(-.302-.113*dist)-.086*cameraRight-.037*cameraLook);
         // Once the sheet clears the nip it moves independently of the body.
         vec3 origin=mix(slot,home,take)+4.*take*(1.-take)*(cameraUp*.136-cameraRight*.103);
-        vec3 reachLeft=cameraRight*(-.166)+cameraUp*(-.162)+cameraLook*.025;
-        if(gripLeft)origin+=reachLeft*(1.-smoothstep(.635,.97,rollers.x));
+        float slide=${thumbSlide};
+        if(gripLeft){
+          // Raise the curled fingers before crossing the camera body.
+          // The control dials stand 13 mm above the roller slot.
+          float acrossLeft=1.-smoothstep(.721,.974,rollers.x);
+          float lower=1.-smoothstep(.635,.794,rollers.x);
+          float edge=(slide-.039)/.096;
+          float curl=.004*edge*edge-.000572*edge-.000893;
+          origin+=paperBasis*vec3(-.198*acrossLeft,slide-.205*lower,.023*acrossLeft+curl);
+        }
         if(fx==${Fx.PrintCuff}){
           vec3 endPoint=cameraEye-cameraRight*.235-cameraUp*.373+cameraLook*.035;
           dressArm(origin+paperBasis*vec3(-.112,-.113,.047),endPoint,P${color(',N')});
         }else{
           if(fx==${Fx.PrintGrip}){${collectPrint}}else{
-            // The pinch fixes the lower margin. The free edge lags as
+            // The pinch fixes the left margin. The free edge lags as
             // the sheet accelerates, then bows back on deceleration.
-            float lever=max(0.,P.y+.036);
+            float lever=max(0.,P.y+.036-slide);
             float bend=4.*amplitude*take*(1.-take)*(1.-2.*take)*lever;
             P.z+=bend*lever;
             P.y-=.66667*bend*bend*lever;

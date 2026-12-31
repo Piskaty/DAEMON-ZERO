@@ -22,6 +22,7 @@ export const sinkTargets: Target[] = [
   { id: 'tap', center: [outlet[0], 1.066, -basin.x], size: [.064, .119, .061], reach: 1.67, angle: 0 },
   { id: 'tap', center: [-3.59, .925, -basin.x], size: [.434, .206, .49], reach: 1.55, angle: 0 },
 ];
+export const basinTarget = sinkTargets[sinkTargets.length - 1]!;
 
 // The aerator supplies up to 5.7 L/min. A parcel's age determines its
 // vertical speed, distance and section. Pressure changes travel with it.

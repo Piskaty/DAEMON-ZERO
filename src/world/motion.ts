@@ -39,6 +39,15 @@ export class WalkMotion {
   private foot = -1;
   private contact = false;
 
+  // One phase for the visible legs, camera suspension and impact sample.
+  // The floor crossing is at .24 of the distance interval.
+  get stepPhase() {
+    return this.stride < .24 ? this.stride + .76 : this.stride - .24;
+  }
+  get support() {
+    return this.contact ? this.foot : -this.foot;
+  }
+
   reset() {
     this.vx = this.vz = this.yaw = this.pitch = this.turn = this.tilt = 0;
     this.stride = this.lift = this.sway = 0;
